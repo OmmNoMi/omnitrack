@@ -340,6 +340,22 @@
       "fieldtype": "Check",
       "label": "Deliver Push During Unplanned Shift Gaps",
       "default": 1
+    },
+    {
+      "fieldname": "sb_virtual_room",
+      "fieldtype": "Section Break",
+      "label": "Virtual Co-Working Room"
+    },
+    {
+      "fieldname": "virtual_room_name",
+      "fieldtype": "Data",
+      "label": "Virtual Room Name",
+      "default": "OmmNoMi Co-Work Room"
+    },
+    {
+      "fieldname": "virtual_room_url",
+      "fieldtype": "Data",
+      "label": "Google Meet URL"
     }
   ],
   "permissions": [
