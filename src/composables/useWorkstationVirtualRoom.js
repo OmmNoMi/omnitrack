@@ -296,7 +296,7 @@ export function useWorkstationVirtualRoom(w) {
     } catch (_) {}
   };
 
-  const sendHuddleInvite = async (targetUsers, durationMins = 15, topic = "") => {
+  const sendHuddleInvite = async (targetUsers, durationMins = 15, topic = "", project = "", task = "") => {
     virtualRoomLoading.value = true;
     try {
       const list = Array.isArray(targetUsers) ? targetUsers : [targetUsers].filter(Boolean);
@@ -304,6 +304,8 @@ export function useWorkstationVirtualRoom(w) {
         target_users: list,
         duration_mins: durationMins,
         topic,
+        project: project || null,
+        task: task || null,
       });
       if (res && res.message) {
         showToast?.(`Huddle invite (${durationMins}m) sent to ${list.length} teammate(s)`, "success");

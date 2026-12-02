@@ -202,7 +202,7 @@ def heartbeat_virtual_room():
 
 
 @frappe.whitelist()
-def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, topic=""):
+def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, topic="", project=None, task=None):
 	initiator = frappe.session.user
 	if target_users is not None:
 		if isinstance(target_users, str):
@@ -242,6 +242,8 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 		"participant_blocks": {},
 		"duration_mins": mins,
 		"topic": (topic or "").strip() or "Quick Huddle",
+		"project": (project or "").strip() or None,
+		"task": (task or "").strip() or None,
 		"status": "pending",
 		"created_at": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
 	}
@@ -257,7 +259,7 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	return huddle
 
 
-def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt):
+def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt, project=None, task=None):
 	block = frappe.new_doc("Planned Work Block")
 	block.employee = owner
 	block.work_date = nowdate()
@@ -267,6 +269,10 @@ def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt)
 	block.task_nature = "Meeting"
 	block.unplanned = 1
 	block.status = "In Progress"
+	if project and frappe.db.exists("Project", project):
+		block.project = project
+	if task and frappe.db.exists("Task", task):
+		block.task = task
 	if partner and partner != owner:
 		block.pairing_partner = partner
 	block.work_item_label = f"Huddle: {topic}"
@@ -307,7 +313,8 @@ def respond_huddle_invite(huddle_id, accept=True):
 
 	if huddle.get("status") != "active":
 		init_block = _create_huddle_block(
-			huddle["initiator"], user, huddle["duration_mins"], huddle["topic"], now_dt, end_dt
+			huddle["initiator"], user, huddle["duration_mins"], huddle["topic"], now_dt, end_dt,
+			project=huddle.get("project"), task=huddle.get("task"),
 		)
 		blocks[huddle["initiator"]] = init_block.name
 		huddle.update({
@@ -319,7 +326,8 @@ def respond_huddle_invite(huddle_id, accept=True):
 
 	if user != huddle["initiator"] and user not in blocks:
 		u_block = _create_huddle_block(
-			user, huddle["initiator"], huddle["duration_mins"], huddle["topic"], now_dt, end_dt
+			user, huddle["initiator"], huddle["duration_mins"], huddle["topic"], now_dt, end_dt,
+			project=huddle.get("project"), task=huddle.get("task"),
 		)
 		blocks[user] = u_block.name
 		# Link primary pair if 1-on-1

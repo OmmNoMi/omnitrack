@@ -143,7 +143,7 @@
         </div>
       </div>
 
-      <!-- Tap for Timed Huddle (15m / 30m) — Multi-Person Invite -->
+      <!-- Tap for Timed Huddle (15m / 30m) — Multi-Person Invite + Project & Task -->
       <div
         v-else
         class="rounded-xl p-3.5 border space-y-2.5"
@@ -154,81 +154,106 @@
             Timed Meeting / Huddle (Auto-Logs Everyone Who Accepts)
           </h4>
         </div>
-        <template v-if="teammates.length > 0">
-          <!-- Selected teammate chips -->
-          <div v-if="huddleTargets.length > 0" class="flex flex-wrap gap-1.5">
-            <span
-              v-for="uid in huddleTargets"
-              :key="uid"
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-500/15 text-blue-700 dark:text-blue-300"
-            >
-              <span>{{ teammateLabel(uid) }}</span>
-              <button
-                type="button"
-                class="hover:text-red-500 font-bold leading-none"
-                aria-label="Remove person"
-                @click="removeTarget(uid)"
-              >
-                ×
-              </button>
-            </span>
-          </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select
-              v-model="pendingPick"
-              class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-              @change="addPickedTarget"
+        <!-- Selected teammate chips -->
+        <div v-if="huddleTargets.length > 0" class="flex flex-wrap gap-1.5">
+          <span
+            v-for="uid in huddleTargets"
+            :key="uid"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-500/15 text-blue-700 dark:text-blue-300"
+          >
+            <span>{{ teammateLabel(uid) }}</span>
+            <button
+              type="button"
+              class="hover:text-red-500 font-bold leading-none"
+              aria-label="Remove person"
+              @click="removeTarget(uid)"
             >
-              <option value="">+ Add person...</option>
-              <option
-                v-for="m in availableTeammates"
-                :key="m.name"
-                :value="m.name"
-              >
-                {{ m.full_name || m.name }}
-              </option>
-            </select>
-            <div class="flex items-center gap-1">
-              <button
-                v-for="mins in [15, 30, 45]"
-                :key="mins"
-                type="button"
-                class="flex-1 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
-                :class="huddleDuration === mins
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : (isDarkMode ? 'bg-[#121212] border-gray-700 text-gray-300' : 'bg-white border-gray-300 text-gray-700')"
-                @click="huddleDuration = mins"
-              >
-                {{ mins }}m
-              </button>
-            </div>
-            <input
-              v-model="huddleTopic"
-              type="text"
-              placeholder="Meeting topic (optional)"
-              class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-            />
-          </div>
-          <div class="flex justify-end">
-            <Button
-              variant="solid"
-              theme="blue"
-              size="sm"
-              icon-left="zap"
-              :disabled="huddleTargets.length === 0"
-              :loading="virtualRoomLoading"
-              label="Save and invite"
-              @click="startHuddle"
+              ×
+            </button>
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select
+            v-model="pendingPick"
+            :disabled="teammates.length === 0"
+            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+            @change="addPickedTarget"
+          >
+            <option value="">{{ teammates.length > 0 ? '+ Add person...' : 'No other teammates on site' }}</option>
+            <option
+              v-for="m in availableTeammates"
+              :key="m.name"
+              :value="m.name"
             >
-              Save &amp; Invite ({{ huddleTargets.length }}) · {{ huddleDuration }}m
-            </Button>
+              {{ m.full_name || m.name }}
+            </option>
+          </select>
+
+          <input
+            v-model="huddleTopic"
+            type="text"
+            placeholder="Meeting name / topic"
+            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+          />
+
+          <select
+            v-model="huddleProject"
+            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+          >
+            <option value="">Project (optional)</option>
+            <option v-for="p in (projects || [])" :key="p.name" :value="p.name">
+              {{ p.project_name || p.name }}
+            </option>
+          </select>
+
+          <select
+            v-model="huddleTask"
+            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+          >
+            <option value="">Task (optional)</option>
+            <option v-for="t in filteredTasks" :key="t.name" :value="t.name">
+              {{ t.subject || t.name }}
+            </option>
+          </select>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
+          <div class="flex items-center gap-1">
+            <button
+              v-for="mins in [15, 30, 45]"
+              :key="mins"
+              type="button"
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
+              :class="huddleDuration === mins
+                ? 'bg-blue-600 text-white border-blue-600'
+                : (isDarkMode ? 'bg-[#121212] border-gray-700 text-gray-300' : 'bg-white border-gray-300 text-gray-700')"
+              @click="huddleDuration = mins"
+            >
+              {{ mins }}m
+            </button>
           </div>
-        </template>
-        <p v-else class="text-xs" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
-          No other active teammates found on this site yet. Add an Employee / OmniTrack User in Desk to invite them for a timed huddle.
+          <Button
+            variant="solid"
+            theme="blue"
+            size="sm"
+            icon-left="zap"
+            :disabled="huddleTargets.length === 0"
+            :loading="virtualRoomLoading"
+            label="Save and invite"
+            @click="startHuddle"
+          >
+            Save &amp; Invite ({{ huddleTargets.length }}) · {{ huddleDuration }}m
+          </Button>
+        </div>
+
+        <p v-if="teammates.length === 0" class="text-[11px]" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
+          Tip: Add another Employee / OmniTrack User in Desk to select &amp; invite them here.
         </p>
       </div>
     </div>
@@ -248,6 +273,8 @@ export default {
       "currentUser",
       "isDarkMode",
       "teamMembers",
+      "projects",
+      "tasks",
       "showVirtualRoomModal",
       "virtualRoom",
       "virtualRoomLoading",
@@ -270,6 +297,20 @@ export default {
     const huddleTargets = ref([]);
     const huddleDuration = ref(15);
     const huddleTopic = ref("");
+    const huddleProject = ref("");
+    const huddleTask = ref("");
+
+    const filteredTasks = computed(() => {
+      const list = ctx.tasks.value || [];
+      if (!huddleProject.value) return list;
+      return list.filter((t) => t.project === huddleProject.value);
+    });
+
+    watch(huddleProject, () => {
+      if (huddleTask.value && !filteredTasks.value.some((t) => t.name === huddleTask.value)) {
+        huddleTask.value = "";
+      }
+    });
 
     const open = computed({
       get: () => ctx.showVirtualRoomModal.value,
@@ -323,9 +364,17 @@ export default {
 
     const startHuddle = async () => {
       if (huddleTargets.value.length === 0) return;
-      await ctx.sendHuddleInvite(huddleTargets.value, huddleDuration.value, huddleTopic.value);
+      await ctx.sendHuddleInvite(
+        huddleTargets.value,
+        huddleDuration.value,
+        huddleTopic.value,
+        huddleProject.value,
+        huddleTask.value,
+      );
       huddleTargets.value = [];
       huddleTopic.value = "";
+      huddleProject.value = "";
+      huddleTask.value = "";
     };
 
     return {
@@ -343,6 +392,9 @@ export default {
       huddleTargets,
       huddleDuration,
       huddleTopic,
+      huddleProject,
+      huddleTask,
+      filteredTasks,
       toggleEdit,
       saveEdit,
       startHuddle,
