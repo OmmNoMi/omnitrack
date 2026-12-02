@@ -145,7 +145,7 @@
 
       <!-- Tap for Timed Huddle (15m / 30m) -->
       <div
-        v-else-if="teammates.length > 0"
+        v-else
         class="rounded-xl p-3.5 border space-y-2.5"
         :class="isDarkMode ? 'bg-[#18191C] border-gray-800' : 'bg-gray-50 border-gray-200'"
       >
@@ -154,53 +154,58 @@
             Timed Huddle (Auto-Logs Both)
           </h4>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <select
-            v-model="huddleTarget"
-            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-          >
-            <option value="" disabled>Pick teammate...</option>
-            <option v-for="m in teammates" :key="m.name" :value="m.name">
-              {{ m.full_name || m.name }}
-            </option>
-          </select>
-          <div class="flex items-center gap-1">
-            <button
-              v-for="mins in [15, 30, 45]"
-              :key="mins"
-              type="button"
-              class="flex-1 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
-              :class="huddleDuration === mins
-                ? 'bg-blue-600 text-white border-blue-600'
-                : (isDarkMode ? 'bg-[#121212] border-gray-700 text-gray-300' : 'bg-white border-gray-300 text-gray-700')"
-              @click="huddleDuration = mins"
+        <template v-if="teammates.length > 0">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select
+              v-model="huddleTarget"
+              class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
             >
-              {{ mins }}m
-            </button>
+              <option value="" disabled>Pick teammate...</option>
+              <option v-for="m in teammates" :key="m.name" :value="m.name">
+                {{ m.full_name || m.name }}
+              </option>
+            </select>
+            <div class="flex items-center gap-1">
+              <button
+                v-for="mins in [15, 30, 45]"
+                :key="mins"
+                type="button"
+                class="flex-1 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
+                :class="huddleDuration === mins
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : (isDarkMode ? 'bg-[#121212] border-gray-700 text-gray-300' : 'bg-white border-gray-300 text-gray-700')"
+                @click="huddleDuration = mins"
+              >
+                {{ mins }}m
+              </button>
+            </div>
+            <input
+              v-model="huddleTopic"
+              type="text"
+              placeholder="Topic (optional)"
+              class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+            />
           </div>
-          <input
-            v-model="huddleTopic"
-            type="text"
-            placeholder="Topic (optional)"
-            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-          />
-        </div>
-        <div class="flex justify-end">
-          <Button
-            variant="solid"
-            theme="blue"
-            size="sm"
-            icon-left="zap"
-            :disabled="!huddleTarget"
-            :loading="virtualRoomLoading"
-            label="Send huddle invite"
-            @click="startHuddle"
-          >
-            Tap for {{ huddleDuration }}m Huddle
-          </Button>
-        </div>
+          <div class="flex justify-end">
+            <Button
+              variant="solid"
+              theme="blue"
+              size="sm"
+              icon-left="zap"
+              :disabled="!huddleTarget"
+              :loading="virtualRoomLoading"
+              label="Send huddle invite"
+              @click="startHuddle"
+            >
+              Tap for {{ huddleDuration }}m Huddle
+            </Button>
+          </div>
+        </template>
+        <p v-else class="text-xs" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
+          No other active teammates found on this site yet. Add an Employee / OmniTrack User in Desk to invite them for a timed huddle.
+        </p>
       </div>
     </div>
   </FDialog>

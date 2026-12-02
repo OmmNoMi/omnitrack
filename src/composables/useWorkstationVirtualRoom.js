@@ -240,10 +240,10 @@ export function useWorkstationVirtualRoom(w) {
     syncCountdown();
     if (!pollTimer) {
       pollTimer = setInterval(() => {
-        if (showVirtualRoomModal.value || virtualRoom.value.is_in_room || virtualRoom.value.active_huddle) {
+        if (typeof document === "undefined" || document.visibilityState === "visible") {
           refreshVirtualRoom();
         }
-      }, 20000);
+      }, 15000);
     }
   };
 
