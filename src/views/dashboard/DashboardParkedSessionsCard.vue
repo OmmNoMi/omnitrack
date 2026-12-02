@@ -13,7 +13,7 @@
         </h3>
       </div>
       <span class="text-xs" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
-        Resume or close without overlap
+        Pending wrap-up — fill details &amp; close without overlap
       </span>
     </div>
 
@@ -37,25 +37,14 @@
 
           <div class="flex items-center gap-1.5 shrink-0">
             <Button
-              variant="subtle"
-              theme="blue"
-              size="sm"
-              class="!text-blue-700 dark:!text-blue-300"
-              :disabled="parkedBusy"
-              label="Resume session"
-              @click="resumeParkedSession(item.park_id)"
-            >
-              Resume
-            </Button>
-            <Button
               variant="solid"
               theme="green"
               size="sm"
               :disabled="parkedBusy"
-              label="Close and log"
+              label="Fill details and close"
               @click="openCloseEditor(item)"
             >
-              Close &amp; Log
+              Fill Details &amp; Close
             </Button>
             <Button
               variant="ghost"
@@ -68,13 +57,20 @@
           </div>
         </div>
 
-        <!-- Inline Close & Zero-Overlap Time Editor -->
+        <!-- Inline Details & Zero-Overlap Time Editor -->
         <form
           v-if="closingId === item.park_id"
           class="pt-2 border-t space-y-2"
           :class="isDarkMode ? 'border-gray-800' : 'border-gray-200'"
           @submit.prevent="submitClose(item)"
         >
+          <textarea
+            v-model="closeForm.notes"
+            rows="2"
+            placeholder="What got done in this session?"
+            class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+          ></textarea>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               v-model="closeForm.session_date"
@@ -123,14 +119,12 @@ export default {
       isDarkMode,
       parkedSessions,
       parkedBusy,
-      resumeParkedSession,
       closeParkedSession,
       discardParkedSession,
     } = useWorkstationContext([
       "isDarkMode",
       "parkedSessions",
       "parkedBusy",
-      "resumeParkedSession",
       "closeParkedSession",
       "discardParkedSession",
     ]);
@@ -138,6 +132,7 @@ export default {
     const closingId = ref(null);
     const closeError = ref("");
     const closeForm = reactive({
+      notes: "",
       session_date: "",
       from_time: "",
       to_time: "",
@@ -146,6 +141,7 @@ export default {
     const openCloseEditor = (item) => {
       closingId.value = item.park_id;
       closeError.value = "";
+      closeForm.notes = item.title || "";
       closeForm.session_date = item.session_date || "";
       closeForm.from_time = String(item.from_time || "09:00:00").slice(0, 5);
       closeForm.to_time = String(item.parked_to_time || "10:00:00").slice(0, 5);
@@ -154,6 +150,7 @@ export default {
     const submitClose = async (item) => {
       closeError.value = "";
       const res = await closeParkedSession(item.park_id, {
+        notes: closeForm.notes,
         session_date: closeForm.session_date,
         from_time: closeForm.from_time,
         to_time: closeForm.to_time,
@@ -169,7 +166,6 @@ export default {
       isDarkMode,
       parkedSessions,
       parkedBusy,
-      resumeParkedSession,
       closeParkedSession,
       discardParkedSession,
       closingId,
