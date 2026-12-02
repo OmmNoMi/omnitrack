@@ -143,6 +143,22 @@
         </div>
       </div>
 
+      <!-- Waiting for teammate(s) to accept -->
+      <div
+        v-if="!virtualRoom.active_huddle && pendingSentHuddle"
+        class="rounded-xl px-3.5 py-2.5 border border-amber-500/40 bg-amber-50/60 dark:bg-amber-950/25 flex items-center justify-between gap-2"
+      >
+        <div class="min-w-0">
+          <p class="text-xs font-semibold text-amber-700 dark:text-amber-300">
+            Waiting for {{ (pendingSentHuddle.target_names || [pendingSentHuddle.target_name]).join(', ') }} to accept...
+          </p>
+          <p class="text-[11px] truncate" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
+            {{ pendingSentHuddle.topic }} · {{ pendingSentHuddle.duration_mins }}m (timesheet &amp; timer start on accept)
+          </p>
+        </div>
+        <Button variant="ghost" size="sm" label="Dismiss" @click="pendingSentHuddle = null">Dismiss</Button>
+      </div>
+
       <!-- Tap for Timed Huddle (15m / 30m) — Multi-Person Invite + Project & Task -->
       <div
         v-else
@@ -207,7 +223,19 @@
               {{ t.subject || t.name }}
             </option>
           </select>
+
+          <input
+            v-model="huddleMeetUrl"
+            type="url"
+            :placeholder="virtualRoom.room_url ? `Uses Room Meet URL (or paste custom link)` : 'Paste Google Meet URL (optional)'"
+            class="sm:col-span-2 rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+          />
         </div>
+
+        <p class="text-[11px] truncate" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
+          Meet link: <span class="font-mono">{{ huddleMeetUrl || virtualRoom.room_url || 'Not set yet — add Room Meet link above or paste one here' }}</span>
+        </p>
 
         <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
           <div class="flex items-center gap-1">
@@ -263,6 +291,7 @@ export default {
       "tasks",
       "showVirtualRoomModal",
       "virtualRoom",
+      "pendingSentHuddle",
       "virtualRoomLoading",
       "huddleRemainingSeconds",
       "huddlePhase",
@@ -285,6 +314,7 @@ export default {
     const huddleTopic = ref("");
     const huddleProject = ref("");
     const huddleTask = ref("");
+    const huddleMeetUrl = ref("");
 
     const filteredTasks = computed(() => {
       const list = ctx.tasks.value || [];
@@ -353,11 +383,13 @@ export default {
         huddleTopic.value,
         huddleProject.value,
         huddleTask.value,
+        huddleMeetUrl.value,
       );
       huddleTargets.value = [];
       huddleTopic.value = "";
       huddleProject.value = "";
       huddleTask.value = "";
+      huddleMeetUrl.value = "";
     };
 
     return {
@@ -376,6 +408,7 @@ export default {
       huddleTopic,
       huddleProject,
       huddleTask,
+      huddleMeetUrl,
       filteredTasks,
       toggleEdit,
       saveEdit,

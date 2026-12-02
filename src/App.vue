@@ -33,6 +33,7 @@
     :virtual-room-count="virtualRoom.participants.length"
     :virtual-room-in-room="virtualRoom.is_in_room"
     :virtual-room-name="virtualRoom.room_name"
+    :active-huddle-countdown="virtualRoom.active_huddle ? formatCountdown(huddleRemainingSeconds) : ''"
     @go-dashboard="activeTab = 'dashboard'"
     @navigate="activeTab = $event"
     @toggle-focus="toggleSessionFocus"

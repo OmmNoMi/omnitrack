@@ -20,6 +20,7 @@ export function useWorkstationVirtualRoom(w) {
   });
 
   const huddleRemainingSeconds = ref(0);
+  const pendingSentHuddle = ref(null);
   const pipWindowRef = ref(null);
 
   let heartbeatTimer = null;
@@ -209,6 +210,7 @@ export function useWorkstationVirtualRoom(w) {
     });
     window.frappe.realtime.on("omnitrack_huddle_started", (huddle) => {
       warnedTwoMin = false;
+      pendingSentHuddle.value = null;
       virtualRoom.value = { ...virtualRoom.value, active_huddle: huddle, pending_invite: null };
       syncCountdown();
     });
@@ -296,7 +298,7 @@ export function useWorkstationVirtualRoom(w) {
     } catch (_) {}
   };
 
-  const sendHuddleInvite = async (targetUsers, durationMins = 15, topic = "", project = "", task = "") => {
+  const sendHuddleInvite = async (targetUsers, durationMins = 15, topic = "", project = "", task = "", meetUrl = "") => {
     virtualRoomLoading.value = true;
     try {
       const list = Array.isArray(targetUsers) ? targetUsers : [targetUsers].filter(Boolean);
@@ -306,8 +308,10 @@ export function useWorkstationVirtualRoom(w) {
         topic,
         project: project || null,
         task: task || null,
+        meet_url: meetUrl || null,
       });
       if (res && res.message) {
+        pendingSentHuddle.value = res.message;
         showToast?.(`Huddle invite (${durationMins}m) sent to ${list.length} teammate(s)`, "success");
       }
       return res?.message || null;
@@ -328,11 +332,13 @@ export function useWorkstationVirtualRoom(w) {
       const h = res?.message;
       if (accept && h) {
         warnedTwoMin = false;
+        pendingSentHuddle.value = null;
         virtualRoom.value = { ...virtualRoom.value, active_huddle: h, pending_invite: null };
         syncCountdown();
         await openHuddlePiP();
-        if (virtualRoom.value.room_url) {
-          window.open(virtualRoom.value.room_url, "_blank", "noopener");
+        const urlToOpen = h.meet_url || virtualRoom.value.room_url;
+        if (urlToOpen) {
+          window.open(urlToOpen, "_blank", "noopener");
         }
         showToast?.(`Huddle started (${h.duration_mins}m) — timer running`, "success");
       } else {
@@ -389,6 +395,7 @@ export function useWorkstationVirtualRoom(w) {
     showVirtualRoomModal,
     virtualRoomLoading,
     virtualRoom,
+    pendingSentHuddle,
     huddleRemainingSeconds,
     huddlePhase,
     formatCountdown,

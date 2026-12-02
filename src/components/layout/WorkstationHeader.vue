@@ -28,11 +28,11 @@
 
     <!-- Header Controls: Virtual Room, Stopwatch & Menu (Pure Frappe UI) -->
     <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-      <!-- Virtual Co-Working Room pill: compact icon+count on mobile, Room + count on desktop -->
+      <!-- Virtual Co-Working Room / Active Huddle pill: compact icon+count on mobile, Room/Huddle on desktop -->
       <Button
         v-if="!isClient"
         variant="subtle"
-        :theme="virtualRoomInRoom ? 'green' : 'gray'"
+        :theme="activeHuddleCountdown ? 'blue' : (virtualRoomInRoom ? 'green' : 'gray')"
         icon-left="video"
         :label="virtualRoomLabel"
         :tooltip="virtualRoomTooltip"
@@ -42,12 +42,15 @@
         <template #prefix>
           <span
             class="w-2 h-2 rounded-full inline-block shrink-0"
-            :class="virtualRoomCount > 0 ? 'bg-green-500 animate-pulse' : 'bg-gray-400'"
+            :class="activeHuddleCountdown ? 'bg-blue-500 animate-pulse' : (virtualRoomCount > 0 ? 'bg-green-500 animate-pulse' : 'bg-gray-400')"
             aria-hidden="true"
           ></span>
         </template>
-        <span class="hidden sm:inline text-xs font-medium">Room</span>
-        <span v-if="virtualRoomCount > 0" class="text-xs font-mono tabular-nums font-semibold">
+        <span class="hidden sm:inline text-xs font-medium">{{ activeHuddleCountdown ? 'Huddle' : 'Room' }}</span>
+        <span v-if="activeHuddleCountdown" class="text-xs font-mono tabular-nums font-semibold">
+          {{ activeHuddleCountdown }}
+        </span>
+        <span v-else-if="virtualRoomCount > 0" class="text-xs font-mono tabular-nums font-semibold">
           {{ virtualRoomCount }}
         </span>
       </Button>
@@ -106,7 +109,8 @@ export default {
     hasProjects: { type: Boolean, default: false },
     virtualRoomCount: { type: Number, default: 0 },
     virtualRoomInRoom: { type: Boolean, default: false },
-    virtualRoomName: { type: String, default: "Virtual Room" }
+    virtualRoomName: { type: String, default: "Virtual Room" },
+    activeHuddleCountdown: { type: String, default: "" }
   },
   emits: ["go-dashboard", "toggle-focus", "open-raven", "enable-notifications", "navigate", "open-virtual-room"],
   computed: {

@@ -202,7 +202,7 @@ def heartbeat_virtual_room():
 
 
 @frappe.whitelist()
-def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, topic="", project=None, task=None):
+def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, topic="", project=None, task=None, meet_url=None):
 	initiator = frappe.session.user
 	if target_users is not None:
 		if isinstance(target_users, str):
@@ -230,6 +230,11 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	init_profile = _user_profile(initiator)
 	target_profiles = [_user_profile(u) for u in targets]
 
+	settings_url = frappe.db.get_single_value("OmniTrack Settings", "virtual_room_url") or ""
+	resolved_meet_url = (meet_url or "").strip() or settings_url
+	if resolved_meet_url and not (resolved_meet_url.startswith("https://") or resolved_meet_url.startswith("http://")):
+		frappe.throw(_("Meet URL must start with https:// or http://"))
+
 	huddle = {
 		"huddle_id": huddle_id,
 		"initiator": initiator,
@@ -244,6 +249,7 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 		"topic": (topic or "").strip() or "Quick Huddle",
 		"project": (project or "").strip() or None,
 		"task": (task or "").strip() or None,
+		"meet_url": resolved_meet_url,
 		"status": "pending",
 		"created_at": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
 	}
