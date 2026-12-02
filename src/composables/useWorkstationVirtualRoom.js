@@ -189,7 +189,7 @@ export function useWorkstationVirtualRoom(w) {
     if (!virtualRoom.value.is_in_room) return;
     heartbeatTimer = setInterval(async () => {
       try {
-        await postJSON("/api/method/omnitrack.api.virtual_room.heartbeat_virtual_room", {});
+        await postJSON("virtual_room.heartbeat_virtual_room", {});
       } catch (_) {}
     }, 60000);
   };
@@ -260,7 +260,7 @@ export function useWorkstationVirtualRoom(w) {
   const saveVirtualRoomSettings = async (roomName, roomUrl) => {
     virtualRoomLoading.value = true;
     try {
-      const res = await postJSON("/api/method/omnitrack.api.virtual_room.update_virtual_room_settings", {
+      const res = await postJSON("virtual_room.update_virtual_room_settings", {
         room_name: roomName,
         room_url: roomUrl,
       });
@@ -280,7 +280,7 @@ export function useWorkstationVirtualRoom(w) {
       window.open(virtualRoom.value.room_url, "_blank", "noopener");
     }
     try {
-      const res = await postJSON("/api/method/omnitrack.api.virtual_room.join_virtual_room", {});
+      const res = await postJSON("virtual_room.join_virtual_room", {});
       if (res && res.message) applyVirtualRoomPayload(res.message);
       showToast?.("Joined Virtual Room", "success");
     } catch (e) {
@@ -290,7 +290,7 @@ export function useWorkstationVirtualRoom(w) {
 
   const leaveVirtualRoom = async () => {
     try {
-      const res = await postJSON("/api/method/omnitrack.api.virtual_room.leave_virtual_room", {});
+      const res = await postJSON("virtual_room.leave_virtual_room", {});
       if (res && res.message) applyVirtualRoomPayload(res.message);
       showToast?.("Left Virtual Room", "info");
     } catch (_) {}
@@ -300,7 +300,7 @@ export function useWorkstationVirtualRoom(w) {
     virtualRoomLoading.value = true;
     try {
       const list = Array.isArray(targetUsers) ? targetUsers : [targetUsers].filter(Boolean);
-      const res = await postJSON("/api/method/omnitrack.api.virtual_room.send_huddle_invite", {
+      const res = await postJSON("virtual_room.send_huddle_invite", {
         target_users: list,
         duration_mins: durationMins,
         topic,
@@ -321,7 +321,7 @@ export function useWorkstationVirtualRoom(w) {
 
   const respondHuddleInvite = async (huddleId, accept = true) => {
     try {
-      const res = await postJSON("/api/method/omnitrack.api.virtual_room.respond_huddle_invite", {
+      const res = await postJSON("virtual_room.respond_huddle_invite", {
         huddle_id: huddleId,
         accept,
       });
@@ -347,7 +347,7 @@ export function useWorkstationVirtualRoom(w) {
     const h = virtualRoom.value.active_huddle;
     if (!h) return;
     try {
-      const res = await postJSON("/api/method/omnitrack.api.virtual_room.extend_huddle", {
+      const res = await postJSON("virtual_room.extend_huddle", {
         huddle_id: h.huddle_id,
         extra_mins: extraMins,
       });
@@ -366,7 +366,7 @@ export function useWorkstationVirtualRoom(w) {
     const h = virtualRoom.value.active_huddle;
     if (!h) return;
     try {
-      const res = await postJSON("/api/method/omnitrack.api.virtual_room.end_huddle", {
+      const res = await postJSON("virtual_room.end_huddle", {
         huddle_id: h.huddle_id,
         save_timesheet: saveTimesheet,
       });
