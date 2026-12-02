@@ -66,12 +66,23 @@ import { useWorkstationContext } from "../../composables/useWorkstationContext.j
 export default {
   name: "DashboardVirtualRoomCard",
   setup() {
-    return useWorkstationContext([
+    const {
+      isDarkMode,
+      virtualRoom,
+      showVirtualRoomModal,
+      joinVirtualRoom,
+    } = useWorkstationContext([
       "isDarkMode",
       "virtualRoom",
       "showVirtualRoomModal",
       "joinVirtualRoom",
     ]);
+    return {
+      isDarkMode,
+      virtualRoom,
+      showVirtualRoomModal,
+      joinVirtualRoom,
+    };
   },
 };
 </script>

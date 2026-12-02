@@ -49,6 +49,70 @@ class TestVirtualRoom(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			virtual_room.update_virtual_room_settings(room_url="not-a-valid-url")
 
+		with self.assertRaises(frappe.ValidationError):
+			virtual_room.update_virtual_room_settings(room_url="javascript:alert(1)")
+
+	def test_security_and_authorization_guards(self):
+		# Ensure a non-admin user cannot update Virtual Room settings
+		peer_email = "huddle_peer_test@example.com"
+		if not frappe.db.exists("User", peer_email):
+			frappe.get_doc({
+				"doctype": "User",
+				"email": peer_email,
+				"first_name": "Huddle",
+				"last_name": "Peer",
+				"send_welcome_email": 0,
+			}).insert(ignore_permissions=True)
+
+		outsider_email = "huddle_outsider_test@example.com"
+		if not frappe.db.exists("User", outsider_email):
+			frappe.get_doc({
+				"doctype": "User",
+				"email": outsider_email,
+				"first_name": "Huddle",
+				"last_name": "Outsider",
+				"send_welcome_email": 0,
+			}).insert(ignore_permissions=True)
+
+		frappe.set_user(peer_email)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.update_virtual_room_settings(room_url="https://meet.google.com/hijack")
+
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.join_virtual_room()
+
+		# Initiator invites peer; outsider cannot accept, extend, or end the huddle
+		frappe.set_user("Administrator")
+		invite = virtual_room.send_huddle_invite(
+			target_users=[peer_email],
+			duration_mins=15,
+			topic="Security Check",
+			meet_url="https://meet.google.com/sec-check-123",
+		)
+
+		frappe.set_user(outsider_email)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+
+		frappe.set_user(peer_email)
+		active = virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+		self.created_blocks.append(active["block_name"])
+		p_block = frappe.db.get_value("Planned Work Block", active["block_name"], "paired_block")
+		if p_block:
+			self.created_blocks.append(p_block)
+
+		frappe.set_user(outsider_email)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.extend_huddle(invite["huddle_id"], extra_mins=10)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.end_huddle(invite["huddle_id"], save_timesheet=False)
+
+		# Cleanly close without saving extra session
+		frappe.set_user("Administrator")
+		ended = virtual_room.end_huddle(invite["huddle_id"], save_timesheet=False)
+		self.assertEqual(ended["status"], "ended")
+
 	def test_presence_join_heartbeat_leave(self):
 		res = virtual_room.join_virtual_room()
 		self.assertTrue(res["is_in_room"])

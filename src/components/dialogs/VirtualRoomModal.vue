@@ -41,6 +41,7 @@
               theme="red"
               size="sm"
               icon-left="log-out"
+              class="!text-red-700 dark:!text-red-300"
               label="Leave room"
               @click="leaveVirtualRoom"
             >
@@ -94,7 +95,7 @@
       <!-- Discord-style "In the Room" list -->
       <div class="space-y-2">
         <div class="flex items-center justify-between">
-          <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
+          <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
             In the Room ({{ virtualRoom.participants.length }})
           </h4>
         </div>
@@ -134,7 +135,7 @@
           <Button variant="subtle" size="sm" icon-left="external-link" label="Float mini-timer" @click="openHuddlePiP">
             Float timer
           </Button>
-          <Button variant="subtle" theme="blue" size="sm" label="+10m Extend" @click="extendHuddle(10)">
+          <Button variant="subtle" theme="blue" size="sm" class="!text-blue-700 dark:!text-blue-300" label="+10m Extend" @click="extendHuddle(10)">
             +10m Extend
           </Button>
           <Button variant="solid" theme="green" size="sm" label="Save & Exit" @click="endHuddle(true)">
@@ -166,7 +167,7 @@
         :class="isDarkMode ? 'bg-[#18191C] border-gray-800' : 'bg-gray-50 border-gray-200'"
       >
         <div class="flex items-center justify-between">
-          <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
+          <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
             Timed Meeting / Huddle (Auto-Logs Everyone Who Accepts)
           </h4>
         </div>
@@ -233,7 +234,7 @@
           />
         </div>
 
-        <p class="text-[11px] truncate" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
+        <p class="text-[11px] truncate" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Meet link: <span class="font-mono">{{ huddleMeetUrl || virtualRoom.room_url || 'Not set yet — add Room Meet link above or paste one here' }}</span>
         </p>
 
@@ -266,7 +267,7 @@
           </Button>
         </div>
 
-        <p v-if="teammates.length === 0" class="text-[11px]" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
+        <p v-if="teammates.length === 0" class="text-[11px]" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Tip: Add another Employee / OmniTrack User in Desk to select &amp; invite them here.
         </p>
       </div>
@@ -283,7 +284,27 @@ export default {
   name: "VirtualRoomModal",
   components: { FDialog },
   setup() {
-    const ctx = useWorkstationContext([
+    const {
+      currentUser,
+      isDarkMode,
+      teamMembers,
+      projects,
+      tasks,
+      showVirtualRoomModal,
+      virtualRoom,
+      pendingSentHuddle,
+      virtualRoomLoading,
+      huddleRemainingSeconds,
+      huddlePhase,
+      formatCountdown,
+      saveVirtualRoomSettings,
+      joinVirtualRoom,
+      leaveVirtualRoom,
+      sendHuddleInvite,
+      extendHuddle,
+      endHuddle,
+      openHuddlePiP,
+    } = useWorkstationContext([
       "currentUser",
       "isDarkMode",
       "teamMembers",
@@ -317,7 +338,7 @@ export default {
     const huddleMeetUrl = ref("");
 
     const filteredTasks = computed(() => {
-      const list = ctx.tasks.value || [];
+      const list = tasks.value || [];
       if (!huddleProject.value) return list;
       return list.filter((t) => t.project === huddleProject.value);
     });
@@ -329,12 +350,12 @@ export default {
     });
 
     const open = computed({
-      get: () => ctx.showVirtualRoomModal.value,
-      set: (v) => { ctx.showVirtualRoomModal.value = v; },
+      get: () => showVirtualRoomModal.value,
+      set: (v) => { showVirtualRoomModal.value = v; },
     });
 
     const teammates = computed(() =>
-      (ctx.teamMembers.value || []).filter((m) => m.name && m.name !== ctx.currentUser.value)
+      (teamMembers.value || []).filter((m) => m.name && m.name !== currentUser.value)
     );
 
     const availableTeammates = computed(() =>
@@ -357,27 +378,27 @@ export default {
     watch(open, (isOpen) => {
       if (isOpen) {
         editing.value = false;
-        draftName.value = ctx.virtualRoom.value.room_name || "OmmNoMi Co-Work Room";
-        draftUrl.value = ctx.virtualRoom.value.room_url || "";
+        draftName.value = virtualRoom.value.room_name || "OmmNoMi Co-Work Room";
+        draftUrl.value = virtualRoom.value.room_url || "";
       }
     });
 
     const toggleEdit = () => {
       editing.value = !editing.value;
       if (editing.value) {
-        draftName.value = ctx.virtualRoom.value.room_name || "OmmNoMi Co-Work Room";
-        draftUrl.value = ctx.virtualRoom.value.room_url || "";
+        draftName.value = virtualRoom.value.room_name || "OmmNoMi Co-Work Room";
+        draftUrl.value = virtualRoom.value.room_url || "";
       }
     };
 
     const saveEdit = async () => {
-      const ok = await ctx.saveVirtualRoomSettings(draftName.value, draftUrl.value);
+      const ok = await saveVirtualRoomSettings(draftName.value, draftUrl.value);
       if (ok) editing.value = false;
     };
 
     const startHuddle = async () => {
       if (huddleTargets.value.length === 0) return;
-      await ctx.sendHuddleInvite(
+      await sendHuddleInvite(
         huddleTargets.value,
         huddleDuration.value,
         huddleTopic.value,
@@ -393,7 +414,25 @@ export default {
     };
 
     return {
-      ...ctx,
+      currentUser,
+      isDarkMode,
+      teamMembers,
+      projects,
+      tasks,
+      showVirtualRoomModal,
+      virtualRoom,
+      pendingSentHuddle,
+      virtualRoomLoading,
+      huddleRemainingSeconds,
+      huddlePhase,
+      formatCountdown,
+      saveVirtualRoomSettings,
+      joinVirtualRoom,
+      leaveVirtualRoom,
+      sendHuddleInvite,
+      extendHuddle,
+      endHuddle,
+      openHuddlePiP,
       open,
       teammates,
       availableTeammates,

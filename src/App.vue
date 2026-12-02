@@ -290,7 +290,7 @@
     ]"
   >
     <div class="min-w-0">
-      <p class="text-[11px] font-medium truncate max-w-[130px]" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
+      <p class="text-[11px] font-medium truncate max-w-[130px]" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
         {{ huddlePhase === 'expired' ? 'Time up' : (virtualRoom.active_huddle.topic || 'Huddle') }}
       </p>
       <p class="font-mono text-sm font-bold tabular-nums">

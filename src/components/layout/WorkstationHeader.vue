@@ -37,6 +37,7 @@
         :label="virtualRoomLabel"
         :tooltip="virtualRoomTooltip"
         class="!px-2 sm:!px-2.5 shrink-0"
+        :class="activeHuddleCountdown ? '!text-blue-700 dark:!text-blue-300' : (virtualRoomInRoom ? '!text-green-700 dark:!text-green-300' : '')"
         @click="$emit('open-virtual-room')"
       >
         <template #prefix>
