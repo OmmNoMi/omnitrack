@@ -155,48 +155,34 @@
           </h4>
         </div>
 
-        <!-- Selected teammate chips -->
-        <div v-if="huddleTargets.length > 0" class="flex flex-wrap gap-1.5">
-          <span
-            v-for="uid in huddleTargets"
-            :key="uid"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-500/15 text-blue-700 dark:text-blue-300"
-          >
-            <span>{{ teammateLabel(uid) }}</span>
+        <!-- 1-Click Teammate Picker Chips -->
+        <div v-if="teammates.length > 0" class="space-y-1.5">
+          <p class="text-[11px] font-medium" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
+            Tap teammates to invite:
+          </p>
+          <div class="flex flex-wrap gap-1.5">
             <button
+              v-for="m in teammates"
+              :key="m.name"
               type="button"
-              class="hover:text-red-500 font-bold leading-none"
-              aria-label="Remove person"
-              @click="removeTarget(uid)"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer"
+              :class="huddleTargets.includes(m.name)
+                ? 'bg-blue-600 text-white border-blue-600'
+                : (isDarkMode ? 'bg-[#121212] border-gray-700 text-gray-200 hover:border-blue-500' : 'bg-white border-gray-300 text-gray-800 hover:border-blue-500')"
+              @click="toggleTarget(m.name)"
             >
-              ×
+              <span>{{ huddleTargets.includes(m.name) ? '✓' : '+' }}</span>
+              <span>{{ m.full_name || m.name }}</span>
             </button>
-          </span>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <select
-            v-model="pendingPick"
-            :disabled="teammates.length === 0"
-            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-            @change="addPickedTarget"
-          >
-            <option value="">{{ teammates.length > 0 ? '+ Add person...' : 'No other teammates on site' }}</option>
-            <option
-              v-for="m in availableTeammates"
-              :key="m.name"
-              :value="m.name"
-            >
-              {{ m.full_name || m.name }}
-            </option>
-          </select>
-
           <input
             v-model="huddleTopic"
             type="text"
             placeholder="Meeting name / topic"
-            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            class="sm:col-span-2 rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
           />
 
@@ -330,15 +316,12 @@ export default {
       return m ? (m.full_name || m.name) : uid;
     };
 
-    const addPickedTarget = () => {
-      if (pendingPick.value && !huddleTargets.value.includes(pendingPick.value)) {
-        huddleTargets.value.push(pendingPick.value);
+    const toggleTarget = (uid) => {
+      if (huddleTargets.value.includes(uid)) {
+        huddleTargets.value = huddleTargets.value.filter((u) => u !== uid);
+      } else {
+        huddleTargets.value = [...huddleTargets.value, uid];
       }
-      pendingPick.value = "";
-    };
-
-    const removeTarget = (uid) => {
-      huddleTargets.value = huddleTargets.value.filter((u) => u !== uid);
     };
 
     watch(open, (isOpen) => {
@@ -383,8 +366,7 @@ export default {
       teammates,
       availableTeammates,
       teammateLabel,
-      addPickedTarget,
-      removeTarget,
+      toggleTarget,
       editing,
       draftName,
       draftUrl,
