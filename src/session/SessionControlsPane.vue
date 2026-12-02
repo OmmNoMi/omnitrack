@@ -187,9 +187,9 @@
             :class="TOOL_SQUARE"
             variant="subtle"
             icon-left="pause-circle"
-            tooltip="Park &amp; switch to urgent task"
-            label="Park and switch"
-            @click="showParkSwitchModal = true"
+            tooltip="Park session &amp; fill details later"
+            label="Park session"
+            @click="parkCurrentSession"
           >
             <span class="hidden min-[480px]:inline">Park</span>
           </Button>
@@ -281,7 +281,7 @@ export default {
   components: { BlockTasksSection, Button, Combobox, DayTimeFields, FeatherIcon },
   methods: { blockTitle },
   setup() {
-    const ws = useWorkstationContext(['cancelLiveAdjust', 'keepSessionRunning', 'liveAdjust', 'stopAndLogSession', 'showParkSwitchModal']);
+    const ws = useWorkstationContext(['cancelLiveAdjust', 'keepSessionRunning', 'liveAdjust', 'stopAndLogSession', 'parkCurrentSession']);
     const box = useSessionContext(['activeToolIndex', 'isEntry', 'toolbarRef']);
     const adjustRef = ref(null);
     const adjustMins = computed(() => (ws.liveAdjust.value ? spanMins(ws.liveAdjust.value.from_time, ws.liveAdjust.value.to_time) : 0));
@@ -381,7 +381,7 @@ export default {
         'toolbarRef',
         'trackerBoundBlock',
       ]),
-      showParkSwitchModal: ws.showParkSwitchModal,
+      parkCurrentSession: ws.parkCurrentSession,
     };
   },
 };

@@ -102,31 +102,31 @@ class TestParkedAndOverlap(FrappeTestCase):
 		self.created_blocks.append(b_touch.name)
 
 	def test_park_switch_resume_and_close_with_overlap_guard(self):
-		day = (now_datetime() - timedelta(days=2)).strftime("%Y-%m-%d")
-		# Existing logged session 06:00 - 07:00
+		day = (now_datetime() - timedelta(days=3)).strftime("%Y-%m-%d")
+		# Existing logged session 01:00 - 02:00
 		existing = frappe.get_doc({
 			"doctype": "Planned Work Block",
 			"employee": "Administrator",
 			"work_date": day,
-			"start_time": "06:00:00",
-			"end_time": "07:00:00",
+			"start_time": "01:00:00",
+			"end_time": "02:00:00",
 			"duration_hours": 1.0,
 			"task_nature": "Work",
 			"unplanned": 1,
 			"sessions": [{
 				"session_date": day,
-				"from_time": "06:00:00",
-				"to_time": "07:00:00",
+				"from_time": "01:00:00",
+				"to_time": "02:00:00",
 				"hours": 1.0,
 				"logged_via": "Manual",
 				"task_nature": "Work",
-				"notes": "Morning work",
+				"notes": "Night work",
 			}],
 		}).insert(ignore_permissions=True)
 		self.created_blocks.append(existing.name)
 
 		now_ms = int((now_datetime() - timedelta(minutes=30)).timestamp() * 1000)
-		res = parked_sessions.park_and_start_session(
+		res = parked_sessions.park_current_session(
 			current_session={
 				"start_time_ms": now_ms,
 				"notes": "Feature A",
@@ -134,28 +134,27 @@ class TestParkedAndOverlap(FrappeTestCase):
 				"task_nature": "Work",
 				"notes_list": ["Did step 1"],
 			},
-			new_title="Urgent Hotfix",
 		)
-		self.assertEqual(res["active_session"]["notes"], "Urgent Hotfix")
 		self.assertEqual(len(res["parked_sessions"]), 1)
 		park_id = res["parked_item"]["park_id"]
 
-		# Closing parked session into overlapping slot 06:30 - 07:30 must fail & keep parked item
+		# Closing parked session into overlapping slot 01:30 - 02:30 must fail & keep parked item
 		with self.assertRaises(frappe.ValidationError):
 			parked_sessions.close_parked_session(
 				park_id=park_id,
 				session_date=day,
-				from_time="06:30:00",
-				to_time="07:30:00",
+				from_time="01:30:00",
+				to_time="02:30:00",
 			)
 		self.assertEqual(len(parked_sessions.get_parked_sessions()), 1)
 
-		# Closing into non-overlapping slot 07:00 - 08:00 must succeed
+		# Closing into non-overlapping slot 02:00 - 03:00 must succeed
 		closed = parked_sessions.close_parked_session(
 			park_id=park_id,
 			session_date=day,
-			from_time="07:00:00",
-			to_time="08:00:00",
+			from_time="02:00:00",
+			to_time="03:00:00",
+			notes="Completed Feature A",
 		)
 		self.created_blocks.append(closed["block_name"])
 		self.assertEqual(closed["hours"], 1.0)

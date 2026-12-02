@@ -9,6 +9,7 @@ export function useWorkstationParked(w) {
     showToast,
     fetchWorkstationData,
     isTracking,
+    isSessionElevated,
     startTime,
     trackerSeconds,
     trackerNotes,
@@ -40,6 +41,41 @@ export function useWorkstationParked(w) {
     trackerBlockName.value = active.block_name || "";
     trackerBoundBlock.value = null;
     sessionNotesList.value = Array.isArray(active.notes_list) ? [...active.notes_list] : [];
+  };
+
+  const parkCurrentSession = async () => {
+    if (!isTracking.value) return false;
+    parkedBusy.value = true;
+    try {
+      const res = await postJSON("parked_sessions.park_current_session", {
+        current_session: {
+          start_time_ms: startTime.value,
+          notes: trackerNotes.value,
+          project: trackerProject.value,
+          task_nature: trackerNature.value,
+          block_name: trackerBlockName.value,
+          notes_list: sessionNotesList.value,
+        },
+      });
+      if (res) {
+        applyParkedSessions(res.parked_sessions || []);
+        isTracking.value = false;
+        isSessionElevated.value = false;
+        trackerSeconds.value = 0;
+        trackerNotes.value = "";
+        trackerProject.value = "";
+        trackerBlockName.value = "";
+        trackerBoundBlock.value = null;
+        sessionNotesList.value = [];
+        showToast?.("Session parked — fill details & close anytime", "success");
+      }
+      return true;
+    } catch (e) {
+      showToast?.(e?.message || "Could not park session", "danger");
+      return false;
+    } finally {
+      parkedBusy.value = false;
+    }
   };
 
   const parkAndStartNew = async ({ title = "Urgent Task", project = "", nature = "Work" } = {}) => {
@@ -146,6 +182,7 @@ export function useWorkstationParked(w) {
     showParkSwitchModal,
     parkedBusy,
     applyParkedSessions,
+    parkCurrentSession,
     parkAndStartNew,
     resumeParkedSession,
     closeParkedSession,

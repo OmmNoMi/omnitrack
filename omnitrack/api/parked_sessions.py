@@ -44,6 +44,52 @@ def get_parked_sessions():
 
 
 @frappe.whitelist()
+def park_current_session(current_session=None):
+	"""Parks the currently running session in Redis and stops the active clock
+	without auto-starting a new session."""
+	user = frappe.session.user
+	if user == "Guest":
+		frappe.throw(_("Login required"), frappe.PermissionError)
+
+	if isinstance(current_session, str):
+		try:
+			current_session = json.loads(current_session)
+		except Exception:
+			current_session = {}
+	cur = dict(current_session or {})
+
+	now_dt = now_datetime()
+	now_ms = int(now_dt.timestamp() * 1000)
+	start_ms = int(cur.get("start_time_ms") or now_ms)
+	elapsed_secs = max(0, int((now_ms - start_ms) / 1000))
+	started_dt = datetime.fromtimestamp(start_ms / 1000.0)
+
+	parked_item = {
+		"park_id": uuid.uuid4().hex[:10],
+		"title": (cur.get("notes") or "").strip() or "Paused Session",
+		"project": cur.get("project") or "",
+		"task_nature": cur.get("task_nature") or "Work",
+		"block_name": cur.get("block_name") or "",
+		"notes_list": cur.get("notes_list") or [],
+		"session_date": started_dt.strftime("%Y-%m-%d"),
+		"from_time": started_dt.strftime("%H:%M:%S"),
+		"parked_to_time": now_dt.strftime("%H:%M:%S"),
+		"elapsed_seconds": elapsed_secs,
+		"parked_at": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+	}
+
+	items = _load_parked(user)
+	items.insert(0, parked_item)
+	_save_parked(user, items)
+	sync_active_session(session_data=None, user=user)
+
+	return {
+		"parked_item": parked_item,
+		"parked_sessions": items,
+	}
+
+
+@frappe.whitelist()
 def park_and_start_session(
 	current_session=None,
 	new_title="Urgent Task",
@@ -167,7 +213,7 @@ def resume_parked_session(park_id, current_session=None):
 
 
 @frappe.whitelist()
-def close_parked_session(park_id, session_date=None, from_time=None, to_time=None, notes=None):
+def close_parked_session(park_id, session_date=None, from_time=None, to_time=None, notes=None, project=None, task_nature=None):
 	"""Finalizes and logs a parked session into a Planned Work Block.
 	Enforces PlannedWorkBlock.validate_no_overlapping_sessions() so overlapping intervals are blocked."""
 	user = frappe.session.user
@@ -193,6 +239,9 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 		et += timedelta(days=1)
 	hours = max(0.02, round((et - st).total_seconds() / 3600.0, 2))
 
+	eff_project = project if project is not None else (target.get("project") or None)
+	eff_nature = task_nature or target.get("task_nature") or "Work"
+
 	block_name = target.get("block_name")
 	if block_name and frappe.db.exists("Planned Work Block", block_name):
 		block = frappe.get_doc("Planned Work Block", block_name)
@@ -203,8 +252,8 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 		block.start_time = f_time
 		block.end_time = t_time
 		block.duration_hours = hours
-		block.project = target.get("project") or None
-		block.task_nature = target.get("task_nature") or "Work"
+		block.project = eff_project or None
+		block.task_nature = eff_nature
 		block.unplanned = 1
 		block.work_item_label = (notes or target.get("title") or "Logged Session").strip()
 		block.deliverable_notes = block.work_item_label
@@ -220,7 +269,7 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 		"to_time": t_time,
 		"hours": hours,
 		"logged_via": "Stopwatch",
-		"task_nature": target.get("task_nature") or "Work",
+		"task_nature": eff_nature,
 		"notes": final_note,
 	})
 	block.save(ignore_permissions=True)
