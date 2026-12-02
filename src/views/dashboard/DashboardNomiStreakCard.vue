@@ -6,78 +6,75 @@
     aria-label="Nomi Daily Work Streak"
   >
     <div class="flex items-center gap-3.5 min-w-0 flex-1">
-      <!-- Day-by-Day Progressive SVG "Nomi" Robot Pet:
-           Day 0: Offline | Day 1: Eyes | Day 2: +Face | Day 3: +Hands | Day 4: +Legs | Day 5+: +Robo-Pup Activity -->
+      <!-- Single Living Puppy Pet ("Nomi") evolving Day 0 -> Day 5+ -->
       <div
         class="w-16 h-16 rounded-2xl flex items-center justify-center shrink-0 relative overflow-hidden"
         :class="[
-          displayStreak.streak >= 5 ? 'nomi-hover' : '',
+          displayStreak.streak >= 5 ? 'pup-bounce' : '',
           isDarkMode ? 'bg-[#141518]' : 'bg-white/90 border border-gray-200'
         ]"
       >
-        <svg viewBox="0 0 72 68" class="w-14 h-14" aria-hidden="true">
-          <!-- Day 0 / Offline -->
+        <svg viewBox="0 0 64 64" class="w-14 h-14" aria-hidden="true">
+          <!-- Day 0 / Missed Working Day: Sleeping Curled Puppy -->
           <template v-if="!displayStreak.alive && !displayStreak.is_holiday_or_off">
-            <rect x="20" y="16" width="28" height="22" rx="7" :fill="bodyFill" stroke="#6B7280" stroke-width="1.5" stroke-dasharray="3 2" />
-            <line x1="26" y1="24" x2="31" y2="29" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" />
-            <line x1="31" y1="24" x2="26" y2="29" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" />
-            <line x1="37" y1="24" x2="42" y2="29" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" />
-            <line x1="42" y1="24" x2="37" y2="29" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" />
-            <line x1="30" y1="33" x2="38" y2="33" stroke="#9CA3AF" stroke-width="2" stroke-linecap="round" />
+            <ellipse cx="32" cy="40" rx="17" ry="10" fill="#4B5563" opacity="0.55" />
+            <circle cx="24" cy="36" r="8" fill="#6B7280" />
+            <path d="M18 33 Q15 39 18 42" fill="#4B5563" />
+            <path d="M21 36 Q24 38 27 36" fill="none" stroke="#E5E7EB" stroke-width="1.6" stroke-linecap="round" />
+            <text x="38" y="24" font-size="8" font-weight="700" fill="#9CA3AF">z</text>
+            <text x="44" y="18" font-size="10" font-weight="700" fill="#9CA3AF">Z</text>
           </template>
 
-          <!-- Holiday / Day Off Resting -->
+          <!-- Holiday / Day Off: Cozy Resting Puppy -->
           <template v-else-if="displayStreak.is_holiday_or_off && !displayStreak.fed_today">
-            <rect x="20" y="16" width="28" height="22" rx="7" :fill="bodyFill" stroke="#34A853" stroke-width="2" />
-            <path d="M25 27 Q28 30 31 27" fill="none" stroke="#34A853" stroke-width="2.2" stroke-linecap="round" />
-            <path d="M37 27 Q40 30 43 27" fill="none" stroke="#34A853" stroke-width="2.2" stroke-linecap="round" />
-            <path d="M29 33 Q34 36 39 33" fill="none" stroke="#34A853" stroke-width="2" stroke-linecap="round" />
+            <ellipse cx="32" cy="40" rx="16" ry="9" fill="#34A853" opacity="0.25" />
+            <circle cx="32" cy="30" r="12" fill="#F59E0B" />
+            <ellipse cx="20" cy="30" rx="4" ry="7" fill="#B45309" />
+            <ellipse cx="44" cy="30" rx="4" ry="7" fill="#B45309" />
+            <path d="M26 29 Q28.5 32 31 29" fill="none" stroke="#1F2937" stroke-width="1.8" stroke-linecap="round" />
+            <path d="M33 29 Q35.5 32 38 29" fill="none" stroke="#1F2937" stroke-width="1.8" stroke-linecap="round" />
+            <ellipse cx="32" cy="33" rx="2.5" ry="1.8" fill="#1F2937" />
           </template>
 
-          <!-- Alive Day 1..5+ -->
+          <!-- Alive Day 1..5+ (Single Living Puppy) -->
           <template v-else>
-            <!-- Day 2+: Antenna + Head/Face -->
-            <template v-if="displayStreak.streak >= 2">
-              <line x1="34" y1="7" x2="34" y2="14" :stroke="accentColor" stroke-width="2.2" stroke-linecap="round" />
-              <circle cx="34" cy="6" r="3" :fill="accentColor" class="nomi-pulse" />
-              <rect x="20" y="14" width="28" height="22" rx="7" :fill="bodyFill" :stroke="accentColor" stroke-width="2" />
-              <!-- Smile -->
-              <path d="M29 30 Q34 34 39 30" fill="none" :stroke="accentColor" stroke-width="2" stroke-linecap="round" />
-            </template>
-
-            <!-- Day 1+: Glowing Blinking Eyes (Day 1 = ONLY Eyes!) -->
-            <circle cx="28" cy="24" r="2.8" :fill="accentColor" class="nomi-blink" />
-            <circle cx="40" cy="24" r="2.8" :fill="accentColor" class="nomi-blink" />
-
-            <!-- Day 3+: Torso + Waving Hands/Arms -->
-            <template v-if="displayStreak.streak >= 3">
-              <rect x="24" y="38" width="20" height="14" rx="5" :fill="bodyFill" :stroke="accentColor" stroke-width="1.8" />
-              <path d="M24 42 L15 47" :stroke="accentColor" stroke-width="2.8" stroke-linecap="round" />
-              <path d="M44 42 L53 34" :stroke="accentColor" stroke-width="2.8" stroke-linecap="round" class="nomi-wave" />
-            </template>
-
-            <!-- Day 4+: Legs & Feet (bouncing) -->
+            <!-- Day 4+: Full Body & Wagging Tail -->
             <template v-if="displayStreak.streak >= 4">
-              <line x1="29" y1="52" x2="29" y2="61" :stroke="accentColor" stroke-width="2.8" stroke-linecap="round" class="nomi-step-l" />
-              <line x1="39" y1="52" x2="39" y2="61" :stroke="accentColor" stroke-width="2.8" stroke-linecap="round" class="nomi-step-r" />
-              <rect x="25" y="60" width="7" height="3.5" rx="1.5" :fill="accentColor" />
-              <rect x="36" y="60" width="7" height="3.5" rx="1.5" :fill="accentColor" />
+              <path d="M22 44 Q13 38 15 31" fill="none" :stroke="furDark" stroke-width="3.5" stroke-linecap="round" class="pup-tail" />
+              <ellipse cx="32" cy="45" rx="12" ry="10" :fill="furMain" />
+              <ellipse cx="32" cy="46" rx="7" ry="7" :fill="furBelly" />
+              <!-- Legs / Hind Paws -->
+              <ellipse cx="23" cy="54" rx="4.5" ry="2.8" :fill="furDark" />
+              <ellipse cx="41" cy="54" rx="4.5" ry="2.8" :fill="furDark" />
             </template>
 
-            <!-- Day 5+: Cute Mini Robo-Pup Companion wagging tail! -->
-            <g v-if="displayStreak.streak >= 5" class="nomi-pup">
-              <!-- Dog Body -->
-              <rect x="49" y="50" width="14" height="9" rx="3.5" fill="#FBBC05" />
-              <!-- Dog Head & Ear -->
-              <circle cx="62" cy="48" r="4.5" fill="#FBBC05" />
-              <path d="M60 44 L58 49" stroke="#B45309" stroke-width="2" stroke-linecap="round" />
-              <!-- Dog Eye -->
-              <circle cx="63.5" cy="47.5" r="1" fill="#1F2937" />
-              <!-- Wagging Tail -->
-              <path d="M49 52 L45 47" stroke="#FBBC05" stroke-width="2.2" stroke-linecap="round" class="nomi-tail" />
-              <!-- Dog Legs -->
-              <line x1="52" y1="59" x2="52" y2="63" stroke="#D97706" stroke-width="2" stroke-linecap="round" />
-              <line x1="60" y1="59" x2="60" y2="63" stroke="#D97706" stroke-width="2" stroke-linecap="round" />
+            <!-- Day 3+: Front Paws -->
+            <template v-if="displayStreak.streak >= 3">
+              <ellipse cx="26" cy="51" rx="3.5" ry="4" :fill="furBelly" stroke="#D97706" stroke-width="1.2" />
+              <ellipse cx="38" cy="51" rx="3.5" ry="4" :fill="furBelly" stroke="#D97706" stroke-width="1.2" class="pup-paw" />
+            </template>
+
+            <!-- Day 2+: Puppy Head, Floppy Ears, Nose & Happy Tongue -->
+            <template v-if="displayStreak.streak >= 2">
+              <ellipse cx="19" cy="26" rx="4.5" ry="8.5" :fill="furDark" transform="rotate(10 19 26)" />
+              <ellipse cx="45" cy="26" rx="4.5" ry="8.5" :fill="furDark" transform="rotate(-10 45 26)" />
+              <circle cx="32" cy="25" r="12.5" :fill="furMain" />
+              <ellipse cx="32" cy="29" rx="7" ry="5" :fill="furBelly" />
+              <ellipse cx="32" cy="27.5" rx="2.6" ry="1.8" fill="#1F2937" />
+              <path d="M29.5 30.5 Q32 33 34.5 30.5" fill="none" stroke="#1F2937" stroke-width="1.6" stroke-linecap="round" />
+              <path d="M31 32 Q32 36 33.5 32" fill="#EA4335" />
+            </template>
+
+            <!-- Day 1+: Expressive Blinking Puppy Eyes (Day 1 = ONLY Eyes + tiny nose!) -->
+            <circle cx="27" cy="23" r="2.5" :fill="displayStreak.streak === 1 ? '#4285F4' : '#1F2937'" class="pup-blink" />
+            <circle cx="37" cy="23" r="2.5" :fill="displayStreak.streak === 1 ? '#4285F4' : '#1F2937'" class="pup-blink" />
+            <circle cx="27.8" cy="22.2" r="0.8" fill="#FFFFFF" />
+            <circle cx="37.8" cy="22.2" r="0.8" fill="#FFFFFF" />
+
+            <!-- Day 5+: Playful Activity — Bouncing Red Ball! -->
+            <g v-if="displayStreak.streak >= 5" class="pup-ball">
+              <circle cx="52" cy="52" r="5" fill="#EA4335" />
+              <path d="M49 50 Q52 48 55 50" fill="none" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round" opacity="0.8" />
             </g>
           </template>
         </svg>
@@ -165,18 +162,20 @@ export default {
       };
     });
 
+    const furMain = "#F59E0B";
+    const furDark = "#B45309";
+    const furBelly = "#FEF3C7";
+
     const accentColor = computed(() => {
       const st = displayStreak.value;
       if (st.is_holiday_or_off && !st.fed_today) return "#34A853";
       const s = st.streak;
-      if (s >= 5) return "#673AB7";
-      if (s === 4) return "#FBBC05";
+      if (s >= 5) return "#EA4335";
+      if (s === 4) return "#F59E0B";
       if (s === 3) return "#34A853";
       if (s >= 1) return "#4285F4";
       return "#9CA3AF";
     });
-
-    const bodyFill = computed(() => (isDarkMode.value ? "#1E1F22" : "#F8F9FA"));
 
     const progressPct = computed(() => {
       const target = displayStreak.value.target_hours || 6;
@@ -185,7 +184,7 @@ export default {
 
     const streakHeading = computed(() => {
       const s = displayStreak.value.streak;
-      if (s === 0) return "Powered Down";
+      if (s === 0) return "Sleeping";
       return `${s} Day${s === 1 ? "" : "s"} Streak`;
     });
 
@@ -193,11 +192,11 @@ export default {
       const st = displayStreak.value;
       if (st.is_holiday_or_off && !st.fed_today) return "Holiday Protected";
       const s = st.streak;
-      if (s >= 5) return "Day 5+ · Nomi & Pup";
-      if (s === 4) return "Day 4 · Legs Unlocked";
-      if (s === 3) return "Day 3 · Hands Unlocked";
-      if (s === 2) return "Day 2 · Face Unlocked";
-      if (s === 1) return "Day 1 · Eyes Unlocked";
+      if (s >= 5) return "Day 5+ · Playtime";
+      if (s === 4) return "Day 4 · Full Pup & Tail";
+      if (s === 3) return "Day 3 · Paws Unlocked";
+      if (s === 2) return "Day 2 · Face & Ears";
+      if (s === 1) return "Day 1 · Eyes Awake";
       return "Offline";
     });
 
@@ -207,17 +206,17 @@ export default {
         return "Holiday / Day Off — Nomi is resting safely and your streak is protected.";
       }
       if (st.fed_today) {
-        if (st.streak === 1) return "Day 1 complete! Eyes unlocked — tomorrow unlocks Nomi's face.";
-        if (st.streak === 2) return "Day 2 complete! Face & smile unlocked — tomorrow unlocks hands.";
-        if (st.streak === 3) return "Day 3 complete! Hands unlocked — tomorrow unlocks legs.";
-        if (st.streak === 4) return "Day 4 complete! Legs unlocked — tomorrow unlocks a Robo-Pup friend!";
-        return `Day ${st.streak}! Nomi & Robo-Pup are thriving together!`;
+        if (st.streak === 1) return "Day 1 complete! Eyes awake — tomorrow unlocks Nomi's face & ears.";
+        if (st.streak === 2) return "Day 2 complete! Face & ears unlocked — tomorrow unlocks paws.";
+        if (st.streak === 3) return "Day 3 complete! Paws unlocked — tomorrow unlocks full body & tail.";
+        if (st.streak === 4) return "Day 4 complete! Full pup unlocked — tomorrow unlocks playtime!";
+        return `Day ${st.streak}! Nomi is happily playing with the ball!`;
       }
       if (!st.alive && st.missed_recent) {
-        return `Missed a working day — hit ${st.target_hours}h today to reboot Nomi from Day 1.`;
+        return `Missed a working day — hit ${st.target_hours}h today to wake Nomi from Day 1.`;
       }
       if (!st.alive) {
-        return `Log ${st.target_hours}h today to unlock Day 1 (Nomi's Eyes)!`;
+        return `Log ${st.target_hours}h today to wake Nomi (Day 1: Eyes)!`;
       }
       const left = Math.max(0, Number((st.target_hours - st.today_hours).toFixed(1)));
       return `Log ${left}h more today to feed Nomi and level up to Day ${st.streak + 1}.`;
@@ -234,7 +233,7 @@ export default {
         return "bg-green-500/15 text-green-700 dark:text-green-300";
       }
       const s = st.streak;
-      if (s >= 5) return "bg-purple-500/15 text-purple-700 dark:text-purple-300";
+      if (s >= 5) return "bg-red-500/15 text-red-700 dark:text-red-300";
       if (s === 4) return "bg-amber-500/15 text-amber-800 dark:text-amber-300";
       if (s === 3) return "bg-green-500/15 text-green-700 dark:text-green-300";
       if (s >= 1) return "bg-blue-500/15 text-blue-700 dark:text-blue-300";
@@ -245,8 +244,10 @@ export default {
       isDarkMode,
       displayStreak,
       toggleNomiStreak,
+      furMain,
+      furDark,
+      furBelly,
       accentColor,
-      bodyFill,
       progressPct,
       streakHeading,
       tierLabel,
@@ -259,35 +260,29 @@ export default {
 </script>
 
 <style scoped>
-@keyframes nomiPulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.25); opacity: 0.75; }
-}
-@keyframes nomiBlink {
+@keyframes pupBlink {
   0%, 92%, 100% { transform: scaleY(1); }
   96% { transform: scaleY(0.15); }
 }
-@keyframes nomiWave {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(-18deg); }
-}
-@keyframes nomiHover {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-2.5px); }
-}
-@keyframes nomiTail {
+@keyframes pupTail {
   0%, 100% { transform: rotate(0deg); }
   50% { transform: rotate(22deg); }
 }
-@keyframes nomiStep {
+@keyframes pupPaw {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.5px); }
+}
+@keyframes pupBall {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes pupBounce {
   0%, 100% { transform: translateY(0px); }
   50% { transform: translateY(-2px); }
 }
-.nomi-pulse { transform-origin: 34px 6px; animation: nomiPulse 1.8s ease-in-out infinite; }
-.nomi-blink { transform-origin: center 24px; animation: nomiBlink 3.4s ease-in-out infinite; }
-.nomi-wave { transform-origin: 44px 42px; animation: nomiWave 1.3s ease-in-out infinite; }
-.nomi-hover { animation: nomiHover 2.2s ease-in-out infinite; }
-.nomi-tail { transform-origin: 49px 52px; animation: nomiTail 0.6s ease-in-out infinite; }
-.nomi-step-l { animation: nomiStep 1.2s ease-in-out infinite; }
-.nomi-step-r { animation: nomiStep 1.2s ease-in-out 0.6s infinite; }
+.pup-blink { transform-origin: center 23px; animation: pupBlink 3.4s ease-in-out infinite; }
+.pup-tail { transform-origin: 22px 44px; animation: pupTail 0.55s ease-in-out infinite; }
+.pup-paw { animation: pupPaw 1s ease-in-out infinite; }
+.pup-ball { animation: pupBall 0.9s ease-in-out infinite; }
+.pup-bounce { animation: pupBounce 1.8s ease-in-out infinite; }
 </style>
