@@ -296,16 +296,17 @@ export function useWorkstationVirtualRoom(w) {
     } catch (_) {}
   };
 
-  const sendHuddleInvite = async (targetUser, durationMins = 15, topic = "") => {
+  const sendHuddleInvite = async (targetUsers, durationMins = 15, topic = "") => {
     virtualRoomLoading.value = true;
     try {
+      const list = Array.isArray(targetUsers) ? targetUsers : [targetUsers].filter(Boolean);
       const res = await postJSON("/api/method/omnitrack.api.virtual_room.send_huddle_invite", {
-        target_user: targetUser,
+        target_users: list,
         duration_mins: durationMins,
         topic,
       });
       if (res && res.message) {
-        showToast?.(`Huddle invite (${durationMins}m) sent`, "success");
+        showToast?.(`Huddle invite (${durationMins}m) sent to ${list.length} teammate(s)`, "success");
       }
       return res?.message || null;
     } catch (e) {

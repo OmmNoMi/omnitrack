@@ -202,39 +202,77 @@ def heartbeat_virtual_room():
 
 
 @frappe.whitelist()
-def send_huddle_invite(target_user, duration_mins=15, topic=""):
+def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, topic=""):
 	initiator = frappe.session.user
-	if not target_user or target_user == initiator:
-		frappe.throw(_("Select a teammate to start a huddle."))
-	if not frappe.db.exists("User", target_user):
-		frappe.throw(_("Selected teammate does not exist."))
+	if target_users is not None:
+		if isinstance(target_users, str):
+			try:
+				parsed = json.loads(target_users)
+				targets = parsed if isinstance(parsed, list) else [x.strip() for x in target_users.split(",") if x.strip()]
+			except Exception:
+				targets = [x.strip() for x in target_users.split(",") if x.strip()]
+		else:
+			targets = list(target_users)
+	elif target_user:
+		targets = [target_user]
+	else:
+		targets = []
+
+	targets = [u for u in dict.fromkeys(targets) if u and u != initiator]
+	if not targets:
+		frappe.throw(_("Select at least one teammate to invite."))
+	for u in targets:
+		if not frappe.db.exists("User", u):
+			frappe.throw(_("Selected teammate {0} does not exist.").format(u))
 
 	mins = max(5, min(120, int(duration_mins or 15)))
 	huddle_id = uuid.uuid4().hex[:12]
 	init_profile = _user_profile(initiator)
-	target_profile = _user_profile(target_user)
+	target_profiles = [_user_profile(u) for u in targets]
 
 	huddle = {
 		"huddle_id": huddle_id,
 		"initiator": initiator,
 		"initiator_name": init_profile["full_name"],
-		"target_user": target_user,
-		"target_name": target_profile["full_name"],
+		"target_user": targets[0],
+		"target_name": target_profiles[0]["full_name"],
+		"target_users": targets,
+		"target_names": [p["full_name"] for p in target_profiles],
+		"accepted_users": [],
+		"participant_blocks": {},
 		"duration_mins": mins,
 		"topic": (topic or "").strip() or "Quick Huddle",
 		"status": "pending",
 		"created_at": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
 	}
 	_save_huddle(huddle)
-	frappe.cache().set_value(
-		f"{INVITE_KEY_PREFIX}{target_user}", huddle_id, expires_in_sec=INVITE_TTL_SECONDS
-	)
-
-	try:
-		frappe.publish_realtime("omnitrack_huddle_invite", huddle, user=target_user)
-	except Exception:
-		pass
+	for u in targets:
+		frappe.cache().set_value(
+			f"{INVITE_KEY_PREFIX}{u}", huddle_id, expires_in_sec=INVITE_TTL_SECONDS
+		)
+		try:
+			frappe.publish_realtime("omnitrack_huddle_invite", huddle, user=u)
+		except Exception:
+			pass
 	return huddle
+
+
+def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt):
+	block = frappe.new_doc("Planned Work Block")
+	block.employee = owner
+	block.work_date = nowdate()
+	block.start_time = start_dt.strftime("%H:%M:%S")
+	block.end_time = end_dt.strftime("%H:%M:%S")
+	block.duration_hours = round(int(duration_mins) / 60.0, 2)
+	block.task_nature = "Meeting"
+	block.unplanned = 1
+	block.status = "In Progress"
+	if partner and partner != owner:
+		block.pairing_partner = partner
+	block.work_item_label = f"Huddle: {topic}"
+	block.deliverable_notes = f"Timed Huddle ({duration_mins}m): {topic}"
+	block.insert(ignore_permissions=True)
+	return block
 
 
 @frappe.whitelist()
@@ -244,53 +282,60 @@ def respond_huddle_invite(huddle_id, accept=True):
 	if not huddle:
 		frappe.throw(_("Huddle invite expired or not found."))
 
-	if user not in (huddle["target_user"], huddle["initiator"]):
+	allowed = set(huddle.get("target_users") or [huddle.get("target_user")]) | {huddle["initiator"]}
+	if user not in allowed:
 		frappe.throw(_("Not authorized for this huddle."), frappe.PermissionError)
 
-	frappe.cache().delete_value(f"{INVITE_KEY_PREFIX}{huddle['target_user']}")
+	frappe.cache().delete_value(f"{INVITE_KEY_PREFIX}{user}")
 	accepted = str(accept).lower() in ("1", "true", "yes") if not isinstance(accept, bool) else accept
 
 	if not accepted:
-		huddle["status"] = "declined"
-		_save_huddle(huddle)
-		try:
-			frappe.publish_realtime("omnitrack_huddle_declined", huddle, user=huddle["initiator"])
-		except Exception:
-			pass
+		targets = huddle.get("target_users") or [huddle.get("target_user")]
+		if len(targets) <= 1 and huddle.get("status") == "pending":
+			huddle["status"] = "declined"
+			_save_huddle(huddle)
+			try:
+				frappe.publish_realtime("omnitrack_huddle_declined", huddle, user=huddle["initiator"])
+			except Exception:
+				pass
 		return huddle
 
 	now_dt = now_datetime()
 	end_dt = now_dt + timedelta(minutes=int(huddle["duration_mins"]))
+	blocks = dict(huddle.get("participant_blocks") or {})
+	accepted_users = list(dict.fromkeys(huddle.get("accepted_users") or []))
 
-	# Create paired Planned Work Block for both participants so shared time is tracked cleanly
-	block = frappe.new_doc("Planned Work Block")
-	block.employee = huddle["initiator"]
-	block.work_date = nowdate()
-	block.start_time = now_dt.strftime("%H:%M:%S")
-	block.end_time = end_dt.strftime("%H:%M:%S")
-	block.duration_hours = round(int(huddle["duration_mins"]) / 60.0, 2)
-	block.task_nature = "Meeting"
-	block.unplanned = 1
-	block.status = "In Progress"
-	block.pairing_partner = huddle["target_user"]
-	block.work_item_label = f"Huddle: {huddle['topic']}"
-	block.deliverable_notes = f"Timed Huddle ({huddle['duration_mins']}m): {huddle['topic']}"
-	block.insert(ignore_permissions=True)
+	if huddle.get("status") != "active":
+		init_block = _create_huddle_block(
+			huddle["initiator"], user, huddle["duration_mins"], huddle["topic"], now_dt, end_dt
+		)
+		blocks[huddle["initiator"]] = init_block.name
+		huddle.update({
+			"status": "active",
+			"started_at": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+			"ends_at": end_dt.strftime("%Y-%m-%d %H:%M:%S"),
+			"block_name": init_block.name,
+		})
 
-	try:
-		PairingEngine.sync_paired_block(block)
-	except Exception:
-		pass
+	if user != huddle["initiator"] and user not in blocks:
+		u_block = _create_huddle_block(
+			user, huddle["initiator"], huddle["duration_mins"], huddle["topic"], now_dt, end_dt
+		)
+		blocks[user] = u_block.name
+		# Link primary pair if 1-on-1
+		init_bname = blocks.get(huddle["initiator"])
+		if init_bname and not frappe.db.get_value("Planned Work Block", init_bname, "paired_block"):
+			frappe.db.set_value("Planned Work Block", init_bname, "paired_block", u_block.name, update_modified=False)
+			frappe.db.set_value("Planned Work Block", u_block.name, "paired_block", init_bname, update_modified=False)
 
-	huddle.update({
-		"status": "active",
-		"started_at": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-		"ends_at": end_dt.strftime("%Y-%m-%d %H:%M:%S"),
-		"block_name": block.name,
-	})
+	if user not in accepted_users:
+		accepted_users.append(user)
+
+	huddle["participant_blocks"] = blocks
+	huddle["accepted_users"] = accepted_users
 	_save_huddle(huddle)
 
-	for participant in (huddle["initiator"], huddle["target_user"]):
+	for participant in {huddle["initiator"], *accepted_users}:
 		frappe.cache().set_value(
 			f"{USER_HUDDLE_PREFIX}{participant}", huddle_id, expires_in_sec=HUDDLE_TTL_SECONDS
 		)
@@ -308,7 +353,8 @@ def extend_huddle(huddle_id, extra_mins=10):
 	huddle = _get_huddle(huddle_id)
 	if not huddle or huddle.get("status") != "active":
 		frappe.throw(_("Active huddle not found."))
-	if user not in (huddle["initiator"], huddle["target_user"]):
+	allowed = {huddle["initiator"], *(huddle.get("accepted_users") or []), *(huddle.get("target_users") or [huddle.get("target_user")])}
+	if user not in allowed:
 		frappe.throw(_("Not authorized."), frappe.PermissionError)
 
 	mins = max(5, min(60, int(extra_mins or 10)))
@@ -318,7 +364,7 @@ def extend_huddle(huddle_id, extra_mins=10):
 	huddle["duration_mins"] = int(huddle["duration_mins"]) + mins
 	_save_huddle(huddle)
 
-	for participant in (huddle["initiator"], huddle["target_user"]):
+	for participant in ({huddle["initiator"], *(huddle.get("accepted_users") or [])}):
 		try:
 			frappe.publish_realtime("omnitrack_huddle_updated", huddle, user=participant)
 		except Exception:
@@ -332,7 +378,8 @@ def end_huddle(huddle_id, save_timesheet=True):
 	huddle = _get_huddle(huddle_id)
 	if not huddle:
 		return {"ok": True, "already_closed": True}
-	if user not in (huddle["initiator"], huddle["target_user"]):
+	allowed = {huddle["initiator"], *(huddle.get("accepted_users") or []), *(huddle.get("target_users") or [huddle.get("target_user")])}
+	if user not in allowed:
 		frappe.throw(_("Not authorized."), frappe.PermissionError)
 
 	now_dt = now_datetime()
@@ -346,32 +393,21 @@ def end_huddle(huddle_id, save_timesheet=True):
 
 	should_save = str(save_timesheet).lower() in ("1", "true", "yes") if not isinstance(save_timesheet, bool) else save_timesheet
 
-	block_name = huddle.get("block_name")
-	if should_save and block_name and frappe.db.exists("Planned Work Block", block_name):
-		block = frappe.get_doc("Planned Work Block", block_name)
-		block.start_time = started_dt.strftime("%H:%M:%S")
-		block.end_time = now_dt.strftime("%H:%M:%S")
-		block.duration_hours = actual_hours
-		block.status = "Completed"
-		block.append("sessions", {
-			"session_date": str(block.work_date),
-			"from_time": started_dt.strftime("%H:%M:%S"),
-			"to_time": now_dt.strftime("%H:%M:%S"),
-			"hours": actual_hours,
-			"logged_via": "Stopwatch",
-			"task_nature": "Meeting",
-			"notes": f"Huddle ({huddle.get('topic', 'Team Huddle')})",
-		})
-		block.save(ignore_permissions=True)
+	block_names = list(dict.fromkeys((huddle.get("participant_blocks") or {}).values()))
+	if not block_names and huddle.get("block_name"):
+		block_names = [huddle["block_name"]]
 
-		if getattr(block, "paired_block", None) and frappe.db.exists("Planned Work Block", block.paired_block):
-			p_block = frappe.get_doc("Planned Work Block", block.paired_block)
-			p_block.start_time = started_dt.strftime("%H:%M:%S")
-			p_block.end_time = now_dt.strftime("%H:%M:%S")
-			p_block.duration_hours = actual_hours
-			p_block.status = "Completed"
-			p_block.append("sessions", {
-				"session_date": str(p_block.work_date),
+	if should_save:
+		for bname in block_names:
+			if not bname or not frappe.db.exists("Planned Work Block", bname):
+				continue
+			block = frappe.get_doc("Planned Work Block", bname)
+			block.start_time = started_dt.strftime("%H:%M:%S")
+			block.end_time = now_dt.strftime("%H:%M:%S")
+			block.duration_hours = actual_hours
+			block.status = "Completed"
+			block.append("sessions", {
+				"session_date": str(block.work_date),
 				"from_time": started_dt.strftime("%H:%M:%S"),
 				"to_time": now_dt.strftime("%H:%M:%S"),
 				"hours": actual_hours,
@@ -379,14 +415,14 @@ def end_huddle(huddle_id, save_timesheet=True):
 				"task_nature": "Meeting",
 				"notes": f"Huddle ({huddle.get('topic', 'Team Huddle')})",
 			})
-			p_block.save(ignore_permissions=True)
+			block.save(ignore_permissions=True)
 
 	huddle["status"] = "ended"
 	huddle["ended_at"] = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 	huddle["actual_hours"] = actual_hours
 	_save_huddle(huddle)
 
-	for participant in (huddle["initiator"], huddle["target_user"]):
+	for participant in ({huddle["initiator"], *(huddle.get("accepted_users") or []), *(huddle.get("target_users") or [])}):
 		frappe.cache().delete_value(f"{USER_HUDDLE_PREFIX}{participant}")
 		try:
 			frappe.publish_realtime("omnitrack_huddle_ended", huddle, user=participant)

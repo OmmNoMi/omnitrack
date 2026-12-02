@@ -143,7 +143,7 @@
         </div>
       </div>
 
-      <!-- Tap for Timed Huddle (15m / 30m) -->
+      <!-- Tap for Timed Huddle (15m / 30m) — Multi-Person Invite -->
       <div
         v-else
         class="rounded-xl p-3.5 border space-y-2.5"
@@ -151,18 +151,42 @@
       >
         <div class="flex items-center justify-between">
           <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-400' : 'text-gray-500'">
-            Timed Huddle (Auto-Logs Both)
+            Timed Meeting / Huddle (Auto-Logs Everyone Who Accepts)
           </h4>
         </div>
         <template v-if="teammates.length > 0">
+          <!-- Selected teammate chips -->
+          <div v-if="huddleTargets.length > 0" class="flex flex-wrap gap-1.5">
+            <span
+              v-for="uid in huddleTargets"
+              :key="uid"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-500/15 text-blue-700 dark:text-blue-300"
+            >
+              <span>{{ teammateLabel(uid) }}</span>
+              <button
+                type="button"
+                class="hover:text-red-500 font-bold leading-none"
+                aria-label="Remove person"
+                @click="removeTarget(uid)"
+              >
+                ×
+              </button>
+            </span>
+          </div>
+
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select
-              v-model="huddleTarget"
+              v-model="pendingPick"
               class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+              @change="addPickedTarget"
             >
-              <option value="" disabled>Pick teammate...</option>
-              <option v-for="m in teammates" :key="m.name" :value="m.name">
+              <option value="">+ Add person...</option>
+              <option
+                v-for="m in availableTeammates"
+                :key="m.name"
+                :value="m.name"
+              >
                 {{ m.full_name || m.name }}
               </option>
             </select>
@@ -183,7 +207,7 @@
             <input
               v-model="huddleTopic"
               type="text"
-              placeholder="Topic (optional)"
+              placeholder="Meeting topic (optional)"
               class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
             />
@@ -194,12 +218,12 @@
               theme="blue"
               size="sm"
               icon-left="zap"
-              :disabled="!huddleTarget"
+              :disabled="huddleTargets.length === 0"
               :loading="virtualRoomLoading"
-              label="Send huddle invite"
+              label="Save and invite"
               @click="startHuddle"
             >
-              Tap for {{ huddleDuration }}m Huddle
+              Save &amp; Invite ({{ huddleTargets.length }}) · {{ huddleDuration }}m
             </Button>
           </div>
         </template>
@@ -242,7 +266,8 @@ export default {
     const editing = ref(false);
     const draftName = ref("");
     const draftUrl = ref("");
-    const huddleTarget = ref("");
+    const pendingPick = ref("");
+    const huddleTargets = ref([]);
     const huddleDuration = ref(15);
     const huddleTopic = ref("");
 
@@ -254,6 +279,26 @@ export default {
     const teammates = computed(() =>
       (ctx.teamMembers.value || []).filter((m) => m.name && m.name !== ctx.currentUser.value)
     );
+
+    const availableTeammates = computed(() =>
+      teammates.value.filter((m) => !huddleTargets.value.includes(m.name))
+    );
+
+    const teammateLabel = (uid) => {
+      const m = teammates.value.find((t) => t.name === uid);
+      return m ? (m.full_name || m.name) : uid;
+    };
+
+    const addPickedTarget = () => {
+      if (pendingPick.value && !huddleTargets.value.includes(pendingPick.value)) {
+        huddleTargets.value.push(pendingPick.value);
+      }
+      pendingPick.value = "";
+    };
+
+    const removeTarget = (uid) => {
+      huddleTargets.value = huddleTargets.value.filter((u) => u !== uid);
+    };
 
     watch(open, (isOpen) => {
       if (isOpen) {
@@ -277,8 +322,9 @@ export default {
     };
 
     const startHuddle = async () => {
-      if (!huddleTarget.value) return;
-      await ctx.sendHuddleInvite(huddleTarget.value, huddleDuration.value, huddleTopic.value);
+      if (huddleTargets.value.length === 0) return;
+      await ctx.sendHuddleInvite(huddleTargets.value, huddleDuration.value, huddleTopic.value);
+      huddleTargets.value = [];
       huddleTopic.value = "";
     };
 
@@ -286,10 +332,15 @@ export default {
       ...ctx,
       open,
       teammates,
+      availableTeammates,
+      teammateLabel,
+      addPickedTarget,
+      removeTarget,
       editing,
       draftName,
       draftUrl,
-      huddleTarget,
+      pendingPick,
+      huddleTargets,
       huddleDuration,
       huddleTopic,
       toggleEdit,
