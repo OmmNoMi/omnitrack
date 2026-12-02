@@ -145,7 +145,7 @@
 
       <!-- Waiting for teammate(s) to accept -->
       <div
-        v-if="!virtualRoom.active_huddle && pendingSentHuddle"
+        v-else-if="pendingSentHuddle"
         class="rounded-xl px-3.5 py-2.5 border border-amber-500/40 bg-amber-50/60 dark:bg-amber-950/25 flex items-center justify-between gap-2"
       >
         <div class="min-w-0">

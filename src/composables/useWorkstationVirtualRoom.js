@@ -262,11 +262,11 @@ export function useWorkstationVirtualRoom(w) {
   const saveVirtualRoomSettings = async (roomName, roomUrl) => {
     virtualRoomLoading.value = true;
     try {
-      const res = await postJSON("virtual_room.update_virtual_room_settings", {
+      const payload = await postJSON("virtual_room.update_virtual_room_settings", {
         room_name: roomName,
         room_url: roomUrl,
       });
-      if (res && res.message) applyVirtualRoomPayload(res.message);
+      if (payload) applyVirtualRoomPayload(payload);
       showToast?.("Virtual Room link saved", "success");
       return true;
     } catch (e) {
@@ -282,8 +282,8 @@ export function useWorkstationVirtualRoom(w) {
       window.open(virtualRoom.value.room_url, "_blank", "noopener");
     }
     try {
-      const res = await postJSON("virtual_room.join_virtual_room", {});
-      if (res && res.message) applyVirtualRoomPayload(res.message);
+      const payload = await postJSON("virtual_room.join_virtual_room", {});
+      if (payload) applyVirtualRoomPayload(payload);
       showToast?.("Joined Virtual Room", "success");
     } catch (e) {
       showToast?.(e?.message || "Failed to join room", "danger");
@@ -292,8 +292,8 @@ export function useWorkstationVirtualRoom(w) {
 
   const leaveVirtualRoom = async () => {
     try {
-      const res = await postJSON("virtual_room.leave_virtual_room", {});
-      if (res && res.message) applyVirtualRoomPayload(res.message);
+      const payload = await postJSON("virtual_room.leave_virtual_room", {});
+      if (payload) applyVirtualRoomPayload(payload);
       showToast?.("Left Virtual Room", "info");
     } catch (_) {}
   };
@@ -302,7 +302,7 @@ export function useWorkstationVirtualRoom(w) {
     virtualRoomLoading.value = true;
     try {
       const list = Array.isArray(targetUsers) ? targetUsers : [targetUsers].filter(Boolean);
-      const res = await postJSON("virtual_room.send_huddle_invite", {
+      const huddle = await postJSON("virtual_room.send_huddle_invite", {
         target_users: list,
         duration_mins: durationMins,
         topic,
@@ -310,11 +310,11 @@ export function useWorkstationVirtualRoom(w) {
         task: task || null,
         meet_url: meetUrl || null,
       });
-      if (res && res.message) {
-        pendingSentHuddle.value = res.message;
+      if (huddle) {
+        pendingSentHuddle.value = huddle;
         showToast?.(`Huddle invite (${durationMins}m) sent to ${list.length} teammate(s)`, "success");
       }
-      return res?.message || null;
+      return huddle || null;
     } catch (e) {
       showToast?.(e?.message || "Could not send huddle invite", "danger");
       return null;
@@ -325,11 +325,10 @@ export function useWorkstationVirtualRoom(w) {
 
   const respondHuddleInvite = async (huddleId, accept = true) => {
     try {
-      const res = await postJSON("virtual_room.respond_huddle_invite", {
+      const h = await postJSON("virtual_room.respond_huddle_invite", {
         huddle_id: huddleId,
         accept,
       });
-      const h = res?.message;
       if (accept && h) {
         warnedTwoMin = false;
         pendingSentHuddle.value = null;
@@ -353,13 +352,13 @@ export function useWorkstationVirtualRoom(w) {
     const h = virtualRoom.value.active_huddle;
     if (!h) return;
     try {
-      const res = await postJSON("virtual_room.extend_huddle", {
+      const updated = await postJSON("virtual_room.extend_huddle", {
         huddle_id: h.huddle_id,
         extra_mins: extraMins,
       });
-      if (res && res.message) {
+      if (updated) {
         warnedTwoMin = false;
-        virtualRoom.value = { ...virtualRoom.value, active_huddle: res.message };
+        virtualRoom.value = { ...virtualRoom.value, active_huddle: updated };
         syncCountdown();
         showToast?.(`Huddle extended +${extraMins}m`, "success");
       }
@@ -372,7 +371,7 @@ export function useWorkstationVirtualRoom(w) {
     const h = virtualRoom.value.active_huddle;
     if (!h) return;
     try {
-      const res = await postJSON("virtual_room.end_huddle", {
+      const ended = await postJSON("virtual_room.end_huddle", {
         huddle_id: h.huddle_id,
         save_timesheet: saveTimesheet,
       });
@@ -381,9 +380,10 @@ export function useWorkstationVirtualRoom(w) {
       closeHuddlePiP();
       try { window.focus(); } catch (_) {}
       if (fetchWorkstationData) await fetchWorkstationData();
-      const hrs = res?.message?.actual_hours;
+      const hrs = Number(ended?.actual_hours || 0);
+      const durLabel = hrs >= 1 ? `${hrs}h` : `${Math.max(1, Math.round(hrs * 60))}m`;
       showToast?.(
-        saveTimesheet ? `Huddle saved (${hrs || 0}h logged for both)` : "Huddle closed",
+        saveTimesheet ? `Huddle saved (${durLabel} logged for all)` : "Huddle closed",
         "success"
       );
     } catch (e) {
