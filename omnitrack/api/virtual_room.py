@@ -77,6 +77,11 @@ def _user_profile(user):
 	}
 
 
+def _huddle_lock(huddle_id):
+	site = getattr(frappe.local, "site", None) or "default"
+	return frappe.cache().lock(f"{site}:{HUDDLE_LOCK_PREFIX}{huddle_id}", timeout=30)
+
+
 def _get_huddle(huddle_id):
 	if not huddle_id:
 		return None
@@ -316,7 +321,7 @@ def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt,
 @frappe.whitelist()
 def respond_huddle_invite(huddle_id, accept=True):
 	user = frappe.session.user
-	with frappe.cache().lock(f"{HUDDLE_LOCK_PREFIX}{huddle_id}", timeout=10):
+	with _huddle_lock(huddle_id):
 		huddle = _get_huddle(huddle_id)
 		if not huddle:
 			frappe.throw(_("This invite has expired."))
@@ -398,7 +403,7 @@ def respond_huddle_invite(huddle_id, accept=True):
 @frappe.whitelist()
 def extend_huddle(huddle_id, extra_mins=10):
 	user = frappe.session.user
-	with frappe.cache().lock(f"{HUDDLE_LOCK_PREFIX}{huddle_id}", timeout=10):
+	with _huddle_lock(huddle_id):
 		huddle = _get_huddle(huddle_id)
 		if not huddle or huddle.get("status") != "active":
 			frappe.throw(_("Active huddle not found."))
@@ -424,7 +429,7 @@ def extend_huddle(huddle_id, extra_mins=10):
 @frappe.whitelist()
 def end_huddle(huddle_id, save_timesheet=True):
 	user = frappe.session.user
-	with frappe.cache().lock(f"{HUDDLE_LOCK_PREFIX}{huddle_id}", timeout=10):
+	with _huddle_lock(huddle_id):
 		huddle = _get_huddle(huddle_id)
 		if not huddle:
 			return {"ok": True, "already_closed": True}
@@ -508,7 +513,7 @@ def close_expired_huddle_blocks():
 	now_dt = now_datetime()
 	open_blocks = frappe.get_all(
 		"Planned Work Block",
-		filters={"status": "In Progress", "work_item_label": ["like", "Huddle:%"]},
+		filters={"status": ["in", ["In Progress", "Planned"]], "work_item_label": ["like", "Huddle:%"]},
 		fields=["name", "work_date", "end_time", "actual_hours"],
 		limit=200,
 	)

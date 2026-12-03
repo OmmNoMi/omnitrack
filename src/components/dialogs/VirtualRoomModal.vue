@@ -66,24 +66,24 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label for="vr-room-name" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Room name</label>
-              <input
+              <TextInput
                 id="vr-room-name"
                 v-model="draftName"
                 type="text"
+                variant="outline"
+                size="sm"
                 placeholder="Co-Work Room"
-                class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
               />
             </div>
             <div>
               <label for="vr-meet-url" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Google Meet URL</label>
-              <input
+              <TextInput
                 id="vr-meet-url"
                 v-model="draftUrl"
                 type="url"
+                variant="outline"
+                size="sm"
                 placeholder="https://meet.google.com/xxx-xxxx-xxx"
-                class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
               />
             </div>
           </div>
@@ -180,75 +180,72 @@
             Tap teammates to invite:
           </p>
           <div class="flex flex-wrap gap-1.5">
-            <button
+            <Button
               v-for="m in teammates"
               :key="m.name"
-              type="button"
+              :variant="huddleTargets.includes(m.name) ? 'solid' : 'outline'"
+              :theme="huddleTargets.includes(m.name) ? 'blue' : 'gray'"
+              size="sm"
+              class="!rounded-full"
               :aria-pressed="huddleTargets.includes(m.name)"
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer"
-              :class="huddleTargets.includes(m.name)
-                ? 'bg-blue-600 text-white border-blue-600'
-                : (isDarkMode ? 'bg-[#121212] border-gray-700 text-gray-200 hover:border-blue-500' : 'bg-white border-gray-300 text-gray-800 hover:border-blue-500')"
+              :label="m.full_name || m.name"
               @click="toggleTarget(m.name)"
             >
-              <span>{{ huddleTargets.includes(m.name) ? '✓' : '+' }}</span>
-              <span>{{ m.full_name || m.name }}</span>
-            </button>
+              <span>{{ huddleTargets.includes(m.name) ? '✓' : '+' }} {{ m.full_name || m.name }}</span>
+            </Button>
           </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div class="sm:col-span-2">
             <label for="vr-huddle-topic" class="sr-only">Meeting name or topic</label>
-            <input
+            <TextInput
               id="vr-huddle-topic"
               v-model="huddleTopic"
               type="text"
+              variant="outline"
+              size="sm"
               placeholder="Meeting name / topic"
-              class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
             />
           </div>
 
           <div>
             <label for="vr-huddle-project" class="sr-only">Project</label>
-            <select
+            <Combobox
               id="vr-huddle-project"
-              v-model="huddleProject"
-              class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-            >
-              <option value="">Project (optional)</option>
-              <option v-for="p in (projects || [])" :key="p.name" :value="p.name">
-                {{ p.project_name || p.name }}
-              </option>
-            </select>
+              open-on-click
+              variant="outline"
+              size="sm"
+              :model-value="huddleProject"
+              :options="projectOptions"
+              placeholder="Project (optional)"
+              @update:model-value="onSelectProject"
+            />
           </div>
 
           <div>
             <label for="vr-huddle-task" class="sr-only">Task</label>
-            <select
+            <Combobox
               id="vr-huddle-task"
-              v-model="huddleTask"
-              class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-            >
-              <option value="">Task (optional)</option>
-              <option v-for="t in filteredTasks" :key="t.name" :value="t.name">
-                {{ t.subject || t.name }}
-              </option>
-            </select>
+              open-on-click
+              variant="outline"
+              size="sm"
+              :model-value="huddleTask"
+              :options="taskOptions"
+              placeholder="Task (optional)"
+              @update:model-value="onSelectTask"
+            />
           </div>
 
           <div class="sm:col-span-2">
             <label for="vr-huddle-meet-url" class="sr-only">Custom Google Meet URL</label>
-            <input
+            <TextInput
               id="vr-huddle-meet-url"
               v-model="huddleMeetUrl"
               type="url"
-              :placeholder="virtualRoom.room_url ? `Uses Room Meet URL (or paste custom link)` : 'Paste Google Meet URL (optional)'"
-              class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+              variant="outline"
+              size="sm"
+              :placeholder="virtualRoom.room_url ? 'Uses Room Meet URL (or paste custom link)' : 'Paste Google Meet URL (optional)'"
             />
           </div>
         </div>
@@ -259,19 +256,18 @@
 
         <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
           <div class="flex items-center gap-1">
-            <button
+            <Button
               v-for="mins in [15, 30, 45]"
               :key="mins"
-              type="button"
+              :variant="huddleDuration === mins ? 'solid' : 'outline'"
+              :theme="huddleDuration === mins ? 'blue' : 'gray'"
+              size="sm"
               :aria-pressed="huddleDuration === mins"
-              class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
-              :class="huddleDuration === mins
-                ? 'bg-blue-600 text-white border-blue-600'
-                : (isDarkMode ? 'bg-[#121212] border-gray-700 text-gray-300' : 'bg-white border-gray-300 text-gray-700')"
+              :label="`${mins} minutes`"
               @click="huddleDuration = mins"
             >
               {{ mins }}m
-            </button>
+            </Button>
           </div>
           <Button
             variant="solid"
@@ -363,6 +359,24 @@ export default {
       return list.filter((t) => t.project === huddleProject.value);
     });
 
+    const projectOptions = computed(() => [
+      { label: "Project (optional)", value: "" },
+      ...(projects.value || []).map((p) => ({ label: p.project_name || p.name, value: p.name })),
+    ]);
+
+    const taskOptions = computed(() => [
+      { label: "Task (optional)", value: "" },
+      ...filteredTasks.value.map((t) => ({ label: t.subject || t.name, value: t.name })),
+    ]);
+
+    const onSelectProject = (val) => {
+      huddleProject.value = val && typeof val === "object" ? (val.value || "") : (val || "");
+    };
+
+    const onSelectTask = (val) => {
+      huddleTask.value = val && typeof val === "object" ? (val.value || "") : (val || "");
+    };
+
     watch(huddleProject, () => {
       if (huddleTask.value && !filteredTasks.value.some((t) => t.name === huddleTask.value)) {
         huddleTask.value = "";
@@ -398,7 +412,7 @@ export default {
     watch(open, (isOpen) => {
       if (isOpen) {
         editing.value = false;
-        draftName.value = virtualRoom.value.room_name || "OmmNoMi Co-Work Room";
+        draftName.value = virtualRoom.value.room_name || "Co-Work Room";
         draftUrl.value = virtualRoom.value.room_url || "";
       }
     });
@@ -406,7 +420,7 @@ export default {
     const toggleEdit = () => {
       editing.value = !editing.value;
       if (editing.value) {
-        draftName.value = virtualRoom.value.room_name || "OmmNoMi Co-Work Room";
+        draftName.value = virtualRoom.value.room_name || "Co-Work Room";
         draftUrl.value = virtualRoom.value.room_url || "";
       }
     };
@@ -468,6 +482,10 @@ export default {
       huddleProject,
       huddleTask,
       huddleMeetUrl,
+      projectOptions,
+      taskOptions,
+      onSelectProject,
+      onSelectTask,
       filteredTasks,
       toggleEdit,
       saveEdit,

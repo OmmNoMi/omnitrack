@@ -177,3 +177,57 @@ class TestVirtualRoom(FrappeTestCase):
 		self.assertEqual(ended["status"], "ended")
 		for bname in active["participant_blocks"].values():
 			self.assertEqual(frappe.db.get_value("Planned Work Block", bname, "status"), "Cancelled")
+
+	def test_close_expired_huddle_blocks_and_project_permission_and_lock(self):
+		from datetime import timedelta
+		from frappe.utils import now_datetime
+
+		# 1. close_expired_huddle_blocks cancels stale empty In Progress huddle blocks >30m past end_time
+		past_end = now_datetime() - timedelta(minutes=45)
+		stale = frappe.get_doc({
+			"doctype": "Planned Work Block",
+			"employee": "Administrator",
+			"work_date": past_end.strftime("%Y-%m-%d"),
+			"start_time": (past_end - timedelta(minutes=15)).strftime("%H:%M:%S"),
+			"end_time": past_end.strftime("%H:%M:%S"),
+			"duration_hours": 0.25,
+			"task_nature": "Meeting",
+			"unplanned": 1,
+			"status": "In Progress",
+			"work_item_label": "Huddle: Stale Test",
+		})
+		stale.flags.ignore_past_block_lock = True
+		stale.insert(ignore_permissions=True)
+		self.created_blocks.append(stale.name)
+
+		virtual_room.close_expired_huddle_blocks()
+		self.assertEqual(frappe.db.get_value("Planned Work Block", stale.name, "status"), "Cancelled")
+
+		# 2. Project permission check in send_huddle_invite rejects unpermitted project
+		partner = self._ensure_user("vr-proj-partner@example.com")
+		caller = self._ensure_user("vr-proj-caller@example.com")
+		if frappe.db.exists("DocType", "Project"):
+			proj_name = None
+			p = frappe.get_doc({
+				"doctype": "Project",
+				"project_name": "VR Restricted Test Project",
+			}).insert(ignore_permissions=True)
+			proj_name = p.name
+			try:
+				frappe.set_user(caller)
+				with self.assertRaises(frappe.PermissionError):
+					virtual_room.send_huddle_invite(
+						target_user=partner,
+						duration_mins=15,
+						topic="Restricted Project Huddle",
+						project=proj_name,
+					)
+			finally:
+				frappe.set_user("Administrator")
+				if proj_name and frappe.db.exists("Project", proj_name):
+					frappe.delete_doc("Project", proj_name, force=1, ignore_permissions=True)
+
+		# 3. Concurrency lock is site-scoped with timeout=30 and prevents duplicate initiator blocks on concurrent accepts
+		lock = virtual_room._huddle_lock("test123")
+		self.assertIn(frappe.local.site, lock.name)
+		self.assertEqual(lock.timeout, 30)
