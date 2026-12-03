@@ -156,7 +156,7 @@
             Waiting for {{ (pendingSentHuddle.target_names || [pendingSentHuddle.target_name]).join(', ') }} to accept...
           </p>
           <p class="text-[11px] truncate" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
-            {{ pendingSentHuddle.topic }} · {{ pendingSentHuddle.duration_mins }}m (timesheet &amp; timer start on accept)
+            {{ pendingSentHuddle.topic }} · {{ pendingSentHuddle.duration_mins }}m (work session &amp; timer start on accept)
           </p>
         </div>
         <Button variant="ghost" size="sm" label="Dismiss" @click="pendingSentHuddle = null">Dismiss</Button>
@@ -187,11 +187,12 @@
               :theme="huddleTargets.includes(m.name) ? 'blue' : 'gray'"
               size="sm"
               class="!rounded-full"
+              :icon-left="huddleTargets.includes(m.name) ? 'check' : 'plus'"
               :aria-pressed="huddleTargets.includes(m.name)"
               :label="m.full_name || m.name"
               @click="toggleTarget(m.name)"
             >
-              <span>{{ huddleTargets.includes(m.name) ? '✓' : '+' }} {{ m.full_name || m.name }}</span>
+              <span>{{ m.full_name || m.name }}</span>
             </Button>
           </div>
         </div>

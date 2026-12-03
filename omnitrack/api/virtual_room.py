@@ -303,7 +303,7 @@ def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt,
 	block.start_time = start_dt.strftime("%H:%M:%S")
 	block.end_time = end_dt.strftime("%H:%M:%S")
 	block.duration_hours = round(int(duration_mins) / 60.0, 2)
-	block.task_nature = "Meeting"
+	block.task_nature = "Work"
 	block.unplanned = 1
 	block.status = "In Progress"
 	if project and frappe.db.exists("Project", project):
@@ -492,7 +492,7 @@ def end_huddle(huddle_id, save_timesheet=True):
 				"to_time": now_dt.strftime("%H:%M:%S"),
 				"hours": actual_hours,
 				"logged_via": "Stopwatch",
-				"task_nature": "Meeting",
+				"task_nature": "Work",
 				"notes": f"Huddle ({huddle.get('topic', 'Team Huddle')}) {session_marker}",
 			})
 			block.save(ignore_permissions=True)

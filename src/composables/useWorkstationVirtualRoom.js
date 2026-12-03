@@ -96,7 +96,7 @@ export function useWorkstationVirtualRoom(w) {
       try { pipWindowRef.value.close(); } catch (_) {}
     }
     pipWindowRef.value = null;
-    if (document.title.startsWith("⏱ ")) {
+    if (document.title.startsWith("Huddle ") || document.title.startsWith("Time up ")) {
       document.title = "OmniTrack Workstation | OmmNoMi";
     }
   };
@@ -166,8 +166,8 @@ export function useWorkstationVirtualRoom(w) {
       huddleRemainingSeconds.value = rem;
       if (virtualRoom.value.active_huddle) {
         document.title = rem > 0
-          ? `⏱ ${formatCountdown(rem)} Huddle · OmniTrack`
-          : `⏱ Time up · OmniTrack`;
+          ? `Huddle ${formatCountdown(rem)} · OmniTrack`
+          : `Time up · OmniTrack`;
       }
       if (rem > 0 && rem <= 120 && !warnedTwoMin) {
         warnedTwoMin = true;
