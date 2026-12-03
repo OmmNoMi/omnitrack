@@ -12,16 +12,12 @@ class TestNomiStreak(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		self.created_blocks = []
+		self.created_users = []
 		self.orig_user = frappe.session.user
 		frappe.set_user("Administrator")
-		self.orig_pref = frappe.db.get_default("omnitrack_show_nomi_streak", "Administrator")
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
-		if self.orig_pref is None:
-			frappe.db.set_default("omnitrack_show_nomi_streak", "1", parent="Administrator")
-		else:
-			frappe.db.set_default("omnitrack_show_nomi_streak", self.orig_pref, parent="Administrator")
 		for bname in self.created_blocks:
 			if frappe.db.exists("Planned Work Block", bname):
 				doc = frappe.get_doc("Planned Work Block", bname)
@@ -30,19 +26,35 @@ class TestNomiStreak(FrappeTestCase):
 					doc.flags.ignore_links = True
 					doc.save(ignore_permissions=True)
 				frappe.delete_doc("Planned Work Block", bname, force=1, ignore_permissions=True)
+		for uid in self.created_users:
+			if frappe.db.exists("User", uid):
+				frappe.delete_doc("User", uid, force=1, ignore_permissions=True)
 		frappe.set_user(self.orig_user)
 		super().tearDown()
 
-	def _log_day(self, day_date, hours):
+	def _make_user(self, email, role="OmniTrack User"):
+		if not frappe.db.exists("User", email):
+			u = frappe.get_doc({
+				"doctype": "User",
+				"email": email,
+				"first_name": email.split("@")[0],
+				"enabled": 1,
+				"user_type": "System User",
+				"roles": [{"role": role}],
+			}).insert(ignore_permissions=True)
+			self.created_users.append(u.name)
+		return email
+
+	def _log_day(self, user, day_date, hours, task_nature="Work"):
 		d_str = str(day_date)
 		b = frappe.get_doc({
 			"doctype": "Planned Work Block",
-			"employee": "Administrator",
+			"employee": user,
 			"work_date": d_str,
 			"start_time": "09:00:00",
 			"end_time": "17:00:00",
 			"duration_hours": hours,
-			"task_nature": "Work",
+			"task_nature": task_nature,
 			"unplanned": 1,
 			"sessions": [{
 				"session_date": d_str,
@@ -50,7 +62,7 @@ class TestNomiStreak(FrappeTestCase):
 				"to_time": "17:00:00",
 				"hours": hours,
 				"logged_via": "Manual",
-				"task_nature": "Work",
+				"task_nature": task_nature,
 				"notes": "Target work",
 			}],
 		})
@@ -60,6 +72,8 @@ class TestNomiStreak(FrappeTestCase):
 		self.created_blocks.append(b.name)
 
 	def test_streak_and_holiday_protection_and_reset(self):
+		emp = self._make_user("streak-emp@example.com")
+		frappe.set_user(emp)
 		today = getdate(nowdate())
 		target = streak._get_target_hours()
 
@@ -71,12 +85,13 @@ class TestNomiStreak(FrappeTestCase):
 				workdays.append(cur)
 			cur -= timedelta(days=1)
 
-		# Log target on workdays[0] and workdays[1], skip workdays[2]
-		self._log_day(workdays[0], target)
-		self._log_day(workdays[1], target)
+		# Log target on workdays[0] and workdays[1], and only a Break on workdays[2] (must not count)
+		self._log_day(emp, workdays[0], target, task_nature="Work")
+		self._log_day(emp, workdays[1], target, task_nature="Work")
+		self._log_day(emp, workdays[2], target, task_nature="Break")
 
-		res = streak.get_nomi_streak(user="Administrator")
-		self.assertGreaterEqual(res["streak"], 2)
+		res = streak.get_nomi_streak(user=emp, lookback_days=99999)
+		self.assertEqual(res["streak"], 2)
 		self.assertTrue(res["alive"])
 		self.assertGreaterEqual(res["tier"], 1)
 
@@ -85,3 +100,20 @@ class TestNomiStreak(FrappeTestCase):
 		self.assertFalse(off["show_nomi_streak"])
 		on = streak.toggle_nomi_streak(enabled=True)
 		self.assertTrue(on["show_nomi_streak"])
+
+	def test_security_and_cross_user_guards(self):
+		user_a = self._make_user("streak-a@example.com")
+		user_b = self._make_user("streak-b@example.com")
+
+		# Guest rejected
+		self.assertIsNone(streak.get_nomi_streak_for_user("Guest"))
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			streak.get_nomi_streak(user=user_a)
+		with self.assertRaises(frappe.PermissionError):
+			streak.toggle_nomi_streak(enabled=False)
+
+		# Standard user cannot query another user's streak
+		frappe.set_user(user_b)
+		with self.assertRaises(frappe.PermissionError):
+			streak.get_nomi_streak(user=user_a)

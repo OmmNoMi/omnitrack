@@ -99,7 +99,15 @@
 
         <!-- Feed Nomi Progress Bar -->
         <div class="flex items-center gap-2.5 max-w-sm">
-          <div class="flex-1 h-2 rounded-full overflow-hidden" :class="isDarkMode ? 'bg-gray-800' : 'bg-gray-200'">
+          <div
+            class="flex-1 h-2 rounded-full overflow-hidden"
+            :class="isDarkMode ? 'bg-gray-800' : 'bg-gray-200'"
+            role="progressbar"
+            :aria-valuenow="progressPct"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-label="Daily work streak progress"
+          >
             <div
               class="h-full rounded-full transition-all duration-500"
               :style="{ width: progressPct + '%', backgroundColor: accentColor }"
@@ -138,29 +146,7 @@ export default {
       "toggleNomiStreak",
     ]);
 
-    const previewDay = computed(() => {
-      if (typeof window === "undefined") return null;
-      const hashQuery = window.location.hash.split("?")[1] || "";
-      const params = new URLSearchParams(window.location.search || hashQuery);
-      const raw = params.get("nomi_preview");
-      if (raw === null) return null;
-      const n = Number(raw);
-      return Number.isFinite(n) && n >= 0 ? n : null;
-    });
-
-    const displayStreak = computed(() => {
-      const base = nomiStreak.value;
-      if (previewDay.value === null) return base;
-      const d = previewDay.value;
-      return {
-        ...base,
-        streak: d,
-        alive: d > 0,
-        fed_today: d > 0,
-        is_holiday_or_off: false,
-        today_hours: d > 0 ? base.target_hours : 0,
-      };
-    });
+    const displayStreak = computed(() => nomiStreak.value);
 
     const furMain = "#F59E0B";
     const furDark = "#B45309";

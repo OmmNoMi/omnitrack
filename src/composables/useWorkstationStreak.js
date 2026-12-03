@@ -1,7 +1,7 @@
 import { ref } from "vue";
 
 /**
- * Evolving Daily Work Streak ("Nomi" Mini Robot Pet) with Holiday Protection
+ * Evolving Daily Work Streak ("Nomi" Living Puppy Pet) with Holiday Protection
  * and per-user opt-out toggle in the 3-line Menu.
  */
 export function useWorkstationStreak(w) {

@@ -5,6 +5,7 @@ from datetime import timedelta
 import frappe
 from frappe import _
 from frappe.utils import flt, getdate, nowdate
+from omnitrack.permissions import can_access_user_data, is_project_client
 
 
 def _get_target_hours():
@@ -78,6 +79,7 @@ def _hours_by_day(user, start_date, end_date):
 		INNER JOIN `tabPlanned Work Block` b ON b.name = s.parent
 		WHERE b.employee = %s
 		  AND COALESCE(b.status, '') != 'Cancelled'
+		  AND COALESCE(s.task_nature, 'Work') NOT IN ('Break', '🌴 Leave', '🤒 Absent', 'Away')
 		  AND s.session_date BETWEEN %s AND %s
 		GROUP BY s.session_date
 		""",
@@ -103,11 +105,12 @@ def _tier_for_streak(streak):
 	return 4
 
 
-@frappe.whitelist()
-def get_nomi_streak(user=None, lookback_days=60):
-	user = user or frappe.session.user
+def get_nomi_streak_for_user(user=None, lookback_days=60):
+	if not user or user == "Guest" or is_project_client(user):
+		return None
 	today = getdate(nowdate())
-	start = today - timedelta(days=int(lookback_days))
+	days = max(1, min(365, int(lookback_days or 60)))
+	start = today - timedelta(days=days)
 	target_hours = _get_target_hours()
 
 	protected = get_protected_dates(user, start, today)
@@ -154,9 +157,20 @@ def get_nomi_streak(user=None, lookback_days=60):
 
 
 @frappe.whitelist()
+def get_nomi_streak(user=None, lookback_days=60):
+	caller = frappe.session.user
+	if caller == "Guest" or is_project_client(caller):
+		frappe.throw(_("Not authorized."), frappe.PermissionError)
+	target = user or caller
+	if target != caller and not can_access_user_data(target, caller):
+		frappe.throw(_("Not authorized to view another user's streak."), frappe.PermissionError)
+	return get_nomi_streak_for_user(user=target, lookback_days=lookback_days)
+
+
+@frappe.whitelist()
 def toggle_nomi_streak(enabled=True):
 	user = frappe.session.user
-	if user == "Guest":
+	if user == "Guest" or is_project_client(user):
 		frappe.throw(_("Login required"), frappe.PermissionError)
 	on = str(enabled).lower() in ("1", "true", "yes") if not isinstance(enabled, bool) else enabled
 	frappe.db.set_default("omnitrack_show_nomi_streak", "1" if on else "0", parent=user)
