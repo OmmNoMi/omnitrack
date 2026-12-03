@@ -1,8 +1,8 @@
 <template>
   <FDialog
     v-model="open"
-    :title="virtualRoom.room_name || 'Co-Work Room'"
-    subtitle="Stay connected with the team — drop in anytime or start a timed huddle."
+    :title="virtualRoom.room_name || 'Team Meet'"
+    subtitle="Schedule a Meet, RSVP, or start a timed team huddle."
     size="md"
   >
     <template #header-icon>
@@ -22,17 +22,24 @@
               :class="virtualRoom.participants.length > 0 ? 'bg-green-500 animate-pulse' : 'bg-gray-400'"
             ></span>
             <span class="text-sm font-medium truncate" :class="isDarkMode ? 'text-gray-100' : 'text-gray-900'">
-              {{ virtualRoom.room_url ? 'Google Meet ready' : 'No Meet link set yet' }}
+              {{ virtualRoom.room_url ? `${virtualRoom.room_provider || 'Meet'} ready` : 'No Team Meet link set yet' }}
             </span>
           </div>
 
           <div class="flex items-center gap-1.5 shrink-0">
             <Button
+              variant="ghost"
+              size="sm"
+              icon="link"
+              :label="editingPersonal ? 'Cancel personal link' : 'My Meet link'"
+              @click="togglePersonalEdit"
+            />
+            <Button
               v-if="virtualRoom.can_edit"
               variant="ghost"
               size="sm"
               icon="edit-2"
-              :label="editing ? 'Cancel edit' : 'Edit link'"
+              :label="editing ? 'Cancel edit' : 'Edit Team link'"
               @click="toggleEdit"
             />
             <Button
@@ -42,7 +49,7 @@
               size="sm"
               icon-left="log-out"
               class="!text-red-700 dark:!text-red-300"
-              label="Leave room"
+              label="Leave Meet"
               @click="leaveVirtualRoom"
             >
               Leave
@@ -53,38 +60,42 @@
               size="sm"
               icon-left="video"
               :disabled="!virtualRoom.room_url && !virtualRoom.is_in_room"
-              :label="virtualRoom.is_in_room ? 'Open Meet' : 'Join Room'"
+              :label="virtualRoom.is_in_room ? 'Open Meet' : 'Join Meet'"
               @click="joinVirtualRoom(true)"
             >
-              {{ virtualRoom.is_in_room ? 'Open Meet' : 'Join Room' }}
+              {{ virtualRoom.is_in_room ? 'Open Meet' : 'Join Meet' }}
             </Button>
           </div>
         </div>
+
+        <!-- Personal Meet URL Quick-Editor -->
+        <form v-if="editingPersonal" class="space-y-2 pt-2 border-t" :class="isDarkMode ? 'border-gray-800' : 'border-gray-200'" @submit.prevent="savePersonalEdit">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label for="vr-personal-url" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">My Personal Meet URL</label>
+              <TextInput id="vr-personal-url" v-model="personalUrl" type="url" variant="outline" size="sm" placeholder="https://meet.google.com/xxx-xxxx-xxx" />
+            </div>
+            <div>
+              <label for="vr-personal-dial" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Dial-in / Passcode</label>
+              <TextInput id="vr-personal-dial" v-model="personalDial" type="text" variant="outline" size="sm" placeholder="Optional dial-in" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2">
+            <Button variant="ghost" size="sm" label="Cancel" @click="editingPersonal = false">Cancel</Button>
+            <Button variant="solid" theme="blue" size="sm" type="submit" :loading="virtualRoomLoading" label="Save personal link">Save</Button>
+          </div>
+        </form>
 
         <!-- Admin Inline URL Editor -->
         <form v-if="editing" class="space-y-2.5 pt-2 border-t" :class="isDarkMode ? 'border-gray-800' : 'border-gray-200'" @submit.prevent="saveEdit">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label for="vr-room-name" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Room name</label>
-              <TextInput
-                id="vr-room-name"
-                v-model="draftName"
-                type="text"
-                variant="outline"
-                size="sm"
-                placeholder="Co-Work Room"
-              />
+              <label for="vr-room-name" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Team Meet name</label>
+              <TextInput id="vr-room-name" v-model="draftName" type="text" variant="outline" size="sm" placeholder="Team Meet" />
             </div>
             <div>
-              <label for="vr-meet-url" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Google Meet URL</label>
-              <TextInput
-                id="vr-meet-url"
-                v-model="draftUrl"
-                type="url"
-                variant="outline"
-                size="sm"
-                placeholder="https://meet.google.com/xxx-xxxx-xxx"
-              />
+              <label for="vr-meet-url" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Default Meet URL</label>
+              <TextInput id="vr-meet-url" v-model="draftUrl" type="url" variant="outline" size="sm" placeholder="https://meet.google.com/xxx-xxxx-xxx" />
             </div>
           </div>
           <div class="flex justify-end gap-2">
@@ -98,7 +109,7 @@
       <div class="space-y-2">
         <div class="flex items-center justify-between">
           <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
-            In the Room ({{ virtualRoom.participants.length }})
+            In the Meet ({{ virtualRoom.participants.length }})
           </h4>
         </div>
         <div v-if="virtualRoom.participants.length > 0" class="flex flex-wrap gap-2">
@@ -113,7 +124,7 @@
           </div>
         </div>
         <p v-else class="text-xs" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
-          Room is quiet right now — click <strong>Join Room</strong> to hop in.
+          Meet is quiet right now — schedule a session or start a quick huddle.
         </p>
       </div>
 
@@ -162,37 +173,98 @@
         <Button variant="ghost" size="sm" label="Dismiss" @click="pendingSentHuddle = null">Dismiss</Button>
       </div>
 
-      <!-- Tap for Timed Huddle (15m / 30m) — Multi-Person Invite + Project & Task -->
-      <div
-        v-else
-        class="rounded-xl p-3.5 border space-y-2.5"
-        :class="isDarkMode ? 'bg-[#18191C] border-gray-800' : 'bg-gray-50 border-gray-200'"
-      >
+      <!-- Mode Switcher + Section Content -->
+      <template v-else>
+        <div class="flex items-center gap-1.5 border-b pb-2" :class="isDarkMode ? 'border-gray-800' : 'border-gray-200'">
+          <Button
+            :variant="activeMode === 'schedule' ? 'solid' : 'ghost'"
+            :theme="activeMode === 'schedule' ? 'blue' : 'gray'"
+            size="sm"
+            icon-left="calendar"
+            label="Schedule Meet"
+            @click="activeMode = 'schedule'"
+          >
+            Schedule
+          </Button>
+          <Button
+            :variant="activeMode === 'upcoming' ? 'solid' : 'ghost'"
+            :theme="activeMode === 'upcoming' ? 'blue' : 'gray'"
+            size="sm"
+            icon-left="clock"
+            label="Upcoming Meets"
+            @click="activeMode = 'upcoming'"
+          >
+            Upcoming ({{ (virtualRoom.upcoming_meets || []).length }})
+          </Button>
+          <Button
+            :variant="activeMode === 'huddle' ? 'solid' : 'ghost'"
+            :theme="activeMode === 'huddle' ? 'blue' : 'gray'"
+            size="sm"
+            icon-left="zap"
+            label="Instant Huddle"
+            @click="activeMode = 'huddle'"
+          >
+            Instant Huddle
+          </Button>
+        </div>
+
+        <ScheduledMeetSection
+          v-if="activeMode === 'schedule' || activeMode === 'upcoming'"
+          :mode="activeMode"
+          :is-dark-mode="isDarkMode"
+          :virtual-room-loading="virtualRoomLoading"
+          :preset-durations="virtualRoom.preset_durations || [15, 30, 45]"
+          :teammates="teammates"
+          :projects="projects || []"
+          :tasks="tasks || []"
+          :upcoming-meets="virtualRoom.upcoming_meets || []"
+          :preview-meet-link="previewMeetLink"
+          @schedule="handleScheduleMeet"
+          @rsvp="rsvpMeet"
+          @cross-file="handleCrossFile"
+        />
+
+        <!-- Instant Timed Huddle -->
+        <div
+          v-else
+          class="rounded-xl p-3.5 border space-y-2.5"
+          :class="isDarkMode ? 'bg-[#18191C] border-gray-800' : 'bg-gray-50 border-gray-200'"
+        >
         <div class="flex items-center justify-between">
           <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
             Timed Meeting / Huddle (Auto-Logs Everyone Who Accepts)
           </h4>
         </div>
 
-        <!-- 1-Click Teammate Picker Chips -->
+        <!-- Searchable Teammate Dropdown + Selected Pills -->
         <div v-if="teammates.length > 0" class="space-y-1.5">
-          <p class="text-[11px] font-medium" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
-            Tap teammates to invite:
-          </p>
-          <div class="flex flex-wrap gap-1.5">
+          <label for="vr-huddle-teammate" class="block text-[11px] font-medium" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
+            Add teammates to invite:
+          </label>
+          <Combobox
+            id="vr-huddle-teammate"
+            aria-label="Add teammates to invite"
+            open-on-click
+            variant="outline"
+            size="sm"
+            :model-value="''"
+            :options="availableHuddleOptions"
+            placeholder="Search & add teammate..."
+            @update:model-value="onPickHuddleTarget"
+          />
+          <div v-if="huddleTargets.length > 0" class="flex flex-wrap gap-1.5 pt-0.5">
             <Button
-              v-for="m in teammates"
-              :key="m.name"
-              :variant="huddleTargets.includes(m.name) ? 'solid' : 'outline'"
-              :theme="huddleTargets.includes(m.name) ? 'blue' : 'gray'"
+              v-for="uid in huddleTargets"
+              :key="uid"
+              variant="subtle"
+              theme="blue"
               size="sm"
-              class="!rounded-full"
-              :icon-left="huddleTargets.includes(m.name) ? 'check' : 'plus'"
-              :aria-pressed="huddleTargets.includes(m.name)"
-              :label="m.full_name || m.name"
-              @click="toggleTarget(m.name)"
+              class="!rounded-full !text-blue-700 dark:!text-blue-300"
+              icon-right="x"
+              :label="`Remove ${teammateName(uid)}`"
+              @click="toggleTarget(uid)"
             >
-              <span>{{ m.full_name || m.name }}</span>
+              {{ teammateName(uid) }}
             </Button>
           </div>
         </div>
@@ -258,7 +330,7 @@
         <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
           <div class="flex items-center gap-1">
             <Button
-              v-for="mins in [15, 30, 45]"
+              v-for="mins in (virtualRoom.preset_durations || [15, 30, 45])"
               :key="mins"
               :variant="huddleDuration === mins ? 'solid' : 'outline'"
               :theme="huddleDuration === mins ? 'blue' : 'gray'"
@@ -287,7 +359,8 @@
         <p v-if="teammates.length === 0" class="text-[11px]" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Tip: Add another Employee / OmniTrack User in Desk to select &amp; invite them here.
         </p>
-      </div>
+        </div>
+      </template>
     </div>
   </FDialog>
 </template>
@@ -295,58 +368,37 @@
 <script>
 import { computed, ref, watch } from "vue";
 import FDialog from "../common/FDialog.vue";
+import ScheduledMeetSection from "./ScheduledMeetSection.vue";
 import { useWorkstationContext } from "../../composables/useWorkstationContext.js";
 
 export default {
   name: "VirtualRoomModal",
-  components: { FDialog },
+  components: { FDialog, ScheduledMeetSection },
   setup() {
-    const {
-      currentUser,
-      isDarkMode,
-      teamMembers,
-      projects,
-      tasks,
-      showVirtualRoomModal,
-      virtualRoom,
-      pendingSentHuddle,
-      virtualRoomLoading,
-      huddleRemainingSeconds,
-      huddlePhase,
-      formatCountdown,
-      saveVirtualRoomSettings,
-      joinVirtualRoom,
-      leaveVirtualRoom,
-      sendHuddleInvite,
-      extendHuddle,
-      endHuddle,
-      openHuddlePiP,
-    } = useWorkstationContext([
-      "currentUser",
-      "isDarkMode",
-      "teamMembers",
-      "projects",
-      "tasks",
-      "showVirtualRoomModal",
-      "virtualRoom",
-      "pendingSentHuddle",
-      "virtualRoomLoading",
-      "huddleRemainingSeconds",
-      "huddlePhase",
-      "formatCountdown",
-      "saveVirtualRoomSettings",
-      "joinVirtualRoom",
-      "leaveVirtualRoom",
-      "sendHuddleInvite",
-      "extendHuddle",
-      "endHuddle",
-      "openHuddlePiP",
+    const ctx = useWorkstationContext([
+      "currentUser", "isDarkMode", "teamMembers", "projects", "tasks",
+      "showVirtualRoomModal", "virtualRoom", "pendingSentHuddle", "virtualRoomLoading",
+      "huddleRemainingSeconds", "huddlePhase", "formatCountdown",
+      "saveVirtualRoomSettings", "joinVirtualRoom", "leaveVirtualRoom",
+      "sendHuddleInvite", "extendHuddle", "endHuddle", "openHuddlePiP",
+      "previewMeetLink", "savePersonalMeet", "scheduleMeet", "rsvpMeet", "crossFileMeetSession",
     ]);
+    const {
+      currentUser, isDarkMode, teamMembers, projects, tasks,
+      showVirtualRoomModal, virtualRoom, pendingSentHuddle, virtualRoomLoading,
+      huddleRemainingSeconds, huddlePhase, formatCountdown,
+      saveVirtualRoomSettings, joinVirtualRoom, leaveVirtualRoom,
+      sendHuddleInvite, extendHuddle, endHuddle, openHuddlePiP,
+      previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, crossFileMeetSession,
+    } = ctx;
 
+    const activeMode = ref("schedule");
     const editing = ref(false);
+    const editingPersonal = ref(false);
     const draftName = ref("");
     const draftUrl = ref("");
-    const pendingPick = ref("");
+    const personalUrl = ref("");
+    const personalDial = ref("");
     const huddleTargets = ref([]);
     const huddleDuration = ref(15);
     const huddleTopic = ref("");
@@ -356,141 +408,85 @@ export default {
 
     const filteredTasks = computed(() => {
       const list = tasks.value || [];
-      if (!huddleProject.value) return list;
-      return list.filter((t) => t.project === huddleProject.value);
+      return huddleProject.value ? list.filter((t) => t.project === huddleProject.value) : list;
     });
-
     const projectOptions = computed(() => [
       { label: "Project (optional)", value: "" },
       ...(projects.value || []).map((p) => ({ label: p.project_name || p.name, value: p.name })),
     ]);
-
     const taskOptions = computed(() => [
       { label: "Task (optional)", value: "" },
       ...filteredTasks.value.map((t) => ({ label: t.subject || t.name, value: t.name })),
     ]);
-
-    const onSelectProject = (val) => {
-      huddleProject.value = val && typeof val === "object" ? (val.value || "") : (val || "");
-    };
-
-    const onSelectTask = (val) => {
-      huddleTask.value = val && typeof val === "object" ? (val.value || "") : (val || "");
-    };
-
+    const onSelectProject = (val) => { huddleProject.value = val && typeof val === "object" ? (val.value || "") : (val || ""); };
+    const onSelectTask = (val) => { huddleTask.value = val && typeof val === "object" ? (val.value || "") : (val || ""); };
     watch(huddleProject, () => {
-      if (huddleTask.value && !filteredTasks.value.some((t) => t.name === huddleTask.value)) {
-        huddleTask.value = "";
-      }
+      if (huddleTask.value && !filteredTasks.value.some((t) => t.name === huddleTask.value)) huddleTask.value = "";
     });
 
-    const open = computed({
-      get: () => showVirtualRoomModal.value,
-      set: (v) => { showVirtualRoomModal.value = v; },
-    });
-
-    const teammates = computed(() =>
-      (teamMembers.value || []).filter((m) => m.name && m.name !== currentUser.value)
-    );
-
-    const availableTeammates = computed(() =>
-      teammates.value.filter((m) => !huddleTargets.value.includes(m.name))
-    );
-
-    const teammateLabel = (uid) => {
-      const m = teammates.value.find((t) => t.name === uid);
-      return m ? (m.full_name || m.name) : uid;
+    const open = computed({ get: () => showVirtualRoomModal.value, set: (v) => { showVirtualRoomModal.value = v; } });
+    const teammates = computed(() => (teamMembers.value || []).filter((m) => m.name && m.name !== currentUser.value));
+    const availableHuddleOptions = computed(() => teammates.value.filter((m) => !huddleTargets.value.includes(m.name)).map((m) => ({ label: m.full_name || m.name, value: m.name })));
+    const teammateName = (uid) => { const m = teammates.value.find((t) => t.name === uid); return m ? (m.full_name || m.name) : uid; };
+    const onPickHuddleTarget = (val) => {
+      const uid = val && typeof val === "object" ? (val.value || "") : (val || "");
+      if (uid && !huddleTargets.value.includes(uid)) huddleTargets.value = [...huddleTargets.value, uid];
     };
-
     const toggleTarget = (uid) => {
-      if (huddleTargets.value.includes(uid)) {
-        huddleTargets.value = huddleTargets.value.filter((u) => u !== uid);
-      } else {
-        huddleTargets.value = [...huddleTargets.value, uid];
-      }
+      huddleTargets.value = huddleTargets.value.includes(uid)
+        ? huddleTargets.value.filter((u) => u !== uid)
+        : [...huddleTargets.value, uid];
     };
 
     watch(open, (isOpen) => {
       if (isOpen) {
         editing.value = false;
-        draftName.value = virtualRoom.value.room_name || "Co-Work Room";
+        editingPersonal.value = false;
+        draftName.value = virtualRoom.value.room_name || "Team Meet";
         draftUrl.value = virtualRoom.value.room_url || "";
+        personalUrl.value = virtualRoom.value.personal_meet_url || "";
+        personalDial.value = virtualRoom.value.personal_meet_dial_in || "";
       }
     });
 
     const toggleEdit = () => {
       editing.value = !editing.value;
       if (editing.value) {
-        draftName.value = virtualRoom.value.room_name || "Co-Work Room";
+        draftName.value = virtualRoom.value.room_name || "Team Meet";
         draftUrl.value = virtualRoom.value.room_url || "";
       }
     };
-
-    const saveEdit = async () => {
-      const ok = await saveVirtualRoomSettings(draftName.value, draftUrl.value);
-      if (ok) editing.value = false;
+    const togglePersonalEdit = () => {
+      editingPersonal.value = !editingPersonal.value;
+      if (editingPersonal.value) {
+        personalUrl.value = virtualRoom.value.personal_meet_url || "";
+        personalDial.value = virtualRoom.value.personal_meet_dial_in || "";
+      }
     };
-
+    const saveEdit = async () => { if (await saveVirtualRoomSettings(draftName.value, draftUrl.value)) editing.value = false; };
+    const savePersonalEdit = async () => { if (await savePersonalMeet(personalUrl.value, personalDial.value)) editingPersonal.value = false; };
     const startHuddle = async () => {
       if (huddleTargets.value.length === 0) return;
-      await sendHuddleInvite(
-        huddleTargets.value,
-        huddleDuration.value,
-        huddleTopic.value,
-        huddleProject.value,
-        huddleTask.value,
-        huddleMeetUrl.value,
-      );
-      huddleTargets.value = [];
-      huddleTopic.value = "";
-      huddleProject.value = "";
-      huddleTask.value = "";
-      huddleMeetUrl.value = "";
+      await sendHuddleInvite(huddleTargets.value, huddleDuration.value, huddleTopic.value, huddleProject.value, huddleTask.value, huddleMeetUrl.value);
+      huddleTargets.value = []; huddleTopic.value = ""; huddleProject.value = ""; huddleTask.value = ""; huddleMeetUrl.value = "";
+    };
+    const handleScheduleMeet = async (payload) => {
+      const res = await scheduleMeet(payload);
+      if (res) activeMode.value = "upcoming";
+    };
+    const handleCrossFile = async ({ blockName, fromTime, toTime, notes, targetUsers }) => {
+      await crossFileMeetSession(blockName, fromTime, toTime, notes, targetUsers);
     };
 
     return {
-      currentUser,
-      isDarkMode,
-      teamMembers,
-      projects,
-      tasks,
-      showVirtualRoomModal,
-      virtualRoom,
-      pendingSentHuddle,
-      virtualRoomLoading,
-      huddleRemainingSeconds,
-      huddlePhase,
-      formatCountdown,
-      saveVirtualRoomSettings,
-      joinVirtualRoom,
-      leaveVirtualRoom,
-      sendHuddleInvite,
-      extendHuddle,
-      endHuddle,
-      openHuddlePiP,
-      open,
-      teammates,
-      availableTeammates,
-      teammateLabel,
-      toggleTarget,
-      editing,
-      draftName,
-      draftUrl,
-      pendingPick,
-      huddleTargets,
-      huddleDuration,
-      huddleTopic,
-      huddleProject,
-      huddleTask,
-      huddleMeetUrl,
-      projectOptions,
-      taskOptions,
-      onSelectProject,
-      onSelectTask,
-      filteredTasks,
-      toggleEdit,
-      saveEdit,
-      startHuddle,
+      isDarkMode, projects, tasks, virtualRoom, pendingSentHuddle, virtualRoomLoading,
+      huddleRemainingSeconds, huddlePhase, formatCountdown, joinVirtualRoom, leaveVirtualRoom,
+      extendHuddle, endHuddle, openHuddlePiP, previewMeetLink, rsvpMeet,
+      open, activeMode, teammates, availableHuddleOptions, teammateName, onPickHuddleTarget, toggleTarget, editing, editingPersonal,
+      draftName, draftUrl, personalUrl, personalDial, huddleTargets, huddleDuration,
+      huddleTopic, huddleProject, huddleTask, huddleMeetUrl, projectOptions, taskOptions,
+      onSelectProject, onSelectTask, toggleEdit, togglePersonalEdit, saveEdit, savePersonalEdit,
+      startHuddle, handleScheduleMeet, handleCrossFile,
     };
   },
 };

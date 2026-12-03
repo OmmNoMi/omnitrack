@@ -2,7 +2,7 @@
   <section
     class="rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3 flex-wrap"
     :class="isDarkMode ? 'bg-[#1E1F22] border-gray-800' : 'bg-white border-gray-200 shadow-xs'"
-    aria-label="Virtual Co-Working Room"
+    aria-label="Team Meet"
   >
     <div class="flex items-center gap-3 min-w-0">
       <div
@@ -14,7 +14,7 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h3 class="text-sm font-semibold truncate" :class="isDarkMode ? 'text-gray-100' : 'text-gray-900'">
-            {{ virtualRoom.room_name || 'Co-Work Room' }}
+            {{ virtualRoom.room_name || 'Team Meet' }}
           </h3>
           <span
             v-if="virtualRoom.participants.length > 0"
@@ -23,14 +23,23 @@
             <span class="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
             {{ virtualRoom.participants.length }} online
           </span>
+          <span
+            v-if="virtualRoom.upcoming_meets && virtualRoom.upcoming_meets.length > 0"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/15 text-blue-700 dark:text-blue-300 shrink-0"
+          >
+            {{ virtualRoom.upcoming_meets.length }} scheduled
+          </span>
         </div>
         <p class="text-xs truncate" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
           <template v-if="virtualRoom.participants.length > 0">
             {{ virtualRoom.participants.map(p => p.full_name).slice(0, 3).join(', ') }}
             <span v-if="virtualRoom.participants.length > 3"> +{{ virtualRoom.participants.length - 3 }} more</span>
           </template>
+          <template v-else-if="virtualRoom.upcoming_meets && virtualRoom.upcoming_meets.length > 0">
+            Next: {{ virtualRoom.upcoming_meets[0].work_item_label }} ({{ virtualRoom.upcoming_meets[0].work_date }} {{ (virtualRoom.upcoming_meets[0].start_time || '').slice(0, 5) }})
+          </template>
           <template v-else>
-            Hop in anytime to co-work or ask a quick question.
+            Schedule a Meet or hop in anytime for a quick huddle.
           </template>
         </p>
       </div>
@@ -40,10 +49,10 @@
       <Button
         variant="subtle"
         size="sm"
-        label="Open room"
+        label="Open Meet"
         @click="showVirtualRoomModal = true"
       >
-        Huddle / Info
+        Schedule / Meet
       </Button>
       <Button
         v-if="virtualRoom.room_url"
@@ -51,7 +60,7 @@
         theme="blue"
         size="sm"
         icon-left="video"
-        label="Join Google Meet"
+        label="Join Meet"
         @click="joinVirtualRoom(true)"
       >
         {{ virtualRoom.is_in_room ? 'Open Meet' : 'Join Meet' }}

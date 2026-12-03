@@ -74,7 +74,8 @@ scheduler_events = {
 	"cron": {
 		"* * * * *": [
 			"omnitrack.notifications.check_active_timesheet_reminders",
-			"omnitrack.notifications.check_upcoming_planned_block_reminders"
+			"omnitrack.notifications.check_upcoming_planned_block_reminders",
+			"omnitrack.api.meet.send_upcoming_meet_reminders"
 		]
 	},
 	"daily": [
