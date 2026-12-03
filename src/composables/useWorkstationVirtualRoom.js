@@ -10,7 +10,7 @@ export function useWorkstationVirtualRoom(w) {
   const showVirtualRoomModal = ref(false);
   const virtualRoomLoading = ref(false);
   const virtualRoom = ref({
-    room_name: "OmmNoMi Co-Work Room",
+    room_name: "Co-Work Room",
     room_url: "",
     can_edit: false,
     participants: [],
@@ -229,7 +229,7 @@ export function useWorkstationVirtualRoom(w) {
   const applyVirtualRoomPayload = (payload) => {
     if (!payload) return;
     virtualRoom.value = {
-      room_name: payload.room_name || "OmmNoMi Co-Work Room",
+      room_name: payload.room_name || "Co-Work Room",
       room_url: payload.room_url || "",
       can_edit: !!payload.can_edit,
       participants: payload.participants || [],
@@ -324,6 +324,10 @@ export function useWorkstationVirtualRoom(w) {
   };
 
   const respondHuddleInvite = async (huddleId, accept = true) => {
+    // Open Google Meet synchronously on click before any await so Safari/Firefox/Chrome do not block the popup
+    const invite = virtualRoom.value.pending_invite;
+    const preUrl = accept ? (invite?.meet_url || virtualRoom.value.room_url) : null;
+    const meetWin = preUrl ? window.open(preUrl, "_blank", "noopener") : null;
     try {
       const h = await postJSON("virtual_room.respond_huddle_invite", {
         huddle_id: huddleId,
@@ -336,14 +340,16 @@ export function useWorkstationVirtualRoom(w) {
         syncCountdown();
         await openHuddlePiP();
         const urlToOpen = h.meet_url || virtualRoom.value.room_url;
-        if (urlToOpen) {
+        if (!meetWin && urlToOpen) {
           window.open(urlToOpen, "_blank", "noopener");
         }
         showToast?.(`Huddle started (${h.duration_mins}m) — timer running`, "success");
       } else {
+        if (meetWin && !meetWin.closed) meetWin.close();
         virtualRoom.value = { ...virtualRoom.value, pending_invite: null };
       }
     } catch (e) {
+      if (meetWin && !meetWin.closed) meetWin.close();
       showToast?.(e?.message || "Could not respond to huddle", "danger");
     }
   };

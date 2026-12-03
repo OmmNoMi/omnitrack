@@ -1,7 +1,7 @@
 <template>
   <FDialog
     v-model="open"
-    :title="virtualRoom.room_name || 'OmmNoMi Co-Work Room'"
+    :title="virtualRoom.room_name || 'Co-Work Room'"
     subtitle="Stay connected with the team — drop in anytime or start a timed huddle."
     size="md"
   >
@@ -65,18 +65,20 @@
         <form v-if="editing" class="space-y-2.5 pt-2 border-t" :class="isDarkMode ? 'border-gray-800' : 'border-gray-200'" @submit.prevent="saveEdit">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Room name</label>
+              <label for="vr-room-name" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Room name</label>
               <input
+                id="vr-room-name"
                 v-model="draftName"
                 type="text"
-                placeholder="OmmNoMi Co-Work Room"
+                placeholder="Co-Work Room"
                 class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
               />
             </div>
             <div>
-              <label class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Google Meet URL</label>
+              <label for="vr-meet-url" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Google Meet URL</label>
               <input
+                id="vr-meet-url"
                 v-model="draftUrl"
                 type="url"
                 placeholder="https://meet.google.com/xxx-xxxx-xxx"
@@ -182,6 +184,7 @@
               v-for="m in teammates"
               :key="m.name"
               type="button"
+              :aria-pressed="huddleTargets.includes(m.name)"
               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer"
               :class="huddleTargets.includes(m.name)
                 ? 'bg-blue-600 text-white border-blue-600'
@@ -195,43 +198,59 @@
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input
-            v-model="huddleTopic"
-            type="text"
-            placeholder="Meeting name / topic"
-            class="sm:col-span-2 rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-          />
+          <div class="sm:col-span-2">
+            <label for="vr-huddle-topic" class="sr-only">Meeting name or topic</label>
+            <input
+              id="vr-huddle-topic"
+              v-model="huddleTopic"
+              type="text"
+              placeholder="Meeting name / topic"
+              class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+            />
+          </div>
 
-          <select
-            v-model="huddleProject"
-            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-          >
-            <option value="">Project (optional)</option>
-            <option v-for="p in (projects || [])" :key="p.name" :value="p.name">
-              {{ p.project_name || p.name }}
-            </option>
-          </select>
+          <div>
+            <label for="vr-huddle-project" class="sr-only">Project</label>
+            <select
+              id="vr-huddle-project"
+              v-model="huddleProject"
+              class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+            >
+              <option value="">Project (optional)</option>
+              <option v-for="p in (projects || [])" :key="p.name" :value="p.name">
+                {{ p.project_name || p.name }}
+              </option>
+            </select>
+          </div>
 
-          <select
-            v-model="huddleTask"
-            class="rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-          >
-            <option value="">Task (optional)</option>
-            <option v-for="t in filteredTasks" :key="t.name" :value="t.name">
-              {{ t.subject || t.name }}
-            </option>
-          </select>
+          <div>
+            <label for="vr-huddle-task" class="sr-only">Task</label>
+            <select
+              id="vr-huddle-task"
+              v-model="huddleTask"
+              class="w-full rounded-lg border px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+            >
+              <option value="">Task (optional)</option>
+              <option v-for="t in filteredTasks" :key="t.name" :value="t.name">
+                {{ t.subject || t.name }}
+              </option>
+            </select>
+          </div>
 
-          <input
-            v-model="huddleMeetUrl"
-            type="url"
-            :placeholder="virtualRoom.room_url ? `Uses Room Meet URL (or paste custom link)` : 'Paste Google Meet URL (optional)'"
-            class="sm:col-span-2 rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-            :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-          />
+          <div class="sm:col-span-2">
+            <label for="vr-huddle-meet-url" class="sr-only">Custom Google Meet URL</label>
+            <input
+              id="vr-huddle-meet-url"
+              v-model="huddleMeetUrl"
+              type="url"
+              :placeholder="virtualRoom.room_url ? `Uses Room Meet URL (or paste custom link)` : 'Paste Google Meet URL (optional)'"
+              class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+            />
+          </div>
         </div>
 
         <p class="text-[11px] truncate" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
@@ -244,6 +263,7 @@
               v-for="mins in [15, 30, 45]"
               :key="mins"
               type="button"
+              :aria-pressed="huddleDuration === mins"
               class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
               :class="huddleDuration === mins
                 ? 'bg-blue-600 text-white border-blue-600'

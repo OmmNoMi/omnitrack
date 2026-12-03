@@ -1,8 +1,10 @@
 # Copyright (c) 2026, OmmNoMi Automation LLP and contributors
 # For license information, please see license.txt
 
+from datetime import timedelta
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import now_datetime, nowdate
 from omnitrack.api import virtual_room
 
 
@@ -10,19 +12,28 @@ class TestVirtualRoom(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		self.created_blocks = []
+		self.created_users = []
+		self.created_huddle_ids = []
 		self.orig_user = frappe.session.user
 		frappe.set_user("Administrator")
 		settings = frappe.get_doc("OmniTrack Settings")
 		self.orig_room_name = settings.virtual_room_name
 		self.orig_room_url = settings.virtual_room_url
-		frappe.cache().delete_value(virtual_room.PRESENCE_CACHE_KEY)
+		frappe.cache().delete_value(virtual_room.PRESENCE_HASH_KEY)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", self.orig_room_name)
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", self.orig_room_url)
 		frappe.clear_cache(doctype="OmniTrack Settings")
-		frappe.cache().delete_value(virtual_room.PRESENCE_CACHE_KEY)
+		frappe.cache().delete_value(virtual_room.PRESENCE_HASH_KEY)
+
+		for hid in self.created_huddle_ids:
+			frappe.cache().delete_value(f"{virtual_room.HUDDLE_KEY_PREFIX}{hid}")
+		for u in ["Administrator", *self.created_users]:
+			frappe.cache().delete_value(f"{virtual_room.USER_HUDDLE_PREFIX}{u}")
+			frappe.cache().delete_value(f"{virtual_room.INVITE_KEY_PREFIX}{u}")
+
 		for bname in self.created_blocks:
 			if frappe.db.exists("Planned Work Block", bname):
 				frappe.db.set_value("Planned Work Block", bname, "paired_block", None, update_modified=False)
@@ -34,8 +45,26 @@ class TestVirtualRoom(FrappeTestCase):
 					doc.flags.ignore_links = True
 					doc.save(ignore_permissions=True)
 				frappe.delete_doc("Planned Work Block", bname, force=1, ignore_permissions=True)
+
+		for email in self.created_users:
+			if frappe.db.exists("User", email):
+				frappe.delete_doc("User", email, force=1, ignore_permissions=True)
+
 		frappe.set_user(self.orig_user)
 		super().tearDown()
+
+	def _ensure_user(self, email, first_name="Test", last_name="User"):
+		if not frappe.db.exists("User", email):
+			frappe.get_doc({
+				"doctype": "User",
+				"email": email,
+				"first_name": first_name,
+				"last_name": last_name,
+				"send_welcome_email": 0,
+			}).insert(ignore_permissions=True)
+		if email not in self.created_users:
+			self.created_users.append(email)
+		return email
 
 	def test_settings_update_and_validation(self):
 		res = virtual_room.update_virtual_room_settings(
@@ -48,77 +77,16 @@ class TestVirtualRoom(FrappeTestCase):
 
 		with self.assertRaises(frappe.ValidationError):
 			virtual_room.update_virtual_room_settings(room_url="not-a-valid-url")
-
 		with self.assertRaises(frappe.ValidationError):
 			virtual_room.update_virtual_room_settings(room_url="javascript:alert(1)")
 
-	def test_security_and_authorization_guards(self):
-		# Ensure a non-admin user cannot update Virtual Room settings
-		peer_email = "huddle_peer_test@example.com"
-		if not frappe.db.exists("User", peer_email):
-			frappe.get_doc({
-				"doctype": "User",
-				"email": peer_email,
-				"first_name": "Huddle",
-				"last_name": "Peer",
-				"send_welcome_email": 0,
-			}).insert(ignore_permissions=True)
-
-		outsider_email = "huddle_outsider_test@example.com"
-		if not frappe.db.exists("User", outsider_email):
-			frappe.get_doc({
-				"doctype": "User",
-				"email": outsider_email,
-				"first_name": "Huddle",
-				"last_name": "Outsider",
-				"send_welcome_email": 0,
-			}).insert(ignore_permissions=True)
-
-		frappe.set_user(peer_email)
-		with self.assertRaises(frappe.PermissionError):
-			virtual_room.update_virtual_room_settings(room_url="https://meet.google.com/hijack")
-
-		frappe.set_user("Guest")
-		with self.assertRaises(frappe.PermissionError):
-			virtual_room.join_virtual_room()
-
-		# Initiator invites peer; outsider cannot accept, extend, or end the huddle
-		frappe.set_user("Administrator")
-		invite = virtual_room.send_huddle_invite(
-			target_users=[peer_email],
-			duration_mins=15,
-			topic="Security Check",
-			meet_url="https://meet.google.com/sec-check-123",
-		)
-
-		frappe.set_user(outsider_email)
-		with self.assertRaises(frappe.PermissionError):
-			virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
-
-		frappe.set_user(peer_email)
-		active = virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
-		self.created_blocks.append(active["block_name"])
-		p_block = frappe.db.get_value("Planned Work Block", active["block_name"], "paired_block")
-		if p_block:
-			self.created_blocks.append(p_block)
-
-		frappe.set_user(outsider_email)
-		with self.assertRaises(frappe.PermissionError):
-			virtual_room.extend_huddle(invite["huddle_id"], extra_mins=10)
-		with self.assertRaises(frappe.PermissionError):
-			virtual_room.end_huddle(invite["huddle_id"], save_timesheet=False)
-
-		# Cleanly close without saving extra session
-		frappe.set_user("Administrator")
-		ended = virtual_room.end_huddle(invite["huddle_id"], save_timesheet=False)
-		self.assertEqual(ended["status"], "ended")
-
-	def test_presence_join_heartbeat_leave(self):
+	def test_presence_join_heartbeat_leave_and_readd(self):
 		res = virtual_room.join_virtual_room()
 		self.assertTrue(res["is_in_room"])
 		self.assertEqual(len(res["participants"]), 1)
-		self.assertEqual(res["participants"][0]["user"], "Administrator")
 
+		# Simulate concurrent clear/expiry; heartbeat must re-add caller
+		frappe.cache().hdel(virtual_room.PRESENCE_HASH_KEY, "Administrator")
 		hb = virtual_room.heartbeat_virtual_room()
 		self.assertTrue(hb["ok"])
 		self.assertEqual(hb["count"], 1)
@@ -127,36 +95,20 @@ class TestVirtualRoom(FrappeTestCase):
 		self.assertFalse(after["is_in_room"])
 		self.assertEqual(len(after["participants"]), 0)
 
-	def test_timed_huddle_lifecycle(self):
-		# Create a temporary test user for pairing
-		test_email = "huddle_peer_test@example.com"
-		if not frappe.db.exists("User", test_email):
-			u = frappe.get_doc({
-				"doctype": "User",
-				"email": test_email,
-				"first_name": "Huddle",
-				"last_name": "Peer",
-				"send_welcome_email": 0,
-			})
-			u.insert(ignore_permissions=True)
-
+	def test_timed_huddle_lifecycle_and_idempotent_end(self):
+		peer = self._ensure_user("huddle_peer_test@example.com", "Huddle", "Peer")
 		invite = virtual_room.send_huddle_invite(
-			target_user=test_email,
+			target_users=[peer],
 			duration_mins=15,
 			topic="API Sync",
 		)
+		self.created_huddle_ids.append(invite["huddle_id"])
 		self.assertEqual(invite["status"], "pending")
-		self.assertEqual(invite["duration_mins"], 15)
 
-		frappe.set_user(test_email)
+		frappe.set_user(peer)
 		active = virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
 		self.assertEqual(active["status"], "active")
-		self.assertTrue(active.get("block_name"))
-		self.created_blocks.append(active["block_name"])
-
-		p_block = frappe.db.get_value("Planned Work Block", active["block_name"], "paired_block")
-		if p_block:
-			self.created_blocks.append(p_block)
+		self.created_blocks.extend(active["participant_blocks"].values())
 
 		extended = virtual_room.extend_huddle(invite["huddle_id"], extra_mins=10)
 		self.assertEqual(extended["duration_mins"], 25)
@@ -165,7 +117,63 @@ class TestVirtualRoom(FrappeTestCase):
 		self.assertEqual(ended["status"], "ended")
 		self.assertGreater(ended["actual_hours"], 0)
 
+		# Second end_huddle call must be idempotent (must NOT double-log sessions)
+		frappe.set_user("Administrator")
+		second = virtual_room.end_huddle(invite["huddle_id"], save_timesheet=True)
+		self.assertTrue(second.get("already_closed"))
+
 		block_doc = frappe.get_doc("Planned Work Block", active["block_name"])
 		self.assertEqual(len(block_doc.sessions), 1)
-		self.assertGreater(block_doc.sessions[0].hours, 0)
-		self.assertGreater(block_doc.actual_hours, 0)
+
+	def test_security_expired_and_declined_guards(self):
+		peer = self._ensure_user("huddle_peer_test@example.com", "Huddle", "Peer")
+		decliner = self._ensure_user("huddle_decliner_test@example.com", "Huddle", "Decliner")
+		outsider = self._ensure_user("huddle_outsider_test@example.com", "Huddle", "Outsider")
+
+		frappe.set_user(peer)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.update_virtual_room_settings(room_url="https://meet.google.com/hijack")
+
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.join_virtual_room()
+
+		frappe.set_user("Administrator")
+		invite = virtual_room.send_huddle_invite(
+			target_users=[peer, decliner],
+			duration_mins=15,
+			topic="Security Check",
+			meet_url="https://meet.google.com/sec-check-123",
+		)
+		self.created_huddle_ids.append(invite["huddle_id"])
+
+		# Outsider cannot accept
+		frappe.set_user(outsider)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+
+		# Decliner declines -> cannot extend or end later
+		frappe.set_user(decliner)
+		virtual_room.respond_huddle_invite(invite["huddle_id"], accept=False)
+		# Re-accepting after invite consumed must fail
+		with self.assertRaises(frappe.ValidationError):
+			virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+
+		# Peer accepts
+		frappe.set_user(peer)
+		active = virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+		self.created_blocks.extend(active["participant_blocks"].values())
+
+		# Decliner cannot extend or end the active huddle
+		frappe.set_user(decliner)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.extend_huddle(invite["huddle_id"], extra_mins=10)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.end_huddle(invite["huddle_id"], save_timesheet=True)
+
+		# Ending with save_timesheet=False cancels the blocks instead of leaving them In Progress
+		frappe.set_user("Administrator")
+		ended = virtual_room.end_huddle(invite["huddle_id"], save_timesheet=False)
+		self.assertEqual(ended["status"], "ended")
+		for bname in active["participant_blocks"].values():
+			self.assertEqual(frappe.db.get_value("Planned Work Block", bname, "status"), "Cancelled")

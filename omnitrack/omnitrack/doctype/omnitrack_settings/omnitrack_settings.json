@@ -350,7 +350,7 @@
       "fieldname": "virtual_room_name",
       "fieldtype": "Data",
       "label": "Virtual Room Name",
-      "default": "OmmNoMi Co-Work Room"
+      "default": "Co-Work Room"
     },
     {
       "fieldname": "virtual_room_url",

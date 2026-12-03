@@ -14,7 +14,7 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h3 class="text-sm font-semibold truncate" :class="isDarkMode ? 'text-gray-100' : 'text-gray-900'">
-            {{ virtualRoom.room_name || 'OmmNoMi Co-Work Room' }}
+            {{ virtualRoom.room_name || 'Co-Work Room' }}
           </h3>
           <span
             v-if="virtualRoom.participants.length > 0"
