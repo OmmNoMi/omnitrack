@@ -325,7 +325,8 @@ export function useWorkstationVirtualRoom(w) {
 
   const respondHuddleInvite = async (huddleId, accept = true) => {
     // Open Google Meet synchronously on click before any await so Safari/Firefox/Chrome do not block the popup.
-    // Clear opener immediately for security while keeping the window handle so it can be closed on decline/error.
+    // Deliberate trade-off: omit "noopener" so we keep the window handle to close it if the server call fails,
+    // and clear meetWin.opener = null immediately (shares browsing context group briefly during load).
     const invite = virtualRoom.value.pending_invite;
     const preUrl = accept ? (invite?.meet_url || virtualRoom.value.room_url) : null;
     const meetWin = preUrl ? window.open(preUrl, "_blank") : null;

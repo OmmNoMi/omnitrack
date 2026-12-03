@@ -49,6 +49,7 @@ class TestVirtualRoom(FrappeTestCase):
 		for email in self.created_users:
 			if frappe.db.exists("User", email):
 				frappe.delete_doc("User", email, force=1, ignore_permissions=True)
+		frappe.db.commit()
 
 		frappe.set_user(self.orig_user)
 		super().tearDown()
@@ -204,8 +205,11 @@ class TestVirtualRoom(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Planned Work Block", stale.name, "status"), "Cancelled")
 
 		# 2. Project permission check in send_huddle_invite rejects unpermitted project
+		# Give caller OmniTrack Manager so can_access_user_data(partner, caller) passes,
+		# leaving Project read permission as the sole guard that can raise PermissionError.
 		partner = self._ensure_user("vr-proj-partner@example.com")
 		caller = self._ensure_user("vr-proj-caller@example.com")
+		frappe.get_doc("User", caller).add_roles("OmniTrack Manager")
 		if frappe.db.exists("DocType", "Project"):
 			proj_name = None
 			p = frappe.get_doc({
@@ -227,7 +231,62 @@ class TestVirtualRoom(FrappeTestCase):
 				if proj_name and frappe.db.exists("Project", proj_name):
 					frappe.delete_doc("Project", proj_name, force=1, ignore_permissions=True)
 
-		# 3. Concurrency lock is site-scoped with timeout=30 and prevents duplicate initiator blocks on concurrent accepts
+		# 3. Lock config (site-scoped, timeout=30)
 		lock = virtual_room._huddle_lock("test123")
 		self.assertIn(frappe.local.site, lock.name)
 		self.assertEqual(lock.timeout, 30)
+
+	def test_concurrent_accept_creates_one_initiator_block(self):
+		import threading
+
+		u1 = self._ensure_user("vr-race-1@example.com")
+		u2 = self._ensure_user("vr-race-2@example.com")
+		frappe.set_user("Administrator")
+		frappe.db.commit()  # make test users visible to worker thread DB connections
+
+		race_invite = virtual_room.send_huddle_invite(
+			target_users=[u1, u2],
+			duration_mins=15,
+			topic="Concurrent Race Huddle",
+		)
+		hid = race_invite["huddle_id"]
+		barrier = threading.Barrier(2)
+		errors = []
+		site = frappe.local.site
+
+		def _accept_worker(uid):
+			frappe.init(site=site)
+			frappe.connect()
+			try:
+				frappe.set_user(uid)
+				barrier.wait(timeout=5)
+				virtual_room.respond_huddle_invite(hid, accept=True)
+				frappe.db.commit()
+			except Exception as exc:
+				errors.append(exc)
+			finally:
+				frappe.destroy()
+
+		t1 = threading.Thread(target=_accept_worker, args=(u1,))
+		t2 = threading.Thread(target=_accept_worker, args=(u2,))
+		t1.start()
+		t2.start()
+		t1.join(timeout=15)
+		t2.join(timeout=15)
+		self.assertEqual(errors, [])
+
+		# Clear main thread's in-process cache so we read the Redis state written by worker threads
+		frappe.local.cache.clear()
+		huddle = virtual_room._get_huddle(hid)
+		self.assertEqual(sorted(huddle["accepted_users"]), sorted([u1, u2]))
+		self.assertEqual(len(huddle["participant_blocks"]), 3)
+		for bname in huddle["participant_blocks"].values():
+			self.created_blocks.append(bname)
+		init_blocks = frappe.get_all(
+			"Planned Work Block",
+			filters={"employee": "Administrator", "work_item_label": "Huddle: Concurrent Race Huddle"},
+			pluck="name",
+		)
+		self.assertEqual(len(init_blocks), 1)
+		virtual_room.end_huddle(hid, save_timesheet=False)
+		frappe.db.commit()
