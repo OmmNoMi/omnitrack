@@ -289,11 +289,17 @@ class TestMeet(FrappeTestCase):
 		self.assertEqual(cf_doc.deliverable_notes, "Joined design review")
 
 	def test_guest_and_client_blocked(self):
+		client = self._ensure_user("meet_client@example.com", "Client", "User", roles=["OmniTrack Client"])
 		frappe.set_user("Guest")
 		with self.assertRaises(frappe.PermissionError):
 			meet.preview_meet_link()
 		with self.assertRaises(frappe.PermissionError):
 			meet.schedule_meet("Hack", nowdate(), "10:00")
+		frappe.set_user(client)
+		with self.assertRaises(frappe.PermissionError):
+			meet.preview_meet_link()
+		with self.assertRaises(frappe.PermissionError):
+			meet.schedule_meet("Client Hack", nowdate(), "10:00")
 
 	def test_upcoming_meet_reminders_dispatch(self):
 		u1 = self._ensure_user("meet_rem_u1@example.com", "Rem", "One")

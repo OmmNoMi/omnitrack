@@ -314,8 +314,14 @@ def schedule_meet(
 		else:
 			cname = str(c).strip()
 			dname = cname
-		if cname and frappe.db.exists("DocType", "Contact") and frappe.db.exists("Contact", cname):
-			ext_rows.append({"contact": cname, "display_name": dname})
+		resolved_contact = None
+		if cname and frappe.db.exists("DocType", "Contact"):
+			if frappe.db.exists("Contact", cname):
+				resolved_contact = cname
+			elif "@" in cname:
+				resolved_contact = frappe.db.get_value("Contact", {"email_id": cname}, "name")
+		if resolved_contact:
+			ext_rows.append({"contact": resolved_contact, "display_name": dname})
 		elif dname:
 			ext_rows.append({"contact": None, "display_name": dname})
 

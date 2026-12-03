@@ -146,7 +146,7 @@
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <p class="text-sm font-semibold truncate" :class="isDarkMode ? 'text-gray-100' : 'text-gray-900'">
-              {{ m.work_item_label }}
+              {{ m.title || m.work_item_label }}
             </p>
             <p class="text-[11px]" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
               {{ m.work_date }} · {{ (m.start_time || '').slice(0, 5) }} - {{ (m.end_time || '').slice(0, 5) }}
