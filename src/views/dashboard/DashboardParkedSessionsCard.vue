@@ -111,35 +111,33 @@
             <div class="grid grid-cols-1 gap-2">
               <div>
                 <label for="ps-close-date" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Worked on</label>
-                <input
+                <TextInput
                   id="ps-close-date"
                   v-model="closeForm.session_date"
                   type="date"
-                  class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+                  variant="outline"
+                  size="sm"
                 />
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div>
                   <label for="ps-close-from" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">From</label>
-                  <input
+                  <TextInput
                     id="ps-close-from"
                     v-model="closeForm.from_time"
                     type="time"
-                    step="60"
-                    class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+                    variant="outline"
+                    size="sm"
                   />
                 </div>
                 <div>
                   <label for="ps-close-to" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">To</label>
-                  <input
+                  <TextInput
                     id="ps-close-to"
                     v-model="closeForm.to_time"
                     type="time"
-                    step="60"
-                    class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
+                    variant="outline"
+                    size="sm"
                   />
                 </div>
               </div>
@@ -153,30 +151,29 @@
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label for="ps-close-project" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Project</label>
-              <select
+              <Combobox
                 id="ps-close-project"
-                v-model="closeForm.project"
-                class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-              >
-                <option value="">General Work</option>
-                <option v-for="p in (projects || [])" :key="p.name" :value="p.name">
-                  {{ p.project_name || p.name }}
-                </option>
-              </select>
+                open-on-click
+                variant="outline"
+                size="sm"
+                :model-value="closeForm.project"
+                :options="projectOptions"
+                placeholder="General Work"
+                @update:model-value="onSelectProject"
+              />
             </div>
             <div>
               <label for="ps-close-nature" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Activity</label>
-              <select
+              <Combobox
                 id="ps-close-nature"
-                v-model="closeForm.task_nature"
-                class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-              >
-                <option value="Work">Work</option>
-                <option value="Meeting">Meeting</option>
-                <option value="Break">Break</option>
-              </select>
+                open-on-click
+                variant="outline"
+                size="sm"
+                :model-value="closeForm.task_nature"
+                :options="natureOptions"
+                placeholder="Work"
+                @update:model-value="onSelectNature"
+              />
             </div>
           </div>
         </div>
@@ -186,14 +183,13 @@
           <label for="ps-close-notes" class="text-xs font-semibold" :class="isDarkMode ? 'text-gray-200' : 'text-gray-800'">
             Log · What did you finish?
           </label>
-          <textarea
+          <Textarea
             id="ps-close-notes"
             v-model="closeForm.notes"
-            rows="6"
+            :rows="6"
+            variant="outline"
             placeholder="Describe what you worked on before parking..."
-            class="w-full flex-1 rounded-2xl border p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            :class="isDarkMode ? 'bg-[#18191C] border-gray-800 text-white' : 'bg-gray-50 border-gray-200 text-gray-900'"
-          ></textarea>
+          />
         </div>
       </form>
     </FDialog>
@@ -259,6 +255,25 @@ export default {
       await discardParkedSession(parkId);
     };
 
+    const projectOptions = computed(() => [
+      { label: "General Work", value: "" },
+      ...(projects.value || []).map((p) => ({ label: p.project_name || p.name, value: p.name })),
+    ]);
+
+    const natureOptions = [
+      { label: "Work", value: "Work" },
+      { label: "Meeting", value: "Meeting" },
+      { label: "Break", value: "Break" },
+    ];
+
+    const onSelectProject = (val) => {
+      closeForm.project = val && typeof val === "object" ? (val.value || "") : (val || "");
+    };
+
+    const onSelectNature = (val) => {
+      closeForm.task_nature = val && typeof val === "object" ? (val.value || "Work") : (val || "Work");
+    };
+
     const openCloseModal = (item) => {
       closingId.value = item.park_id;
       closeError.value = "";
@@ -301,6 +316,10 @@ export default {
       modalOpen,
       closeError,
       closeForm,
+      projectOptions,
+      natureOptions,
+      onSelectProject,
+      onSelectNature,
       computedDurationLabel,
       openCloseModal,
       submitClose,

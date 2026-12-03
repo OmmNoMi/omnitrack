@@ -14,13 +14,13 @@
         <label for="ps-urgent-title" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Urgent task title
         </label>
-        <input
+        <TextInput
           id="ps-urgent-title"
           v-model="urgentTitle"
           type="text"
+          variant="outline"
+          size="sm"
           placeholder="e.g. Production hotfix / Client call"
-          class="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
         />
       </div>
 
@@ -28,17 +28,16 @@
         <label for="ps-urgent-project" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Project (optional)
         </label>
-        <select
+        <Combobox
           id="ps-urgent-project"
-          v-model="urgentProject"
-          class="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
-        >
-          <option value="">General Work</option>
-          <option v-for="p in (projects || [])" :key="p.name" :value="p.name">
-            {{ p.project_name || p.name }}
-          </option>
-        </select>
+          open-on-click
+          variant="outline"
+          size="sm"
+          :model-value="urgentProject"
+          :options="projectOptions"
+          placeholder="General Work"
+          @update:model-value="onSelectProject"
+        />
       </div>
 
       <p v-if="parkError" class="text-xs text-red-700 dark:text-red-300" role="alert">
@@ -82,6 +81,15 @@ export default {
     const urgentProject = ref("");
     const parkError = ref("");
 
+    const projectOptions = computed(() => [
+      { label: "General Work", value: "" },
+      ...(projects.value || []).map((p) => ({ label: p.project_name || p.name, value: p.name })),
+    ]);
+
+    const onSelectProject = (val) => {
+      urgentProject.value = val && typeof val === "object" ? (val.value || "") : (val || "");
+    };
+
     const open = computed({
       get: () => showParkSwitchModal.value,
       set: (v) => { showParkSwitchModal.value = v; },
@@ -114,6 +122,8 @@ export default {
       open,
       urgentTitle,
       urgentProject,
+      projectOptions,
+      onSelectProject,
       parkError,
       submit,
     };

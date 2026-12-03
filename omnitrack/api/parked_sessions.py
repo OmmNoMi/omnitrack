@@ -20,6 +20,11 @@ PARKED_LOCK_PREFIX = "omnitrack:parked_lock:"
 PARKED_TTL_SECONDS = 172800  # 48 hours
 
 
+def _parked_lock(user):
+	site = getattr(frappe.local, "site", None) or "default"
+	return frappe.cache().lock(f"{site}:{PARKED_LOCK_PREFIX}{user}", timeout=30)
+
+
 def _require_team_user():
 	user = frappe.session.user
 	if user == "Guest" or is_project_client(user):
@@ -112,7 +117,7 @@ def park_current_session(current_session=None):
 	now_dt = now_datetime()
 	parked_item = _build_parked_item(cur, now_dt)
 
-	with frappe.cache().lock(f"{PARKED_LOCK_PREFIX}{user}", timeout=10):
+	with _parked_lock(user):
 		items = _load_parked(user)
 		items.insert(0, parked_item)
 		_save_parked(user, items)
@@ -140,7 +145,7 @@ def park_and_start_session(
 	now_ms = int(now_dt.timestamp() * 1000)
 	parked_item = _build_parked_item(cur, now_dt)
 
-	with frappe.cache().lock(f"{PARKED_LOCK_PREFIX}{user}", timeout=10):
+	with _parked_lock(user):
 		items = _load_parked(user)
 		items.insert(0, parked_item)
 		_save_parked(user, items)
@@ -172,7 +177,7 @@ def resume_parked_session(park_id, current_session=None):
 	now_dt = now_datetime()
 	now_ms = int(now_dt.timestamp() * 1000)
 
-	with frappe.cache().lock(f"{PARKED_LOCK_PREFIX}{user}", timeout=10):
+	with _parked_lock(user):
 		items = _load_parked(user)
 		target = next((x for x in items if x.get("park_id") == park_id), None)
 		if not target:
@@ -209,7 +214,7 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 	PlannedWorkBlock.validate_no_overlapping_sessions()."""
 	user = _require_team_user()
 
-	with frappe.cache().lock(f"{PARKED_LOCK_PREFIX}{user}", timeout=10):
+	with _parked_lock(user):
 		items = _load_parked(user)
 		target = next((x for x in items if x.get("park_id") == park_id), None)
 		if not target:
@@ -284,7 +289,7 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 @frappe.whitelist()
 def discard_parked_session(park_id):
 	user = _require_team_user()
-	with frappe.cache().lock(f"{PARKED_LOCK_PREFIX}{user}", timeout=10):
+	with _parked_lock(user):
 		items = [x for x in _load_parked(user) if x.get("park_id") != park_id]
 		_save_parked(user, items)
 	return {"parked_sessions": items}
