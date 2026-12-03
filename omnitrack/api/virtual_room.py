@@ -115,6 +115,8 @@ def _get_pending_invite_for_user(user):
 
 def get_virtual_room_payload(user=None):
 	user = user or frappe.session.user
+	if user == "Guest" or is_project_client(user):
+		return None
 	settings = frappe.get_cached_doc("OmniTrack Settings")
 	participants = _load_participants()
 	return {
