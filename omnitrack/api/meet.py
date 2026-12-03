@@ -429,9 +429,9 @@ def rsvp_meet(block_name, status="Accepted", cancel_reason=None):
 			if row.user == user:
 				row.rsvp_status = status
 				changed = True
-		if status == "Declined" and b.employee == user and cancel_reason:
+		if status == "Declined" and b.employee == user:
 			b.status = "Cancelled"
-			b.cancel_reason = cancel_reason
+			b.cancel_reason = (cancel_reason or "").strip() or "Meeting Cancelled"
 			changed = True
 		if changed:
 			b.save(ignore_permissions=True)

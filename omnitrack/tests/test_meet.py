@@ -258,10 +258,14 @@ class TestMeet(FrappeTestCase):
 		u1_block = res["blocks"][0]
 		u2_block = res["blocks"][1]
 
-		# u2 can RSVP on their own block
+		# u2 can RSVP Accepted, and Declined cancels u2's own block with valid cancel_reason while keeping u1's Planned
 		frappe.set_user(u2)
 		rsvp_res = meet.rsvp_meet(u2_block, "Accepted")
 		self.assertEqual(rsvp_res["rsvp_status"], "Accepted")
+		meet.rsvp_meet(u2_block, "Declined")
+		self.assertEqual(frappe.db.get_value("Planned Work Block", u2_block, "status"), "Cancelled")
+		self.assertEqual(frappe.db.get_value("Planned Work Block", u2_block, "cancel_reason"), "Meeting Cancelled")
+		self.assertEqual(frappe.db.get_value("Planned Work Block", u1_block, "status"), "Planned")
 
 		# Non-participant u3 cannot RSVP on u1's block
 		u3 = self._ensure_user("meet_cf_u3@example.com", "Cf", "Three")
