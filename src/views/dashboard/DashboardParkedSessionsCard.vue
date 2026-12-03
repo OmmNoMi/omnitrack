@@ -46,13 +46,35 @@
             Fill Details &amp; Close
           </Button>
           <Button
+            v-if="confirmDiscardId !== item.park_id"
             variant="ghost"
             size="sm"
             icon="trash-2"
             :disabled="parkedBusy"
             label="Discard parked session"
-            @click="discardParkedSession(item.park_id)"
+            @click="confirmDiscardId = item.park_id"
           />
+          <div v-else class="flex items-center gap-1">
+            <Button
+              variant="subtle"
+              theme="red"
+              size="sm"
+              class="!text-red-700 dark:!text-red-300"
+              :disabled="parkedBusy"
+              label="Confirm discard"
+              @click="confirmDiscard(item.park_id)"
+            >
+              Discard?
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              label="Keep"
+              @click="confirmDiscardId = null"
+            >
+              Keep
+            </Button>
+          </div>
         </div>
       </div>
     </div>
@@ -88,8 +110,9 @@
 
             <div class="grid grid-cols-1 gap-2">
               <div>
-                <label class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Worked on</label>
+                <label for="ps-close-date" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Worked on</label>
                 <input
+                  id="ps-close-date"
                   v-model="closeForm.session_date"
                   type="date"
                   class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -98,8 +121,9 @@
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div>
-                  <label class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">From</label>
+                  <label for="ps-close-from" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">From</label>
                   <input
+                    id="ps-close-from"
                     v-model="closeForm.from_time"
                     type="time"
                     step="60"
@@ -108,8 +132,9 @@
                   />
                 </div>
                 <div>
-                  <label class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">To</label>
+                  <label for="ps-close-to" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">To</label>
                   <input
+                    id="ps-close-to"
                     v-model="closeForm.to_time"
                     type="time"
                     step="60"
@@ -127,8 +152,9 @@
 
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Project</label>
+              <label for="ps-close-project" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Project</label>
               <select
+                id="ps-close-project"
                 v-model="closeForm.project"
                 class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
                 :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
@@ -140,8 +166,9 @@
               </select>
             </div>
             <div>
-              <label class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Activity</label>
+              <label for="ps-close-nature" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Activity</label>
               <select
+                id="ps-close-nature"
                 v-model="closeForm.task_nature"
                 class="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
                 :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
@@ -156,10 +183,11 @@
 
         <!-- Left on desktop: Session Log / Notes -->
         <div class="lg:col-span-7 lg:order-1 flex flex-col gap-2">
-          <label class="text-xs font-semibold" :class="isDarkMode ? 'text-gray-200' : 'text-gray-800'">
+          <label for="ps-close-notes" class="text-xs font-semibold" :class="isDarkMode ? 'text-gray-200' : 'text-gray-800'">
             Log · What did you finish?
           </label>
           <textarea
+            id="ps-close-notes"
             v-model="closeForm.notes"
             rows="6"
             placeholder="Describe what you worked on before parking..."
@@ -198,6 +226,7 @@ export default {
     ]);
 
     const closingId = ref(null);
+    const confirmDiscardId = ref(null);
     const closeError = ref("");
     const closeForm = reactive({
       notes: "",
@@ -217,12 +246,18 @@ export default {
       if (!closeForm.from_time || !closeForm.to_time) return "00:00:00";
       const [fh, fm] = closeForm.from_time.split(":").map(Number);
       const [th, tm] = closeForm.to_time.split(":").map(Number);
+      if (![fh, fm, th, tm].every(Number.isFinite)) return "00:00:00";
       let mins = (th * 60 + tm) - (fh * 60 + fm);
       if (mins <= 0) mins += 24 * 60;
       const h = Math.floor(mins / 60);
       const m = mins % 60;
       return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`;
     });
+
+    const confirmDiscard = async (parkId) => {
+      confirmDiscardId.value = null;
+      await discardParkedSession(parkId);
+    };
 
     const openCloseModal = (item) => {
       closingId.value = item.park_id;
@@ -261,6 +296,8 @@ export default {
       closeParkedSession,
       discardParkedSession,
       closingId,
+      confirmDiscardId,
+      confirmDiscard,
       modalOpen,
       closeError,
       closeForm,

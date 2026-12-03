@@ -11,10 +11,11 @@
 
     <form class="space-y-3" @submit.prevent="submit">
       <div>
-        <label class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
+        <label for="ps-urgent-title" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Urgent task title
         </label>
         <input
+          id="ps-urgent-title"
           v-model="urgentTitle"
           type="text"
           placeholder="e.g. Production hotfix / Client call"
@@ -24,10 +25,11 @@
       </div>
 
       <div>
-        <label class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
+        <label for="ps-urgent-project" class="block text-xs font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Project (optional)
         </label>
         <select
+          id="ps-urgent-project"
           v-model="urgentProject"
           class="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           :class="isDarkMode ? 'bg-[#121212] border-gray-700 text-white' : 'bg-white border-gray-300 text-gray-900'"
@@ -38,6 +40,10 @@
           </option>
         </select>
       </div>
+
+      <p v-if="parkError" class="text-xs text-red-700 dark:text-red-300" role="alert">
+        {{ parkError }}
+      </p>
 
       <div class="flex justify-end gap-2 pt-2">
         <Button variant="ghost" size="sm" label="Cancel" @click="open = false">Cancel</Button>
@@ -74,6 +80,7 @@ export default {
 
     const urgentTitle = ref("");
     const urgentProject = ref("");
+    const parkError = ref("");
 
     const open = computed({
       get: () => showParkSwitchModal.value,
@@ -84,14 +91,19 @@ export default {
       if (v) {
         urgentTitle.value = "";
         urgentProject.value = "";
+        parkError.value = "";
       }
     });
 
     const submit = async () => {
-      await parkAndStartNew({
+      parkError.value = "";
+      const res = await parkAndStartNew({
         title: urgentTitle.value.trim() || "Urgent Task",
         project: urgentProject.value,
       });
+      if (res && res.ok === false) {
+        parkError.value = res.error || "Could not park session.";
+      }
     };
 
     return {
@@ -102,6 +114,7 @@ export default {
       open,
       urgentTitle,
       urgentProject,
+      parkError,
       submit,
     };
   },

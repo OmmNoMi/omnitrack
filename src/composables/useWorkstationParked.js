@@ -100,10 +100,10 @@ export function useWorkstationParked(w) {
         showParkSwitchModal.value = false;
         showToast?.("Previous session parked — urgent session started", "success");
       }
-      return true;
+      return { ok: true };
     } catch (e) {
-      showToast?.(e?.message || "Could not park session", "danger");
-      return false;
+      const msg = e?.message || "Could not park session";
+      return { ok: false, error: msg };
     } finally {
       parkedBusy.value = false;
     }
@@ -155,7 +155,6 @@ export function useWorkstationParked(w) {
       return { ok: true };
     } catch (e) {
       const msg = e?.message || "Could not close parked session";
-      showToast?.(msg, "danger");
       return { ok: false, error: msg };
     } finally {
       parkedBusy.value = false;
