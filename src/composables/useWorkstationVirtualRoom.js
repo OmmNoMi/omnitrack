@@ -324,10 +324,14 @@ export function useWorkstationVirtualRoom(w) {
   };
 
   const respondHuddleInvite = async (huddleId, accept = true) => {
-    // Open Google Meet synchronously on click before any await so Safari/Firefox/Chrome do not block the popup
+    // Open Google Meet synchronously on click before any await so Safari/Firefox/Chrome do not block the popup.
+    // Note: window.open(..., "noopener") returns null even when it succeeds, so track openedEarly explicitly.
     const invite = virtualRoom.value.pending_invite;
     const preUrl = accept ? (invite?.meet_url || virtualRoom.value.room_url) : null;
-    const meetWin = preUrl ? window.open(preUrl, "_blank", "noopener") : null;
+    const openedEarly = Boolean(preUrl);
+    if (preUrl) {
+      window.open(preUrl, "_blank", "noopener");
+    }
     try {
       const h = await postJSON("virtual_room.respond_huddle_invite", {
         huddle_id: huddleId,
@@ -340,16 +344,14 @@ export function useWorkstationVirtualRoom(w) {
         syncCountdown();
         await openHuddlePiP();
         const urlToOpen = h.meet_url || virtualRoom.value.room_url;
-        if (!meetWin && urlToOpen) {
+        if (!openedEarly && urlToOpen) {
           window.open(urlToOpen, "_blank", "noopener");
         }
         showToast?.(`Huddle started (${h.duration_mins}m) — timer running`, "success");
       } else {
-        if (meetWin && !meetWin.closed) meetWin.close();
         virtualRoom.value = { ...virtualRoom.value, pending_invite: null };
       }
     } catch (e) {
-      if (meetWin && !meetWin.closed) meetWin.close();
       showToast?.(e?.message || "Could not respond to huddle", "danger");
     }
   };

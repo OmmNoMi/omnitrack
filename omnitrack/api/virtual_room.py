@@ -130,7 +130,10 @@ def get_virtual_room_payload(user=None):
 
 @frappe.whitelist()
 def get_virtual_room_status():
-	return get_virtual_room_payload(frappe.session.user)
+	user = frappe.session.user
+	if user == "Guest" or is_project_client(user):
+		frappe.throw(_("Not authorized to view the team room."), frappe.PermissionError)
+	return get_virtual_room_payload(user)
 
 
 @frappe.whitelist()
@@ -175,6 +178,8 @@ def join_virtual_room():
 @frappe.whitelist()
 def leave_virtual_room():
 	user = frappe.session.user
+	if user == "Guest" or is_project_client(user):
+		frappe.throw(_("Not authorized."), frappe.PermissionError)
 	frappe.cache().hdel(PRESENCE_HASH_KEY, user)
 	participants = _load_participants()
 	_broadcast_room_update(participants)
@@ -184,7 +189,7 @@ def leave_virtual_room():
 @frappe.whitelist()
 def heartbeat_virtual_room():
 	user = frappe.session.user
-	if user == "Guest":
+	if user == "Guest" or is_project_client(user):
 		return {"ok": False, "count": 0}
 	now_iso = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
 	existing_raw = _decode(frappe.cache().hget(PRESENCE_HASH_KEY, user))
@@ -431,11 +436,28 @@ def end_huddle(huddle_id, save_timesheet=True):
 		now_dt = now_datetime()
 		started_dt = get_datetime(huddle.get("started_at") or now_dt)
 		if (now_dt - started_dt).total_seconds() < 60:
-			started_dt = now_dt - timedelta(minutes=1)
+			day_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+			started_dt = max(now_dt - timedelta(minutes=1), day_start)
+			if now_dt <= started_dt:
+				now_dt = started_dt + timedelta(minutes=1)
 		elapsed_secs = max(60, int((now_dt - started_dt).total_seconds()))
 		actual_hours = round(elapsed_secs / 3600.0, 2)
 		if actual_hours <= 0:
 			actual_hours = 0.02
+
+		should_save = str(save_timesheet).lower() in ("1", "true", "yes") if not isinstance(save_timesheet, bool) else save_timesheet
+		block_names = list(dict.fromkeys((huddle.get("participant_blocks") or {}).values()))
+		if not block_names and huddle.get("block_name"):
+			block_names = [huddle["block_name"]]
+
+		loaded_blocks = []
+		for bname in block_names:
+			if not bname or not frappe.db.exists("Planned Work Block", bname):
+				continue
+			block = frappe.get_doc("Planned Work Block", bname)
+			if should_save:
+				check_timesheet_date_permission(block.work_date, user=block.employee)
+			loaded_blocks.append(block)
 
 		# Flip status to ended BEFORE writing any sessions to guarantee idempotency
 		huddle["status"] = "ended"
@@ -443,16 +465,8 @@ def end_huddle(huddle_id, save_timesheet=True):
 		huddle["actual_hours"] = actual_hours
 		_save_huddle(huddle)
 
-		should_save = str(save_timesheet).lower() in ("1", "true", "yes") if not isinstance(save_timesheet, bool) else save_timesheet
-		block_names = list(dict.fromkeys((huddle.get("participant_blocks") or {}).values()))
-		if not block_names and huddle.get("block_name"):
-			block_names = [huddle["block_name"]]
-
 		session_marker = f"[huddle:{huddle_id}]"
-		for bname in block_names:
-			if not bname or not frappe.db.exists("Planned Work Block", bname):
-				continue
-			block = frappe.get_doc("Planned Work Block", bname)
+		for block in loaded_blocks:
 			if not should_save:
 				block.status = "Cancelled"
 				block.save(ignore_permissions=True)
@@ -461,7 +475,6 @@ def end_huddle(huddle_id, save_timesheet=True):
 			if any(session_marker in (getattr(r, "notes", "") or "") for r in (block.sessions or [])):
 				continue
 
-			check_timesheet_date_permission(block.work_date, user=block.employee)
 			block.start_time = started_dt.strftime("%H:%M:%S")
 			block.end_time = now_dt.strftime("%H:%M:%S")
 			block.duration_hours = actual_hours
