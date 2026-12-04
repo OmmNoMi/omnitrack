@@ -58,7 +58,8 @@ for (const f of walk(root)) {
     // A theme picked at run time is fine when its colour only ever comes with solid (a selected
     // tab, a confirm press); otherwise the Button names its own text colour
     if (/\s:theme="/.test(tag)) {
-      if (!(runTheme && runVariant && runTheme[1] === runVariant[1]) && !/!text-/.test(tag)) bad.push(`${at}: a ghost or subtle Button whose theme can turn coloured names its own !text- colour`);
+      const usesTabHelper = /:class="tabClass\(/.test(tag) && /tabClass\s*\(/.test(src) && /!text-blue-800/.test(src) && /!text-blue-300/.test(src);
+      if (!(runTheme && runVariant && runTheme[1] === runVariant[1]) && !/!text-/.test(tag) && !usesTabHelper) bad.push(`${at}: a ghost or subtle Button whose theme can turn coloured names its own !text- colour`);
     }
     else if (theme === 'blue' && !/!text-blue-700/.test(tag)) bad.push(`${at}: a ghost or subtle blue Button needs !text-blue-700 (frappe-ui's blue reads 4.1:1)`);
     else if (theme && theme !== 'gray' && !/dark:!text-/.test(tag)) bad.push(`${at}: a ghost or subtle ${theme} Button needs a dark:!text- colour, or it keeps light-mode text on the dark page`);
@@ -79,6 +80,12 @@ const shell = fs.readFileSync(path.join(appDir, 'src/composables/useWorkstationS
 const page = fs.readFileSync(path.join(appDir, 'omnitrack/www/omnitrack.html'), 'utf8');
 if (!/const applyTheme = \(dark\) => \{\s*document\.documentElement\.setAttribute\('data-theme', dark \? 'dark' : 'light'\);/.test(shell)) bad.push('composables/useWorkstationShell.js: applyTheme sets data-theme for frappe-ui as well as .dark');
 if (!/document\.documentElement\.setAttribute\('data-theme', isDark \? 'dark' : 'light'\);/.test(page)) bad.push('omnitrack/www/omnitrack.html: the first-paint script sets data-theme for frappe-ui as well as .dark');
+// Bottom nav active ghost buttons must override frappe-ui's light blue hover/active backgrounds in dark mode
+// and use blue-800 (>= 4.5:1 AA on blue-100) in light mode.
+const nav = fs.readFileSync(path.join(appDir, 'src/components/layout/WorkstationBottomNav.vue'), 'utf8');
+if (!/!text-blue-800/.test(nav) || !/!text-blue-300/.test(nav) || !/hover:!bg-blue-900/.test(nav) || !/active:!bg-blue-900/.test(nav)) {
+  bad.push('components/layout/WorkstationBottomNav.vue: bottom nav active tabs must keep !text-blue-800 (light), !text-blue-300 + hover/active:!bg-blue-900 (dark)');
+}
 if (bad.length) {
   console.error(`Low-contrast text colours (${bad.length}):\n  ` + bad.slice(0, 40).join('\n  '));
   process.exit(1);

@@ -13,7 +13,7 @@
         :theme="activeTab === 'dashboard' ? 'blue' : 'gray'"
         size="sm"
         class="flex-1 basis-0 !flex-col !h-auto !py-1 !px-1 !rounded-2xl transition-all cursor-pointer"
-        :class="activeTab === 'dashboard' ? (isDarkMode ? '!text-blue-300 font-bold !bg-blue-950/60 hover:!bg-blue-900/70 active:!bg-blue-900/80' : '!text-blue-700 font-bold !bg-blue-50 hover:!bg-blue-100 active:!bg-blue-100') : (isDarkMode ? '!text-gray-300 font-medium hover:!bg-gray-800/70 active:!bg-gray-800' : '!text-gray-700 font-medium hover:!bg-gray-100 active:!bg-gray-200')"
+        :class="tabClass('dashboard')"
         :aria-current="activeTab === 'dashboard' ? 'page' : null"
         label="Dashboard"
         @click="$emit('update:activeTab', 'dashboard')"
@@ -35,7 +35,7 @@
         :theme="activeTab === 'planner' ? 'blue' : 'gray'"
         size="sm"
         class="flex-1 basis-0 !flex-col !h-auto !py-1 !px-1 !rounded-2xl transition-all cursor-pointer"
-        :class="activeTab === 'planner' ? (isDarkMode ? '!text-blue-300 font-bold !bg-blue-950/60 hover:!bg-blue-900/70 active:!bg-blue-900/80' : '!text-blue-700 font-bold !bg-blue-50 hover:!bg-blue-100 active:!bg-blue-100') : (isDarkMode ? '!text-gray-300 font-medium hover:!bg-gray-800/70 active:!bg-gray-800' : '!text-gray-700 font-medium hover:!bg-gray-100 active:!bg-gray-200')"
+        :class="tabClass('planner')"
         :aria-current="activeTab === 'planner' ? 'page' : null"
         label="Calendar"
         @click="$emit('update:activeTab', 'planner')"
@@ -100,7 +100,7 @@
         :theme="activeTab === 'tasks' ? 'blue' : 'gray'"
         size="sm"
         class="flex-1 basis-0 !flex-col !h-auto !py-1 !px-1 !rounded-2xl transition-all cursor-pointer"
-        :class="activeTab === 'tasks' ? (isDarkMode ? '!text-blue-300 font-bold !bg-blue-950/60 hover:!bg-blue-900/70 active:!bg-blue-900/80' : '!text-blue-700 font-bold !bg-blue-50 hover:!bg-blue-100 active:!bg-blue-100') : (isDarkMode ? '!text-gray-300 font-medium hover:!bg-gray-800/70 active:!bg-gray-800' : '!text-gray-700 font-medium hover:!bg-gray-100 active:!bg-gray-200')"
+        :class="tabClass('tasks')"
         :aria-current="activeTab === 'tasks' ? 'page' : null"
         label="Tasks"
         @click="$emit('update:activeTab', 'tasks')"
@@ -120,7 +120,7 @@
         :theme="activeTab === 'timesheets' ? 'blue' : 'gray'"
         size="sm"
         class="flex-1 basis-0 !flex-col !h-auto !py-1 !px-1 !rounded-2xl transition-all cursor-pointer"
-        :class="activeTab === 'timesheets' ? (isDarkMode ? '!text-blue-300 font-bold !bg-blue-950/60 hover:!bg-blue-900/70 active:!bg-blue-900/80' : '!text-blue-700 font-bold !bg-blue-50 hover:!bg-blue-100 active:!bg-blue-100') : (isDarkMode ? '!text-gray-300 font-medium hover:!bg-gray-800/70 active:!bg-gray-800' : '!text-gray-700 font-medium hover:!bg-gray-100 active:!bg-gray-200')"
+        :class="tabClass('timesheets')"
         :aria-current="activeTab === 'timesheets' ? 'page' : null"
         label="TimeLog"
         @click="$emit('update:activeTab', 'timesheets')"
@@ -148,6 +148,18 @@ export default {
     bottomBarTimer: { type: Object, default: () => ({ isHours: false, primary: "00:00", hours: "0", minutes: "00", seconds: "00" }) },
     formattedTime: { type: String, default: "00:00:00" }
   },
-  emits: ["update:activeTab", "open-session"]
+  emits: ["update:activeTab", "open-session"],
+  methods: {
+    tabClass(tab) {
+      if (this.activeTab === tab) {
+        return this.isDarkMode
+          ? "!text-blue-300 font-bold !bg-blue-950/60 hover:!bg-blue-900/70 active:!bg-blue-900/80"
+          : "!text-blue-800 font-bold !bg-blue-50 hover:!bg-blue-100 active:!bg-blue-100";
+      }
+      return this.isDarkMode
+        ? "!text-gray-300 font-medium hover:!bg-gray-800/70 active:!bg-gray-800"
+        : "!text-gray-700 font-medium hover:!bg-gray-100 active:!bg-gray-200";
+    }
+  }
 };
 </script>
