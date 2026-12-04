@@ -37,6 +37,11 @@ export function useWorkstationPickers(w) {
     { label: 'Plan a block', icon: 'calendar', onClick: () => openNewTaskModal() },
     { label: 'Current session', icon: 'file-text', onClick: () => openSessionCard() },
     { label: isDarkMode.value ? 'Light Mode' : 'Dark Mode', icon: isDarkMode.value ? 'sun' : 'moon', onClick: () => toggleTheme() },
+    {
+      label: (w.nomiStreak && w.nomiStreak.value && w.nomiStreak.value.show_nomi_streak) ? 'Hide Nomi Streak' : 'Show Nomi Streak',
+      icon: 'award',
+      onClick: () => w.toggleNomiStreak && w.toggleNomiStreak(),
+    },
     // A blocked permission can't be fixed from a header button, so it lives here
     // instead of as a permanent red chip; clicking explains how to unblock it.
     ...((w.notificationPermission && w.notificationPermission.value) === 'denied'
