@@ -1,0 +1,292 @@
+# Copyright (c) 2026, OmmNoMi Automation LLP and contributors
+# For license information, please see license.txt
+
+from datetime import timedelta
+import frappe
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import now_datetime, nowdate
+from omnitrack.api import virtual_room
+
+
+class TestVirtualRoom(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.created_blocks = []
+		self.created_users = []
+		self.created_huddle_ids = []
+		self.orig_user = frappe.session.user
+		frappe.set_user("Administrator")
+		settings = frappe.get_doc("OmniTrack Settings")
+		self.orig_room_name = settings.virtual_room_name
+		self.orig_room_url = settings.virtual_room_url
+		frappe.cache().delete_value(virtual_room.PRESENCE_HASH_KEY)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", self.orig_room_name)
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", self.orig_room_url)
+		frappe.clear_cache(doctype="OmniTrack Settings")
+		frappe.cache().delete_value(virtual_room.PRESENCE_HASH_KEY)
+
+		for hid in self.created_huddle_ids:
+			frappe.cache().delete_value(f"{virtual_room.HUDDLE_KEY_PREFIX}{hid}")
+		for u in ["Administrator", *self.created_users]:
+			frappe.cache().delete_value(f"{virtual_room.USER_HUDDLE_PREFIX}{u}")
+			frappe.cache().delete_value(f"{virtual_room.INVITE_KEY_PREFIX}{u}")
+
+		for bname in self.created_blocks:
+			if frappe.db.exists("Planned Work Block", bname):
+				frappe.db.set_value("Planned Work Block", bname, "paired_block", None, update_modified=False)
+		for bname in self.created_blocks:
+			if frappe.db.exists("Planned Work Block", bname):
+				doc = frappe.get_doc("Planned Work Block", bname)
+				if doc.sessions:
+					doc.sessions = []
+					doc.flags.ignore_links = True
+					doc.save(ignore_permissions=True)
+				frappe.delete_doc("Planned Work Block", bname, force=1, ignore_permissions=True)
+
+		for email in self.created_users:
+			if frappe.db.exists("User", email):
+				frappe.delete_doc("User", email, force=1, ignore_permissions=True)
+		frappe.db.commit()
+
+		frappe.set_user(self.orig_user)
+		super().tearDown()
+
+	def _ensure_user(self, email, first_name="Test", last_name="User"):
+		if not frappe.db.exists("User", email):
+			frappe.get_doc({
+				"doctype": "User",
+				"email": email,
+				"first_name": first_name,
+				"last_name": last_name,
+				"send_welcome_email": 0,
+			}).insert(ignore_permissions=True)
+		if email not in self.created_users:
+			self.created_users.append(email)
+		return email
+
+	def test_settings_update_and_validation(self):
+		res = virtual_room.update_virtual_room_settings(
+			room_name="Team Co-Work",
+			room_url="https://meet.google.com/abc-defg-hij",
+		)
+		self.assertEqual(res["room_name"], "Team Co-Work")
+		self.assertEqual(res["room_url"], "https://meet.google.com/abc-defg-hij")
+		self.assertTrue(res["can_edit"])
+
+		with self.assertRaises(frappe.ValidationError):
+			virtual_room.update_virtual_room_settings(room_url="not-a-valid-url")
+		with self.assertRaises(frappe.ValidationError):
+			virtual_room.update_virtual_room_settings(room_url="javascript:alert(1)")
+
+	def test_presence_join_heartbeat_leave_and_readd(self):
+		res = virtual_room.join_virtual_room()
+		self.assertTrue(res["is_in_room"])
+		self.assertEqual(len(res["participants"]), 1)
+
+		# Simulate concurrent clear/expiry; heartbeat must re-add caller
+		frappe.cache().hdel(virtual_room.PRESENCE_HASH_KEY, "Administrator")
+		hb = virtual_room.heartbeat_virtual_room()
+		self.assertTrue(hb["ok"])
+		self.assertEqual(hb["count"], 1)
+
+		after = virtual_room.leave_virtual_room()
+		self.assertFalse(after["is_in_room"])
+		self.assertEqual(len(after["participants"]), 0)
+
+	def test_timed_huddle_lifecycle_and_idempotent_end(self):
+		peer = self._ensure_user("huddle_peer_test@example.com", "Huddle", "Peer")
+		invite = virtual_room.send_huddle_invite(
+			target_users=[peer],
+			duration_mins=15,
+			topic="API Sync",
+		)
+		self.created_huddle_ids.append(invite["huddle_id"])
+		self.assertEqual(invite["status"], "pending")
+
+		frappe.set_user(peer)
+		active = virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+		self.assertEqual(active["status"], "active")
+		self.created_blocks.extend(active["participant_blocks"].values())
+
+		extended = virtual_room.extend_huddle(invite["huddle_id"], extra_mins=10)
+		self.assertEqual(extended["duration_mins"], 25)
+
+		ended = virtual_room.end_huddle(invite["huddle_id"], save_timesheet=True)
+		self.assertEqual(ended["status"], "ended")
+		self.assertGreater(ended["actual_hours"], 0)
+
+		# Second end_huddle call must be idempotent (must NOT double-log sessions)
+		frappe.set_user("Administrator")
+		second = virtual_room.end_huddle(invite["huddle_id"], save_timesheet=True)
+		self.assertTrue(second.get("already_closed"))
+
+		block_doc = frappe.get_doc("Planned Work Block", active["block_name"])
+		self.assertEqual(len(block_doc.sessions), 1)
+
+	def test_security_expired_and_declined_guards(self):
+		peer = self._ensure_user("huddle_peer_test@example.com", "Huddle", "Peer")
+		decliner = self._ensure_user("huddle_decliner_test@example.com", "Huddle", "Decliner")
+		outsider = self._ensure_user("huddle_outsider_test@example.com", "Huddle", "Outsider")
+
+		frappe.set_user(peer)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.update_virtual_room_settings(room_url="https://meet.google.com/hijack")
+
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.join_virtual_room()
+
+		frappe.set_user("Administrator")
+		invite = virtual_room.send_huddle_invite(
+			target_users=[peer, decliner],
+			duration_mins=15,
+			topic="Security Check",
+			meet_url="https://meet.google.com/sec-check-123",
+		)
+		self.created_huddle_ids.append(invite["huddle_id"])
+
+		# Outsider cannot accept
+		frappe.set_user(outsider)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+
+		# Decliner declines -> cannot extend or end later
+		frappe.set_user(decliner)
+		virtual_room.respond_huddle_invite(invite["huddle_id"], accept=False)
+		# Re-accepting after invite consumed must fail
+		with self.assertRaises(frappe.ValidationError):
+			virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+
+		# Peer accepts
+		frappe.set_user(peer)
+		active = virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+		self.created_blocks.extend(active["participant_blocks"].values())
+
+		# Decliner cannot extend or end the active huddle
+		frappe.set_user(decliner)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.extend_huddle(invite["huddle_id"], extra_mins=10)
+		with self.assertRaises(frappe.PermissionError):
+			virtual_room.end_huddle(invite["huddle_id"], save_timesheet=True)
+
+		# Ending with save_timesheet=False cancels the blocks instead of leaving them In Progress
+		frappe.set_user("Administrator")
+		ended = virtual_room.end_huddle(invite["huddle_id"], save_timesheet=False)
+		self.assertEqual(ended["status"], "ended")
+		for bname in active["participant_blocks"].values():
+			self.assertEqual(frappe.db.get_value("Planned Work Block", bname, "status"), "Cancelled")
+
+	def test_close_expired_huddle_blocks_and_project_permission_and_lock(self):
+		from datetime import timedelta
+		from frappe.utils import now_datetime
+
+		# 1. close_expired_huddle_blocks cancels stale empty In Progress huddle blocks >30m past end_time
+		past_end = now_datetime() - timedelta(minutes=45)
+		stale = frappe.get_doc({
+			"doctype": "Planned Work Block",
+			"employee": "Administrator",
+			"work_date": past_end.strftime("%Y-%m-%d"),
+			"start_time": (past_end - timedelta(minutes=15)).strftime("%H:%M:%S"),
+			"end_time": past_end.strftime("%H:%M:%S"),
+			"duration_hours": 0.25,
+			"task_nature": "Meeting",
+			"unplanned": 1,
+			"status": "In Progress",
+			"work_item_label": "Huddle: Stale Test",
+		})
+		stale.flags.ignore_past_block_lock = True
+		stale.insert(ignore_permissions=True)
+		self.created_blocks.append(stale.name)
+
+		virtual_room.close_expired_huddle_blocks()
+		self.assertEqual(frappe.db.get_value("Planned Work Block", stale.name, "status"), "Cancelled")
+
+		# 2. Project permission check in send_huddle_invite rejects unpermitted project
+		# Give caller OmniTrack Manager so can_access_user_data(partner, caller) passes,
+		# leaving Project read permission as the sole guard that can raise PermissionError.
+		partner = self._ensure_user("vr-proj-partner@example.com")
+		caller = self._ensure_user("vr-proj-caller@example.com")
+		frappe.get_doc("User", caller).add_roles("OmniTrack Manager")
+		if frappe.db.exists("DocType", "Project"):
+			proj_name = None
+			p = frappe.get_doc({
+				"doctype": "Project",
+				"project_name": "VR Restricted Test Project",
+			}).insert(ignore_permissions=True)
+			proj_name = p.name
+			try:
+				frappe.set_user(caller)
+				with self.assertRaises(frappe.PermissionError):
+					virtual_room.send_huddle_invite(
+						target_user=partner,
+						duration_mins=15,
+						topic="Restricted Project Huddle",
+						project=proj_name,
+					)
+			finally:
+				frappe.set_user("Administrator")
+				if proj_name and frappe.db.exists("Project", proj_name):
+					frappe.delete_doc("Project", proj_name, force=1, ignore_permissions=True)
+
+		# 3. Lock config (site-scoped, timeout=30)
+		lock = virtual_room._huddle_lock("test123")
+		self.assertIn(frappe.local.site, lock.name)
+		self.assertEqual(lock.timeout, 30)
+
+	def test_concurrent_accept_creates_one_initiator_block(self):
+		import threading
+
+		u1 = self._ensure_user("vr-race-1@example.com")
+		u2 = self._ensure_user("vr-race-2@example.com")
+		frappe.set_user("Administrator")
+		frappe.db.commit()  # make test users visible to worker thread DB connections
+
+		race_invite = virtual_room.send_huddle_invite(
+			target_users=[u1, u2],
+			duration_mins=15,
+			topic="Concurrent Race Huddle",
+		)
+		hid = race_invite["huddle_id"]
+		barrier = threading.Barrier(2)
+		errors = []
+		site = frappe.local.site
+
+		def _accept_worker(uid):
+			frappe.init(site=site)
+			frappe.connect()
+			try:
+				frappe.set_user(uid)
+				barrier.wait(timeout=5)
+				virtual_room.respond_huddle_invite(hid, accept=True)
+				frappe.db.commit()
+			except Exception as exc:
+				errors.append(exc)
+			finally:
+				frappe.destroy()
+
+		t1 = threading.Thread(target=_accept_worker, args=(u1,))
+		t2 = threading.Thread(target=_accept_worker, args=(u2,))
+		t1.start()
+		t2.start()
+		t1.join(timeout=15)
+		t2.join(timeout=15)
+		self.assertEqual(errors, [])
+
+		# Clear main thread's in-process cache so we read the Redis state written by worker threads
+		frappe.local.cache.clear()
+		huddle = virtual_room._get_huddle(hid)
+		self.assertEqual(sorted(huddle["accepted_users"]), sorted([u1, u2]))
+		self.assertEqual(len(huddle["participant_blocks"]), 3)
+		for bname in huddle["participant_blocks"].values():
+			self.created_blocks.append(bname)
+		init_blocks = frappe.get_all(
+			"Planned Work Block",
+			filters={"employee": "Administrator", "work_item_label": "Huddle: Concurrent Race Huddle"},
+			pluck="name",
+		)
+		self.assertEqual(len(init_blocks), 1)
+		virtual_room.end_huddle(hid, save_timesheet=False)
+		frappe.db.commit()

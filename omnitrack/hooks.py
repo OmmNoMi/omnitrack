@@ -83,7 +83,8 @@ scheduler_events = {
 		"omnitrack.api.mark_past_unworked_blocks_missed"
 	],
 	"hourly": [
-		"omnitrack.sync.process_queued_sync_events"
+		"omnitrack.sync.process_queued_sync_events",
+		"omnitrack.api.virtual_room.close_expired_huddle_blocks"
 	]
 }
 

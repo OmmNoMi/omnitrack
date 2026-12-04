@@ -29,12 +29,17 @@
     :formatted-time="formattedTime"
     :notification-permission="notificationPermission"
     :header-menu-items="headerMenuItems"
+    :virtual-room-count="virtualRoom.participants.length"
+    :virtual-room-in-room="virtualRoom.is_in_room"
+    :virtual-room-name="virtualRoom.room_name"
+    :active-huddle-countdown="virtualRoom.active_huddle ? formatCountdown(huddleRemainingSeconds) : ''"
     :has-projects="hasProjects"
     @go-dashboard="activeTab = 'dashboard'"
     @navigate="activeTab = $event"
     @toggle-focus="toggleSessionFocus"
     @open-raven="openRavenApp"
     @enable-notifications="enableNotificationsUserGesture"
+    @open-virtual-room="showVirtualRoomModal = true"
   />
 
   <!-- ========================================== -->
@@ -245,6 +250,83 @@
   <!-- Deleting a logged entry asks here, never with the browser's confirm() -->
   <DeleteEntryDialog />
 
+  <!-- Virtual Co-Working Room & Timed Shared Huddle -->
+  <VirtualRoomModal />
+
+  <!-- Incoming Huddle Invite Banner -->
+  <div
+    v-if="virtualRoom.pending_invite"
+    role="alert"
+    class="fixed top-16 right-4 left-4 sm:left-auto z-[65] sm:max-w-sm rounded-2xl border p-3.5 shadow-xl bg-white border-blue-200 dark:bg-[#1E1F22] dark:border-blue-800 space-y-2.5"
+  >
+    <div class="flex items-start gap-2.5">
+      <div class="w-8 h-8 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+        <FeatherIcon name="zap" class="w-4 h-4" />
+      </div>
+      <div class="min-w-0 flex-1">
+        <p class="text-sm font-semibold" :class="isDarkMode ? 'text-white' : 'text-gray-900'">
+          {{ virtualRoom.pending_invite.initiator_name }} wants a {{ virtualRoom.pending_invite.duration_mins }}m huddle
+        </p>
+        <p class="text-xs truncate" :class="isDarkMode ? 'text-gray-400' : 'text-gray-600'">
+          {{ virtualRoom.pending_invite.topic }}
+        </p>
+      </div>
+    </div>
+    <div class="flex justify-end gap-2">
+      <Button variant="ghost" size="sm" label="Decline" @click="respondHuddleInvite(virtualRoom.pending_invite.huddle_id, false)">Decline</Button>
+      <Button variant="solid" theme="blue" size="sm" label="Accept & Join" @click="respondHuddleInvite(virtualRoom.pending_invite.huddle_id, true)">Accept &amp; Join</Button>
+    </div>
+  </div>
+
+  <!-- In-App Auto-Fade Floating Huddle Mini-Timer (fallback & mobile companion) -->
+  <div
+    v-if="virtualRoom.active_huddle"
+    class="fixed bottom-20 right-4 z-[60] rounded-2xl border px-3.5 py-2.5 shadow-lg transition-all duration-300 flex items-center gap-3"
+    :class="[
+      huddlePhase === 'faded' ? 'opacity-60 hover:opacity-100 border-blue-500/40' : 'opacity-100',
+      huddlePhase === 'urgent' ? 'border-amber-500 ring-2 ring-amber-400/30' : '',
+      huddlePhase === 'expired' ? 'border-red-500 ring-2 ring-red-500/30' : '',
+      isDarkMode ? 'bg-[#1E1F22] text-gray-100' : 'bg-white text-gray-900'
+    ]"
+  >
+    <div class="min-w-0">
+      <p class="text-[11px] font-medium truncate max-w-[130px]" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
+        {{ huddlePhase === 'expired' ? 'Time up' : (virtualRoom.active_huddle.topic || 'Huddle') }}
+      </p>
+      <p class="font-mono text-sm font-bold tabular-nums">
+        {{ formatCountdown(huddleRemainingSeconds) }}
+      </p>
+    </div>
+    <Button
+      v-if="huddlePhase === 'urgent'"
+      variant="solid"
+      theme="blue"
+      size="sm"
+      label="+10m Extend"
+      @click="extendHuddle(10)"
+    >
+      +10m
+    </Button>
+    <Button
+      v-if="huddlePhase === 'expired'"
+      variant="solid"
+      theme="green"
+      size="sm"
+      label="Save & Exit"
+      @click="endHuddle(true)"
+    >
+      Save &amp; Exit
+    </Button>
+    <Button
+      v-if="huddlePhase === 'faded'"
+      variant="ghost"
+      size="sm"
+      icon="external-link"
+      label="Pop out timer"
+      @click="openHuddlePiP"
+    />
+  </div>
+
 </div>
 </template>
 
@@ -254,9 +336,11 @@ import { entryDayOffsets as dayOffsetsFor } from './utils/timesheetEntry.js';
 import { useOmniTrackWorkstation } from './composables/useOmniTrackWorkstation.js';
 import { WORKSTATION_KEY } from './composables/useWorkstationContext.js';
 import { blockTitle } from './utils/blockTitle.js';
+import VirtualRoomModal from './components/dialogs/VirtualRoomModal.vue';
 
 export default {
   name: 'OmniTrackApp',
+  components: { VirtualRoomModal },
   setup() {
     const workstation = useOmniTrackWorkstation();
     provide(WORKSTATION_KEY, workstation);
