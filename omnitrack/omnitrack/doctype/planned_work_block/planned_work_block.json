@@ -305,6 +305,62 @@
       "fieldname": "billing_amount",
       "fieldtype": "Currency",
       "label": "Billing Amount"
+    },
+    {
+      "fieldname": "sb_meet_details",
+      "fieldtype": "Section Break",
+      "label": "Meet Details"
+    },
+    {
+      "fieldname": "meet_join_url",
+      "fieldtype": "Data",
+      "label": "Meet Join URL"
+    },
+    {
+      "fieldname": "meet_dial_in",
+      "fieldtype": "Data",
+      "label": "Meet Dial-In"
+    },
+    {
+      "fieldname": "meet_url_source",
+      "fieldtype": "Data",
+      "label": "Meet Link Source",
+      "read_only": 1
+    },
+    {
+      "fieldname": "meet_agenda",
+      "fieldtype": "Small Text",
+      "label": "Meet Agenda"
+    },
+    {
+      "fieldname": "meet_timezone",
+      "fieldtype": "Data",
+      "label": "Meet Timezone",
+      "default": "Asia/Kolkata"
+    },
+    {
+      "fieldname": "meet_recurrence",
+      "fieldtype": "Select",
+      "options": "None\nDaily\nWeekly\nBi-Weekly",
+      "label": "Meet Recurrence",
+      "default": "None"
+    },
+    {
+      "fieldname": "meet_recurrence_until",
+      "fieldtype": "Date",
+      "label": "Repeat Until"
+    },
+    {
+      "fieldname": "meet_series_id",
+      "fieldtype": "Data",
+      "label": "Meet Series ID",
+      "read_only": 1
+    },
+    {
+      "fieldname": "meet_participants",
+      "fieldtype": "Table",
+      "label": "Meet Participants",
+      "options": "OmniTrack Meet Participant"
     }
   ],
   "permissions": [

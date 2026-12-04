@@ -344,18 +344,48 @@
     {
       "fieldname": "sb_virtual_room",
       "fieldtype": "Section Break",
-      "label": "Virtual Co-Working Room"
+      "label": "Team Meet & Scheduling"
     },
     {
       "fieldname": "virtual_room_name",
       "fieldtype": "Data",
-      "label": "Virtual Room Name",
-      "default": "Co-Work Room"
+      "label": "Default Meet Name",
+      "default": "Team Meet"
     },
     {
       "fieldname": "virtual_room_url",
       "fieldtype": "Data",
-      "label": "Google Meet URL"
+      "label": "Default Meet Join URL"
+    },
+    {
+      "fieldname": "meet_preset_durations",
+      "fieldtype": "Data",
+      "label": "Meet Preset Durations (minutes)",
+      "default": "15, 30, 45"
+    },
+    {
+      "fieldname": "meet_auto_close_grace_secs",
+      "fieldtype": "Int",
+      "label": "Meet Auto-Close Grace (seconds)",
+      "default": 1800
+    },
+    {
+      "fieldname": "meet_reminder_lead_mins",
+      "fieldtype": "Int",
+      "label": "Meet Reminder Lead Time (minutes)",
+      "default": 10
+    },
+    {
+      "fieldname": "meet_auto_start_session",
+      "fieldtype": "Check",
+      "label": "Auto-Start Work Session on Join",
+      "default": 0
+    },
+    {
+      "fieldname": "meet_default_billable_clients",
+      "fieldtype": "Check",
+      "label": "Client Meets Billable by Default",
+      "default": 1
     }
   ],
   "permissions": [

@@ -19,7 +19,7 @@ PRESENCE_TTL_SECONDS = 600  # 10 minutes without heartbeat expires presence
 HUDDLE_TTL_SECONDS = 14400  # 4 hours max active huddle TTL
 INVITE_TTL_SECONDS = 120    # 2 minutes invite window
 ADMIN_ROLES = ("System Manager", "OmniTrack Admin", "OmniTrack Manager")
-DEFAULT_ROOM_NAME = "Co-Work Room"
+DEFAULT_ROOM_NAME = "Team Meet"
 
 
 def _can_edit_room(user=None):
@@ -122,16 +122,24 @@ def get_virtual_room_payload(user=None):
 	user = user or frappe.session.user
 	if user == "Guest" or is_project_client(user):
 		return None
-	settings = frappe.get_cached_doc("OmniTrack Settings")
+	from omnitrack.api.meet import detect_meet_provider, get_meet_settings, get_upcoming_meets_for_user
+
+	cfg = get_meet_settings()
 	participants = _load_participants()
+	room_url = cfg["default_url"]
 	return {
-		"room_name": getattr(settings, "virtual_room_name", None) or DEFAULT_ROOM_NAME,
-		"room_url": getattr(settings, "virtual_room_url", None) or "",
+		"room_name": cfg["default_name"] or DEFAULT_ROOM_NAME,
+		"room_url": room_url,
+		"room_provider": detect_meet_provider(room_url),
 		"can_edit": _can_edit_room(user),
 		"participants": list(participants.values()),
 		"is_in_room": user in participants,
 		"active_huddle": _get_active_huddle_for_user(user),
 		"pending_invite": _get_pending_invite_for_user(user),
+		"preset_durations": cfg["preset_durations"],
+		"personal_meet_url": frappe.db.get_default("omnitrack_personal_meet_url", parent=user) or "",
+		"personal_meet_dial_in": frappe.db.get_default("omnitrack_personal_meet_dial_in", parent=user) or "",
+		"upcoming_meets": get_upcoming_meets_for_user(user),
 	}
 
 
@@ -261,10 +269,10 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	init_profile = _user_profile(initiator)
 	target_profiles = [_user_profile(u) for u in targets]
 
-	settings_url = frappe.db.get_single_value("OmniTrack Settings", "virtual_room_url") or ""
-	resolved_meet_url = (meet_url or "").strip() or settings_url
-	if resolved_meet_url and not (resolved_meet_url.startswith("https://") or resolved_meet_url.startswith("http://")):
-		frappe.throw(_("Meet URL must start with https:// or http://"))
+	from omnitrack.api.meet import resolve_meet_link
+
+	link_info = resolve_meet_link(project=clean_project, organizer=initiator, custom_url=meet_url)
+	resolved_meet_url = link_info["url"]
 
 	huddle = {
 		"huddle_id": huddle_id,
@@ -509,7 +517,10 @@ def end_huddle(huddle_id, save_timesheet=True):
 
 def close_expired_huddle_blocks():
 	"""Scheduled cleanup: cancels any In Progress huddle blocks whose end time passed
-	at least 30 minutes ago and that have no logged sessions."""
+	at least the configured grace period ago and that have no logged sessions."""
+	from omnitrack.api.meet import get_meet_settings
+
+	grace_secs = get_meet_settings()["auto_close_grace_secs"]
 	now_dt = now_datetime()
 	open_blocks = frappe.get_all(
 		"Planned Work Block",
@@ -522,7 +533,7 @@ def close_expired_huddle_blocks():
 			continue
 		try:
 			end_dt = get_datetime(f"{row['work_date']} {row['end_time'] or '23:59:59'}")
-			if (now_dt - end_dt).total_seconds() >= 1800:
+			if (now_dt - end_dt).total_seconds() >= grace_secs:
 				doc = frappe.get_doc("Planned Work Block", row["name"])
 				if not doc.sessions:
 					doc.status = "Cancelled"

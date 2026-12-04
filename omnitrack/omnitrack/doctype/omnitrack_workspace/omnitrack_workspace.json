@@ -68,6 +68,17 @@
       "fieldtype": "Check",
       "label": "Allow Client File Attachments",
       "default": 1
+    },
+    {
+      "fieldname": "sb_meeting_lines",
+      "fieldtype": "Section Break",
+      "label": "Client Meeting Lines"
+    },
+    {
+      "fieldname": "meeting_lines",
+      "fieldtype": "Table",
+      "label": "Meeting Lines",
+      "options": "OmniTrack Meeting Line"
     }
   ],
   "permissions": [
