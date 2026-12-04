@@ -5,6 +5,16 @@ app_publisher = "OmmNoMi Automation LLP"
 app_description = "Universal Workforce, Task Sync & Split-Shift Engine"
 app_email = "omnitrack@ommnomi.com"
 app_license = "GNU General Public License v3.0"
+app_home = "/desk/omnitrack"
+
+add_to_apps_screen = [
+	{
+		"name": "omnitrack",
+		"logo": "/assets/omnitrack/icons/desktop_icons/solid/omnitrack.svg",
+		"title": "OmniTrack",
+		"route": "/desk/omnitrack",
+	}
+]
 
 # Includes in <head>
 # ------------------
@@ -54,8 +64,8 @@ has_permission = {
 # Document Timeline Hooks (Zero-Write Raven Live Stream)
 # ------------------------------------------------------
 additional_timeline_content = {
+	# Raven is for Projects and their Tasks; a work block's talk is its own Frappe comments
 	"Task": ["omnitrack.raven_bridge.get_task_raven_timeline_content"],
-	"Planned Work Block": ["omnitrack.raven_bridge.get_block_raven_timeline_content"]
 }
 
 # Scheduled Tasks
@@ -63,7 +73,8 @@ additional_timeline_content = {
 scheduler_events = {
 	"cron": {
 		"* * * * *": [
-			"omnitrack.notifications.check_active_timesheet_reminders"
+			"omnitrack.notifications.check_active_timesheet_reminders",
+			"omnitrack.notifications.check_upcoming_planned_block_reminders"
 		]
 	},
 	"daily": [
@@ -102,5 +113,6 @@ assistant_tools = [
 	"omnitrack.fac.OmniTrackCompleteBlockTaskTool",
 	"omnitrack.fac.OmniTrackGetPlanVsActualTool",
 	"omnitrack.fac.OmniTrackApproveWorkBlocksTool",
+	"omnitrack.fac.OmniTrackCancelWorkBlockTool",
 ]
 fac_tools = "omnitrack.fac.get_fac_tools"

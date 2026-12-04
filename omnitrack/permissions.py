@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import add_days, formatdate, getdate, now_datetime, nowdate
 
 
 def is_omnitrack_manager(user=None):
@@ -19,6 +19,24 @@ def is_omnitrack_manager(user=None):
 		base_roles = frappe.get_roles(base_user)
 		if bool(set(base_roles) & manager_roles):
 			return True
+	return False
+
+
+TIME_EDITOR_ROLES = {"OmniTrack Manager", "OmniTrack Admin"}
+
+
+def can_change_others_time(user=None):
+	"""Who may add, change or delete Work Sessions on someone else's block: an OmniTrack Manager or
+	OmniTrack Admin (and Administrator). HR reviews time (approve, flag) but does not change it, and
+	neither does a System Manager without one of those roles."""
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return True
+	if TIME_EDITOR_ROLES & set(frappe.get_roles(user)):
+		return True
+	if user and "+" in user and "@" in user:
+		base_user = f"{user.split('@')[0].split('+')[0]}@{user.split('@')[1]}"
+		return bool(TIME_EDITOR_ROLES & set(frappe.get_roles(base_user)))
 	return False
 
 
@@ -71,21 +89,104 @@ def can_access_user_data(target_user, session_user=None):
 	return False
 
 
-def get_timesheet_modification_horizon_hours():
-	"""Returns the configured horizon in hours for standard timesheet modifications (default: 48 hours)."""
-	horizon_hours = 48
+# How far back an employee may log time, today counted as day 1. 15 days lets people catch up on
+# a fortnight; a manager may log any day payroll has not closed.
+DEFAULT_LOG_DAYS_BACK = 15
+
+
+def _setting(fieldname):
+	"""One OmniTrack Settings value, or None when the DocType or the field is not there yet."""
 	try:
-		if frappe.db.exists("DocType", "OmniTrack Settings"):
-			meta = frappe.get_meta("OmniTrack Settings")
-			if meta.has_field("timesheet_modification_horizon_hours"):
-				val = frappe.db.get_single_value("OmniTrack Settings", "timesheet_modification_horizon_hours")
-				if val is not None and val != "":
-					val_int = int(val)
-					if val_int > 0:
-						horizon_hours = val_int
+		if frappe.db.exists("DocType", "OmniTrack Settings") and frappe.get_meta("OmniTrack Settings").has_field(fieldname):
+			return frappe.db.get_single_value("OmniTrack Settings", fieldname)
 	except Exception:
 		pass
-	return horizon_hours
+	return None
+
+
+def get_log_days_back():
+	"""Days back an employee may log, change or delete time (OmniTrack Settings > log_days_back)."""
+	try:
+		days = int(_setting("log_days_back") or 0)
+	except (TypeError, ValueError):
+		days = 0
+	return days if days > 0 else DEFAULT_LOG_DAYS_BACK
+
+
+def get_timesheet_modification_horizon_hours():
+	"""The same window in hours, for callers that still count in hours."""
+	return get_log_days_back() * 24
+
+
+def get_earliest_log_date():
+	"""The first day an employee may still log: today counts as day 1."""
+	return getdate(add_days(nowdate(), -(get_log_days_back() - 1)))
+
+
+def get_payroll_closed_through():
+	"""The last day of the last payroll run (OmniTrack Settings > payroll_closed_through), or None.
+	HR moves it after running payroll."""
+	val = _setting("payroll_closed_through")
+	closed = getdate(val) if val else None
+	# Frappe reads an empty Date on a Single as 0001-01-01: that is "not set", not a date
+	return closed if closed and closed.year > 1 else None
+
+
+def check_payroll_open(target_date):
+	"""Rule: time on or before the day payroll is closed through cannot be logged, changed or
+	deleted, by anyone. It has been paid. HR moves the date back to reopen it."""
+	closed = get_payroll_closed_through()
+	if closed and target_date and getdate(target_date) <= closed:
+		frappe.throw(
+			_("Payroll is closed through {0}. Time on or before that day can't be logged or changed.").format(formatdate(closed)),
+			frappe.PermissionError,
+		)
+	return True
+
+
+def plan_refusal(work_date, start_time=None, end_time=None):
+	"""Rule: a plan is for time still to come. A block is planned or moved to today or later,
+	never onto a day payroll has closed, and today never into a slot that has already ended (an
+	end before its start is the next morning). Time already worked is logged, not planned: the
+	blocks made to hold logged time (quick_timer_punch, fac.log_work_session) never come here.
+	Returns why not, or None. src/utils/planWindow.js gives the dialogs the same answer."""
+	day = getdate(work_date or nowdate())
+	today = getdate(nowdate())
+	if day < today:
+		return _("You can plan from today on. Time already worked is logged, not planned.")
+	closed = get_payroll_closed_through()
+	if closed and day <= closed:
+		return _("Payroll is closed through {0}. Plan from {1} on.").format(formatdate(closed), formatdate(add_days(closed, 1)))
+	if day == today and start_time and end_time:
+		start, end = _minutes(start_time), _minutes(end_time)
+		if end <= start:
+			end += 24 * 60
+		now = now_datetime()
+		if end <= now.hour * 60 + now.minute:
+			return _("That time is over. Plan from now on, or log it as time worked.")
+	return None
+
+
+def check_plan_date(work_date, start_time=None, end_time=None):
+	"""plan_refusal, as a refusal."""
+	refusal = plan_refusal(work_date, start_time, end_time)
+	if refusal:
+		frappe.throw(refusal, frappe.ValidationError)
+	return True
+
+
+def _minutes(t):
+	parts = str(t or "").split(":")
+	return int(parts[0] or 0) * 60 + int(parts[1] if len(parts) > 1 and parts[1] else 0)
+
+
+def _refuse_before_window():
+	frappe.throw(
+		_("You can log time for the last {0} days, from {1}. Ask a manager to log anything earlier.").format(
+			get_log_days_back(), formatdate(get_earliest_log_date())
+		),
+		frappe.PermissionError,
+	)
 
 
 def get_past_block_lock_grace_hours():
@@ -159,27 +260,34 @@ def check_session_deletion_permission(user=None):
 
 def check_timesheet_date_permission(session_date, user=None):
 	"""
-	Rule: An OmniTrack User can only log or modify timesheets within the configured
-	horizon in hours (OmniTrack Settings > timesheet_modification_horizon_hours).
-	Default is 48 hours (2 days: today and yesterday). Configurable to 72h (3 days), 168h (1 week), etc.
-	Dates before the horizon require an OmniTrack Manager or Administrator.
+	Rule: nobody logs, changes or deletes time on a day payroll has closed. Past that, an employee
+	works within the last log_days_back days (OmniTrack Settings, default 15, today included);
+	earlier days need an OmniTrack Manager or Administrator.
+	"""
+	if not user:
+		user = frappe.session.user
+	check_payroll_open(session_date)
+	if is_omnitrack_manager(user):
+		return True
+	if getdate(session_date) < get_earliest_log_date():
+		_refuse_before_window()
+	return True
+
+
+def check_approved_block_lock(doc, user=None):
+	"""
+	Rule: Once a Planned Work Block has been approved (approval_status == 'Approved'),
+	standard users cannot modify its sessions, deliverable notes, or delete it.
+	Only an OmniTrack Manager or Administrator can alter an approved block.
 	"""
 	if not user:
 		user = frappe.session.user
 	if is_omnitrack_manager(user):
 		return True
 
-	horizon_hours = get_timesheet_modification_horizon_hours()
-	days_allowed = max(int(round(horizon_hours / 24.0)), 1)
-	cutoff_date = getdate(add_days(nowdate(), -(days_allowed - 1)))
-	target_date = getdate(session_date)
-	if target_date < cutoff_date:
-		horizon_desc = f"{horizon_hours} hours"
-		if horizon_hours % 24 == 0:
-			days = horizon_hours // 24
-			horizon_desc += f" ({days} day{'s' if days > 1 else ''})"
+	if doc and getattr(doc, "approval_status", None) == "Approved":
 		frappe.throw(
-			_("OmniTrack Users can only log or modify timesheets within the active {0} horizon. Contact an OmniTrack Manager for historical changes.").format(horizon_desc),
+			_("Approved work blocks are permanently locked against modifications. Contact an OmniTrack Manager for review."),
 			frappe.PermissionError
 		)
 	return True
@@ -223,67 +331,138 @@ def check_planned_block_past_lock(doc, new_work_date=None):
 	return True
 
 
+def _timesheet_dates(doc):
+	if hasattr(doc, "time_logs") and doc.time_logs:
+		return [getdate(row.from_time or row.to_time or doc.get("start_date") or nowdate()) for row in doc.time_logs]
+	return [getdate(doc.get("start_date"))] if doc.get("start_date") else []
+
+
 def validate_timesheet_permission(doc, method=None):
-	"""DocEvent validation for standard Timesheet: users can only save logs within the configured horizon."""
-	user = frappe.session.user
-	if is_omnitrack_manager(user):
-		return
+	"""DocEvent on a standard Timesheet: the same days as a work session (check_timesheet_date_permission)."""
 	if getattr(doc.flags, "ignore_permissions", False):
 		return
-
-	horizon_hours = get_timesheet_modification_horizon_hours()
-	days_allowed = max(int(round(horizon_hours / 24.0)), 1)
-	cutoff_date = getdate(add_days(nowdate(), -(days_allowed - 1)))
-	horizon_desc = f"{horizon_hours} hours"
-	if horizon_hours % 24 == 0:
-		days = horizon_hours // 24
-		horizon_desc += f" ({days} day{'s' if days > 1 else ''})"
-
-	# Check child time_logs if present
-	if hasattr(doc, "time_logs") and doc.time_logs:
-		for row in doc.time_logs:
-			t_date = getdate(row.from_time or row.to_time or doc.get("start_date") or nowdate())
-			if t_date < cutoff_date:
-				frappe.throw(
-					_("OmniTrack Users can only log or modify timesheets within the active {0} horizon. Contact an OmniTrack Manager for historical changes.").format(horizon_desc),
-					frappe.PermissionError
-				)
-	elif doc.get("start_date") and getdate(doc.get("start_date")) < cutoff_date:
-		frappe.throw(
-			_("OmniTrack Users can only log or modify timesheets within the active {0} horizon. Contact an OmniTrack Manager for historical changes.").format(horizon_desc),
-			frappe.PermissionError
-		)
+	for d in _timesheet_dates(doc):
+		check_timesheet_date_permission(d)
 
 
 def validate_timesheet_trash_event(doc, method=None):
-	"""DocEvent validation on deleting a Timesheet."""
-	user = frappe.session.user
-	if is_omnitrack_manager(user):
-		return
+	"""DocEvent on deleting a Timesheet: the same days as logging one."""
 	if getattr(doc.flags, "ignore_permissions", False):
 		return
+	for d in _timesheet_dates(doc):
+		check_timesheet_date_permission(d)
 
-	horizon_hours = get_timesheet_modification_horizon_hours()
-	days_allowed = max(int(round(horizon_hours / 24.0)), 1)
-	cutoff_date = getdate(add_days(nowdate(), -(days_allowed - 1)))
-	horizon_desc = f"{horizon_hours} hours"
-	if horizon_hours % 24 == 0:
-		days = horizon_hours // 24
-		horizon_desc += f" ({days} day{'s' if days > 1 else ''})"
 
-	if hasattr(doc, "time_logs") and doc.time_logs:
-		for row in doc.time_logs:
-			t_date = getdate(row.from_time or row.to_time or doc.get("start_date") or nowdate())
-			if t_date < cutoff_date:
-				frappe.throw(
-					_("OmniTrack Users can only delete timesheets within the active {0} horizon. Contact an OmniTrack Manager for historical deletions.").format(horizon_desc),
-					frappe.PermissionError
-				)
-	elif doc.get("start_date") and getdate(doc.get("start_date")) < cutoff_date:
-		frappe.throw(
-			_("OmniTrack Users can only delete timesheets within the active {0} horizon. Contact an OmniTrack Manager for historical deletions.").format(horizon_desc),
-			frappe.PermissionError
-		)
+CLIENT_ROLES = {"OmniTrack Client", "Customer"}
+
+
+def is_project_client(user=None):
+	"""A client user: sees the projects shared with them, never the team's internals."""
+	user = user or frappe.session.user
+	return bool(CLIENT_ROLES & set(frappe.get_roles(user))) and not is_omnitrack_manager(user)
+
+
+def _assigned_like(user):
+	"""LIKE pattern for a user id inside a JSON `_assign` list, with `%` and `_` escaped."""
+	quoted = '"' + user.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + '"'
+	return "%" + quoted + "%"
+
+
+def projects_for(user=None, include_assigned=True):
+	"""Which Projects this person may see. None means every project (managers).
+
+	The one answer used by the Projects page, the block permission query and the
+	workstation feed:
+	- the project's owner, and anyone in its Project User table (team and client users alike);
+	- with include_assigned, anyone assigned a Task in it;
+	- a client, through a Contact on the project's Customer.
+	No ERPNext Project means no project to see, never every block that names one.
+	"""
+	user = user or frappe.session.user
+	if not user or user == "Guest":
+		return []
+	if is_omnitrack_manager(user):
+		return None
+	if not frappe.db.exists("DocType", "Project"):
+		return []
+	names = set(frappe.db.sql_list("SELECT name FROM `tabProject` WHERE owner = %s", user))
+	names.update(frappe.db.sql_list(
+		"SELECT parent FROM `tabProject User` WHERE user = %s AND parenttype = 'Project'", user))
+	if include_assigned and frappe.db.exists("DocType", "Task"):
+		names.update(frappe.db.sql_list(
+			"SELECT DISTINCT project FROM `tabTask` WHERE IFNULL(project, '') != '' AND _assign LIKE %s",
+			_assigned_like(user)))
+	if is_project_client(user) and frappe.db.exists("DocType", "Contact"):
+		names.update(frappe.db.sql_list("""
+			SELECT p.name FROM `tabProject` p
+			JOIN `tabDynamic Link` dl ON dl.link_name = p.customer AND dl.link_doctype = 'Customer' AND dl.parenttype = 'Contact'
+			JOIN `tabContact` c ON c.name = dl.parent
+			WHERE c.user = %s""", user))
+	return sorted(names)
+
+
+def _client_deliverables(doctype):
+	"""Clients see only rows marked as a public deliverable; deny when the field does not exist."""
+	if frappe.db.has_column(doctype, "custom_is_public_deliverable"):
+		return f"(`tab{doctype}`.`custom_is_public_deliverable` = 1)"
+	return "1=0"
+
+
+def client_visible_people():
+	"""Whose work a client may see: the people an OmniTrack User Entitlement row marks
+	visible_to_clients, by user or by role, with their Employee ids where HR is installed.
+
+	Nobody until the owner says so, and nobody before the field is migrated in.
+	"""
+	if not frappe.db.has_column("OmniTrack User Entitlement", "visible_to_clients"):
+		return set()
+	rows = frappe.db.sql(
+		"SELECT user, role FROM `tabOmniTrack User Entitlement` WHERE visible_to_clients = 1", as_dict=True)
+	people = {r.user for r in rows if r.user}
+	roles = tuple({r.role for r in rows if r.role})
+	if roles:
+		people.update(frappe.db.sql_list(
+			"SELECT DISTINCT parent FROM `tabHas Role` WHERE parenttype = 'User' AND role IN %s", (roles,)))
+	if people and frappe.db.exists("DocType", "Employee"):
+		people.update(frappe.db.sql_list(
+			"SELECT name FROM `tabEmployee` WHERE user_id IN %s", (tuple(people),)))
+	return people
+
+
+def _shared_tasks_sql():
+	"""Tasks a client may see, as a subquery. No Task DocType or no shared flag: none."""
+	if frappe.db.exists("DocType", "Task") and frappe.db.has_column("Task", "custom_is_public_deliverable"):
+		return "SELECT name FROM `tabTask` WHERE custom_is_public_deliverable = 1"
+	return None
+
+
+def client_block_condition(user):
+	"""What a client sees of a project's plan, as SQL on `tabPlanned Work Block`.
+
+	A block on a project shared with them, by a person visible to clients, and, when the
+	block names a task, only a task shared as a deliverable. Anything else stays hidden.
+	"""
+	projects = projects_for(user, include_assigned=False) or []
+	people = client_visible_people()
+	if not projects or not people:
+		return "1=0"
+	t = "`tabPlanned Work Block`"
+	listed = ", ".join(frappe.db.escape(p) for p in projects)
+	persons = ", ".join(frappe.db.escape(p) for p in sorted(people))
+	shared = _shared_tasks_sql()
+	task_ok = f"IFNULL({t}.`task`, '') = ''" + (f" OR {t}.`task` IN ({shared})" if shared else "")
+	return f"({t}.`project` IN ({listed}) AND {t}.`employee` IN ({persons}) AND ({task_ok}))"  # nosec B608
+
+
+def client_may_see_block(doc, user):
+	"""The same rule as client_block_condition, for one block."""
+	if not doc.get("project") or doc.get("project") not in (projects_for(user, include_assigned=False) or []):
+		return False
+	if doc.get("employee") not in client_visible_people():
+		return False
+	if not doc.get("task"):
+		return True
+	return bool(_shared_tasks_sql()) and bool(frappe.db.get_value("Task", doc.get("task"), "custom_is_public_deliverable"))
 
 
 def get_task_permission_query_conditions(user=None):
@@ -291,14 +470,15 @@ def get_task_permission_query_conditions(user=None):
 		user = frappe.session.user
 	if is_omnitrack_manager(user):
 		return ""
-	
+
 	roles = frappe.get_roles(user)
 	if "OmniTrack Client" in roles:
-		return "(`tabTask`.`custom_is_public_deliverable` = 1)"
-	
-	if "OmniTrack User" in roles and not is_omnitrack_manager(user):
-		return f"(`tabTask`._assign LIKE '%{user}%' OR `tabTask`.owner = '{user}')"
-	
+		return _client_deliverables("Task")
+
+	if "OmniTrack User" in roles:
+		esc_user = frappe.db.escape(user)
+		return f"(`tabTask`._assign LIKE {frappe.db.escape(_assigned_like(user))} OR `tabTask`.owner = {esc_user})"
+
 	return ""
 
 
@@ -307,14 +487,15 @@ def get_todo_permission_query_conditions(user=None):
 		user = frappe.session.user
 	if is_omnitrack_manager(user):
 		return ""
-	
+
 	roles = frappe.get_roles(user)
 	if "OmniTrack Client" in roles:
-		return "(`tabToDo`.`custom_is_public_deliverable` = 1)"
-	
-	if "OmniTrack User" in roles and not is_omnitrack_manager(user):
-		return f"(`tabToDo`.allocated_to = '{user}' OR `tabToDo`.owner = '{user}')"
-	
+		return _client_deliverables("ToDo")
+
+	if "OmniTrack User" in roles:
+		esc_user = frappe.db.escape(user)
+		return f"(`tabToDo`.allocated_to = {esc_user} OR `tabToDo`.owner = {esc_user})"
+
 	return ""
 
 
@@ -325,35 +506,19 @@ def get_work_block_permission_query_conditions(user=None):
 		return ""
 	
 	esc_user = frappe.db.escape(user)
-	roles = frappe.get_roles(user)
 	conditions = [f"(`tabPlanned Work Block`.`employee` = {esc_user} OR `tabPlanned Work Block`.owner = {esc_user})"]
 
-	# 1. Project Team Members & Project Managers
-	if frappe.db.exists("DocType", "Project"):
-		if frappe.db.exists("DocType", "Project User"):
-			conditions.append(f"""`tabPlanned Work Block`.`project` IN (
-				SELECT parent FROM `tabProject User` WHERE `user` = {esc_user}
-				UNION
-				SELECT name FROM `tabProject` WHERE `owner` = {esc_user}
-			)""")  # nosec B608
-		else:
-			conditions.append(f"`tabPlanned Work Block`.`project` IN (SELECT name FROM `tabProject` WHERE `owner` = {esc_user})")  # nosec B608
+	# A client sees only the people and tasks shared with clients
+	if is_project_client(user):
+		conditions.append(client_block_condition(user))
+		return " OR ".join(conditions)
 
-	# 2. Client Visibility (Project Customer)
-	if ("OmniTrack Client" in roles or "Customer" in roles):
-		if frappe.db.exists("DocType", "Project"):
-			cust_conditions = []
-			if frappe.db.exists("DocType", "Contact") and frappe.db.exists("DocType", "Dynamic Link"):
-				cust_conditions.append(f"""`tabPlanned Work Block`.`project` IN (
-					SELECT p.name FROM `tabProject` p
-					JOIN `tabDynamic Link` dl ON dl.link_name = p.customer AND dl.link_doctype = 'Customer'
-					JOIN `tabContact` c ON c.name = dl.parent
-					WHERE c.user = {esc_user}
-				)""")  # nosec B608
-			cust_conditions.append(f"`tabPlanned Work Block`.`project` IN (SELECT name FROM `tabProject` WHERE `customer` = {esc_user})")  # nosec B608
-			conditions.extend(cust_conditions)
-		else:
-			conditions.append("(`tabPlanned Work Block`.`project` IS NOT NULL AND `tabPlanned Work Block`.`project` != '')")
+	# Project members see the project's plan. Being assigned one task is not
+	# membership here: it does not open everyone's blocks on that project.
+	projects = projects_for(user, include_assigned=False)
+	if projects:
+		listed = ", ".join(frappe.db.escape(p) for p in projects)
+		conditions.append(f"`tabPlanned Work Block`.`project` IN ({listed})")  # nosec B608
 
 	return " OR ".join(conditions)
 
@@ -367,32 +532,7 @@ def has_work_block_permission(doc, ptype="read", user=None):
 	if doc.employee == user or doc.owner == user:
 		return True
 
-	roles = frappe.get_roles(user)
-
-	# Project Team Member or Project Manager
-	if doc.project and frappe.db.exists("DocType", "Project"):
-		proj_owner = frappe.db.get_value("Project", doc.project, "owner")
-		if proj_owner == user:
-			return True
-		if frappe.db.exists("DocType", "Project User"):
-			if frappe.db.exists("Project User", {"parent": doc.project, "user": user}):
-				return True
-
-	# Client Visibility
-	if doc.project and ("OmniTrack Client" in roles or "Customer" in roles):
-		if frappe.db.exists("DocType", "Project"):
-			proj_cust = frappe.db.get_value("Project", doc.project, "customer")
-			if proj_cust == user:
-				return True
-			if frappe.db.exists("DocType", "Contact") and frappe.db.exists("DocType", "Dynamic Link"):
-				is_contact = frappe.db.sql("""
-					SELECT c.name FROM `tabContact` c
-					JOIN `tabDynamic Link` dl ON dl.parent = c.name
-					WHERE dl.link_doctype = 'Customer' AND dl.link_name = %s AND c.user = %s
-				""", (proj_cust, user))
-				if is_contact:
-					return True
-		else:
-			return True
-
-	return False
+	# Same rule as the list query
+	if is_project_client(user):
+		return client_may_see_block(doc, user)
+	return bool(doc.project) and doc.project in (projects_for(user, include_assigned=False) or [])

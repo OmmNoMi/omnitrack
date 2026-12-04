@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_datetime, now_datetime, strip_html
+from frappe.utils import cint, escape_html, flt, get_datetime, now_datetime, strip_html
 
 
 def is_raven_available() -> bool:
@@ -43,8 +43,14 @@ def get_or_create_task_channel(task_id: str, project_id: str | None = None) -> s
 		return None
 
 	doctype, clean_id = _resolve_task_doctype_and_id(task_id)
+	# Raven is for Projects and their ERPNext Tasks. A to-do, a work block and a work session are
+	# talked about in their own Frappe comments (omnitrack.api.activity), never in a channel.
+	# _resolve_task_doctype_and_id names an unknown id a Task too: a block's name sent as one
+	# failed the channel insert on every open and every send, each with an Error Log.
+	if doctype != "Task" or not frappe.db.exists("Task", clean_id):
+		return None
 
-	# 1. Look for an existing channel linked directly to this Task / ToDo
+	# 1. Look for an existing channel linked directly to this Task
 	channel_name = frappe.db.get_value(
 		"Raven Channel",
 		{"linked_doctype": doctype, "linked_document": clean_id, "is_archived": 0},
@@ -63,11 +69,7 @@ def get_or_create_task_channel(task_id: str, project_id: str | None = None) -> s
 		return channel_name
 
 	# 3. Provision a new channel for this task
-	task_subject = None
-	if doctype == "Task" and frappe.db.exists("DocType", "Task"):
-		task_subject = frappe.db.get_value("Task", clean_id, "subject")
-	elif frappe.db.exists("DocType", "ToDo"):
-		task_subject = frappe.db.get_value("ToDo", clean_id, "description")
+	task_subject = frappe.db.get_value("Task", clean_id, "subject")
 	task_subject = strip_html(task_subject or clean_id)[:140]
 
 	default_workspace = (
@@ -199,7 +201,7 @@ def send_task_message(
 
 	channel_id = get_or_create_task_channel(task_id)
 	if not channel_id:
-		return {"success": False, "error": f"Could not find or create channel for task {task_id}"}
+		return {"success": False, "error": _("Only an ERPNext Task has a chat; {0} is not one.").format(task_id)}
 
 	doctype, clean_id = _resolve_task_doctype_and_id(task_id)
 
@@ -254,7 +256,7 @@ def broadcast_session_start(task_id: str, duration_hours: float | None = None, e
 
 	user_name = frappe.db.get_value("User", frappe.session.user, "full_name") or frappe.session.user
 	dur_str = f" for ~{duration_hours:.1f}h" if duration_hours else ""
-	message_text = f"⚡ **{user_name}** started a focus session{dur_str}."
+	message_text = f"**{user_name}** started a session{dur_str}."
 
 	channel_id = get_or_create_task_channel(task_id)
 	if not channel_id:
@@ -323,14 +325,14 @@ def post_session_accomplishment_recap(
 		return
 
 	user_name = frappe.db.get_value("User", frappe.session.user, "full_name") or frappe.session.user
-	dur_display = f"{flt(duration_hours, 2):.2f}h" if duration_hours else "Active Sitting"
+	dur_display = f"{flt(duration_hours, 2):.2f}h" if duration_hours else "no time logged"
 
 	# Build rich markdown card
 	lines_md = "\n".join([f"{i+1}. {note}" for i, note in enumerate(session_notes)])
 	ts_ref = f" · Timesheet `{timesheet_name}`" if timesheet_name else ""
 	recap_md = (
-		f"⏱️ **Work Session Completed** ({dur_display}) by **{user_name}**\n\n"
-		f"**Accomplished Micro-Notes:**\n{lines_md}\n\n"
+		f"**{user_name}** finished a session ({dur_display}).\n\n"
+		f"**Notes**\n{lines_md}\n\n"
 		f"<small style=\"color: #6c757d;\">Block: `{work_block_name}`{ts_ref}</small>"
 	)
 
@@ -374,7 +376,7 @@ def pin_message_as_task_spec(message_id: str, task_id: str) -> dict:
 
 	spec_snippet = (
 		f"\n\n<!-- raven-pinned-spec:{message_id} -->\n"
-		f"### 📌 Pinned Spec / Decision ({msg_doc.creation[:16]} by {author_name})\n"
+		f"### Pinned decision ({msg_doc.creation[:16]} by {author_name})\n"
 		f"{msg_content}\n"
 		f"<!-- end-raven-pinned-spec -->"
 	)
@@ -409,7 +411,7 @@ def get_task_raven_timeline_content(doctype: str, docname: str) -> list[dict]:
 			content_html = f"""
 			<div class="raven-timeline-card" style="font-size: 12px; line-height: 1.5; padding: 4px 0;">
 				<div style="font-weight: 600; color: #1B64DA; margin-bottom: 2px;">
-					💬 Raven Chat · {author}
+					Raven · {escape_html(author)}
 				</div>
 				<div style="color: #374151;">
 					{m.content or m.text or 'File attachment'}
@@ -431,13 +433,3 @@ def get_task_raven_timeline_content(doctype: str, docname: str) -> list[dict]:
 	except Exception:
 		return []
 
-
-def get_block_raven_timeline_content(doctype: str, docname: str) -> list[dict]:
-	"""Timeline hook for Planned Work Block - delegates to parent task if available."""
-	if not frappe.db.exists("Planned Work Block", docname):
-		return []
-
-	task_id = frappe.db.get_value("Planned Work Block", docname, "task")
-	if task_id:
-		return get_task_raven_timeline_content("Task", task_id)
-	return []
