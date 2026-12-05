@@ -13,6 +13,7 @@ class PlannedWorkBlock(OptionalLinks, Document):
 		self.validate_timesheet_session_horizons()
 		self.validate_no_future_sessions()
 		self.validate_session_hours_fit_times()
+		self.validate_no_overlapping_sessions()
 		self.resolve_project_from_task()
 		self.sync_primary_task()
 		self.put_person_on_tasks()
@@ -130,6 +131,107 @@ class PlannedWorkBlock(OptionalLinks, Document):
 					),
 					frappe.ValidationError,
 				)
+
+	def validate_no_overlapping_sessions(self):
+		"""Rule: Two logged work sessions for the same employee cannot overlap in time
+		(e.g. 13:00-15:00 and 14:00-16:00). Touching boundaries (13:00-15:00 and 15:00-16:00) are allowed."""
+		if getattr(self.flags, "ignore_session_overlap", False) or not self.employee:
+			return
+		from datetime import datetime, timedelta
+		from frappe.utils import getdate
+
+		def _to_span(s_date, f_time, t_time):
+			if not (s_date and f_time and t_time):
+				return None
+			d = getdate(s_date)
+			ft = str(f_time).strip()[:8]
+			tt = str(t_time).strip()[:8]
+			if len(ft) == 5:
+				ft += ":00"
+			if len(tt) == 5:
+				tt += ":00"
+			try:
+				st = datetime.combine(d, datetime.strptime(ft, "%H:%M:%S").time())
+				et = datetime.combine(d, datetime.strptime(tt, "%H:%M:%S").time())
+			except ValueError:
+				return None
+			if et <= st:
+				et += timedelta(days=1)
+			return (st, et)
+
+		before = self.get_doc_before_save()
+		old = {
+			r.name: (str(r.session_date), str(r.from_time), str(r.to_time))
+			for r in (before.sessions if before else [])
+		}
+
+		current_rows = list(self.sessions or [])
+		changed_rows = [
+			r for r in current_rows
+			if old.get(r.name) != (str(r.session_date), str(r.from_time), str(r.to_time))
+		]
+		if not changed_rows:
+			return
+
+		# 1. Check against sibling rows within this block
+		for i, r in enumerate(current_rows):
+			span_a = _to_span(r.session_date, r.from_time, r.to_time)
+			if not span_a:
+				continue
+			for j in range(i + 1, len(current_rows)):
+				other = current_rows[j]
+				if r not in changed_rows and other not in changed_rows:
+					continue
+				span_b = _to_span(other.session_date, other.from_time, other.to_time)
+				if span_b and span_a[0] < span_b[1] and span_a[1] > span_b[0]:
+					frappe.throw(
+						frappe._("Session {0}-{1} overlaps with another session ({2}-{3}) in this block.").format(
+							str(r.from_time).strip().zfill(8)[:5], str(r.to_time).strip().zfill(8)[:5],
+							str(other.from_time).strip().zfill(8)[:5], str(other.to_time).strip().zfill(8)[:5],
+						),
+						frappe.ValidationError,
+					)
+
+		# 2. Check against existing DB sessions for the same employee on adjacent/same dates
+		dates_to_check = set()
+		for r in changed_rows:
+			if r.session_date:
+				d = getdate(r.session_date)
+				dates_to_check.update([str(d - timedelta(days=1)), str(d), str(d + timedelta(days=1))])
+		if not dates_to_check:
+			return
+
+		db_rows = frappe.db.sql(
+			"""
+			SELECT s.parent, s.session_date, s.from_time, s.to_time
+			FROM `tabOmniTrack Work Session` s
+			INNER JOIN `tabPlanned Work Block` b ON b.name = s.parent
+			WHERE b.employee = %s
+			  AND b.name != %s
+			  AND COALESCE(b.status, '') != 'Cancelled'
+			  AND s.session_date IN %s
+			""",
+			(self.employee, self.name or "", tuple(dates_to_check)),
+			as_dict=True,
+		)
+
+		for r in changed_rows:
+			span_a = _to_span(r.session_date, r.from_time, r.to_time)
+			if not span_a:
+				continue
+			for ex in db_rows:
+				span_b = _to_span(ex.session_date, ex.from_time, ex.to_time)
+				if span_b and span_a[0] < span_b[1] and span_a[1] > span_b[0]:
+					frappe.throw(
+						frappe._(
+							"Session {0}-{1} overlaps with an existing session ({2}-{3} in {4}). Adjust the times so they do not overlap."
+						).format(
+							str(r.from_time).strip().zfill(8)[:5], str(r.to_time).strip().zfill(8)[:5],
+							str(ex.from_time).strip().zfill(8)[:5], str(ex.to_time).strip().zfill(8)[:5],
+							ex.parent,
+						),
+						frappe.ValidationError,
+					)
 
 	def on_trash(self):
 		if not getattr(self.flags, "ignore_past_block_lock", False):

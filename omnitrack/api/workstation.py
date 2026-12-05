@@ -33,6 +33,7 @@ from omnitrack.utils import (
 )
 from omnitrack.utils.block_tasks import tasks_by_block
 from omnitrack.utils.session_time import counted_hours
+from omnitrack.api.parked_sessions import get_parked_sessions_for_user
 
 
 OMNITRACK_ROLES = ("OmniTrack User", "OmniTrack Manager", "OmniTrack Admin")
@@ -375,7 +376,8 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 		"synthesizer_logs": syn_logs,
 		"today_date": today,
 		"active_session": get_active_session(user=current_user),
-		"is_manager": is_manager
+		"is_manager": is_manager,
+		"parked_sessions": get_parked_sessions_for_user(current_user),
 	}
 
 
