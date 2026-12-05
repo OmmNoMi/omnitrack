@@ -194,6 +194,7 @@ def after_install():
 	_ensure_workspaces()
 	_ensure_workspace_sidebar()
 	_ensure_desktop_icon()
+	_ensure_flow()
 
 def after_migrate():
 	_ensure_roles()
@@ -203,6 +204,24 @@ def after_migrate():
 	_ensure_workspaces()
 	_ensure_workspace_sidebar()
 	_ensure_desktop_icon()
+	_ensure_flow()
+
+def before_uninstall():
+	from omnitrack.flow_tools import remove_flow_rows
+
+	remove_flow_rows()
+
+
+def _ensure_flow():
+	"""OmniTrack's tools and agent in Frappe Flow, when Flow is installed. Flow is new and its
+	API may move: a failure here is logged and never stops a migrate."""
+	try:
+		from omnitrack.flow_tools import sync_flow
+
+		sync_flow()
+	except Exception:
+		frappe.log_error(title="OmniTrack: Frappe Flow sync failed")
+
 
 def _ensure_roles():
 	for r in ROLES:

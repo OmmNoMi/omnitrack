@@ -2372,6 +2372,38 @@ runMutationTest('A refused save is said on every try', WSYNC,
 runMutationTest('A different session is never taken', SRC('src/utils/sessionLines.js'),
   (code) => code.replace('return differs && starts.some(', 'return differs || starts.some('), SID, 'never had is still taken');
 
+// The Frappe Flow tools stay optional, wired in, ask before every change and roll back a refusal
+// (scripts/check_flow_tools.mjs, omnitrack/tests/test_flow_tools.py)
+const FLOWPY = SRC('omnitrack/flow_tools.py');
+const FLT_ = 'node scripts/check_flow_tools.mjs';
+const FLT = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_flow_tools`;
+runMutationTest('Frappe Flow becomes a required app', SRC('omnitrack/hooks.py'),
+  (code) => code.replace('after_install = "omnitrack.install.after_install"\n', 'required_apps = ["flow"]\nafter_install = "omnitrack.install.after_install"\n'), FLT_, 'never a required app');
+runMutationTest('fac.py imports Flow outright', FACPY,
+  (code) => code.replace('import frappe\n', 'import frappe\nfrom flow import Tool\n'), FLT_, 'imports flow outside');
+runMutationTest('A migrate no longer syncs Flow', SRC('omnitrack/install.py'),
+  (code) => code.replace('\t_ensure_flow()\n\ndef before_uninstall', '\ndef before_uninstall'), FLT_, 'after_migrate syncs Flow');
+runMutationTest('Uninstall leaves OmniTrack rows in Flow', SRC('omnitrack/hooks.py'),
+  (code) => code.replace('before_uninstall = "omnitrack.install.before_uninstall"\n', ''), FLT_, 'before_uninstall is registered');
+runMutationTest('A broken Flow stops a migrate', SRC('omnitrack/install.py'),
+  (code) => code.replace('\texcept Exception:\n\t\tfrappe.log_error(title="OmniTrack: Frappe Flow sync failed")', '\texcept ImportError:\n\t\tfrappe.log_error(title="OmniTrack: Frappe Flow sync failed")'), FLT_, 'never stops install or migrate');
+runMutationTest('The schedule tool runs without asking', FLOWPY,
+  (code) => code.replace('omnitrack_schedule_run, True,', 'omnitrack_schedule_run, False,'), FLT_, 'omnitrack_schedule_run waits for the person');
+runMutationTest('The lookup can stop a session', FLOWPY,
+  (code) => code.replace('\t"status": ("session", "status"),\n', '\t"status": ("session", "status"),\n\t"stop": ("session", "stop"),\n'), FLT_, "never runs the write 'stop'");
+runMutationTest('The Flow Tool row stops asking', FLOWPY,
+  (code) => code.replace('"requires_confirmation": int(spec["requires_confirmation"]),', '"requires_confirmation": 0,'), FLT_, 'the Flow Tool row keeps asking');
+runMutationTest('A refused Flow write keeps what it wrote', FLOWPY,
+  (code) => code.replace('\t\tif not ended:\n\t\t\tfrappe.db.rollback(save_point=save_point)\n', ''), FLT, 'test_a_refused_write_is_rolled_back_and_raised');
+runMutationTest('A Flow write rolls back to a savepoint a commit already ended', FLOWPY,
+  (code) => code.replace('\t\tif not ended:\n\t\t\tfrappe.db.rollback(', '\t\tif True:\n\t\t\tfrappe.db.rollback('), FLT, 'test_after_a_commit_the_gone_savepoint_is_left_alone');
+runMutationTest('The Approve question cuts the notes short', FLOWPY,
+  (code) => code.replace('\treturn str(v)\n', '\treturn str(v)[:40]\n'), FLT, 'test_confirm_prompt_says_what_happens_and_shows_the_notes_in_full');
+runMutationTest('A migrate re-enables a Flow tool the admin turned off', FLOWPY,
+  (code) => code.replace('\t\t\t"is_system_generated": 1,\n\t\t}\n', '\t\t\t"is_system_generated": 1,\n\t\t\t"enabled": 1,\n\t\t}\n'), FLT, 'test_an_existing_tool_is_refreshed_but_keeps_its_enabled_box');
+runMutationTest('Uninstall deletes an OmniTrack agent someone else made', FLOWPY,
+  (code) => code.replace('\tif frappe.db.get_value("Flow Agent", AGENT_TITLE, "is_system_generated"):\n', '\tif True:\n'), FLT, 'test_uninstall_keeps_an_agent_someone_else_made');
+
 // Summary Report
 console.log('\n===========================================================');
 console.log(` Mutation Testing Summary:`);
