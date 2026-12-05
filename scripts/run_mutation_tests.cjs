@@ -1326,7 +1326,7 @@ runMutationTest('Hours is no longer the bottom bar\'s last button', SRC('src/com
 runMutationTest('The Hours button is named differently from its label', SRC('src/components/layout/WorkstationBottomNav.vue'),
   (code) => code.replace('label="TimeLog"', 'label="Logged time"'), PJ, "the TimeLog button's name matches its visible label");
 runMutationTest('Bottom bar labels drop to low contrast', SRC('src/components/layout/WorkstationBottomNav.vue'),
-  (code) => code.replace("(isDarkMode ? '!text-gray-300 font-medium'", "(isDarkMode ? '!text-gray-600 font-medium'"), PJ, '4.5:1 contrast');
+  (code) => code.replace('"!text-gray-300 font-medium hover:', '"!text-gray-600 font-medium hover:'), PJ, '4.5:1 contrast');
 runMutationTest('Every project row is a tab stop', SRC('src/views/ProjectsView.vue'),
   (code) => code.replace(':tabindex="p.name === currentRow ? 0 : -1"', ':tabindex="0"'), PJ, 'project list is one tab stop');
 runMutationTest('Every status tab is a tab stop', SRC('src/views/ProjectsView.vue'),
