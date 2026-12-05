@@ -97,7 +97,7 @@ need(!/activeTab === 'projects'/.test(nav), "WorkstationBottomNav.vue: Projects 
 const navTabs = [...nav.matchAll(/\$emit\('update:activeTab', '(\w+)'\)/g)].map((m) => m[1]);
 need(navTabs[navTabs.length - 1] === "timesheets" && navTabs.filter((t) => t === "timesheets").length === 1, "WorkstationBottomNav.vue: TimeLog (timesheets) is the bottom bar's last button, once");
 need(/label="TimeLog"[\s\S]*?<span class="text-\[10px\] mt-0\.5">TimeLog<\/span>/.test(nav), "WorkstationBottomNav.vue: the TimeLog button's name matches its visible label");
-need(!/'!text-blue-500|'!text-gray-600 font-medium'/.test(nav), "WorkstationBottomNav.vue: 10px labels keep 4.5:1 contrast (no blue-500 on white, no gray-600 on the dark bar)");
+need(!/['"]!text-blue-500|['"]!text-gray-600 font-medium/.test(nav), "WorkstationBottomNav.vue: 10px labels keep 4.5:1 contrast (no blue-500 on white, no gray-600 on the dark bar)");
 need(/:has-projects="hasProjects"\n    @go-dashboard="activeTab = 'dashboard'"\n    @navigate="activeTab = \$event"/.test(read("src/App.vue")) && /<ProjectsView v-else-if="activeTab === 'projects'" \/>/.test(read("src/App.vue")), "App.vue: the header's menu hears whether Projects exist and moves between pages, and the Projects page renders");
 need(/path: '\/projects'/.test(read("src/router/index.js")) && /'projects'/.test(read("src/composables/useWorkstationShell.js")), "router + shell: #/projects is a page");
 const view = read("src/views/ProjectsView.vue");
