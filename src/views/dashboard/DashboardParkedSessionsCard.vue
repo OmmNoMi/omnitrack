@@ -36,9 +36,22 @@
 
         <div class="flex items-center gap-1.5 shrink-0">
           <Button
+            variant="subtle"
+            theme="blue"
+            size="sm"
+            class="!text-blue-700 dark:!text-blue-300"
+            icon-left="play"
+            :disabled="parkedBusy"
+            label="Resume parked session"
+            @click="resumeParkedSession(item.park_id)"
+          >
+            Resume
+          </Button>
+          <Button
             variant="solid"
             theme="green"
             size="sm"
+            class="enabled:!bg-green-700 enabled:hover:!bg-green-800 enabled:!text-white"
             :disabled="parkedBusy"
             label="Fill details and close"
             @click="openCloseModal(item)"
@@ -102,7 +115,7 @@
               </div>
               <div class="flex items-center gap-1.5">
                 <Button variant="ghost" size="sm" label="Cancel" @click="modalOpen = false">Cancel</Button>
-                <Button variant="solid" theme="blue" size="sm" type="submit" :loading="parkedBusy" label="Save and close">
+                <Button variant="solid" theme="blue" size="sm" class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white" type="submit" :loading="parkedBusy" label="Save and close">
                   Save &amp; Close
                 </Button>
               </div>
@@ -143,7 +156,7 @@
               </div>
             </div>
 
-            <p v-if="closeError" class="text-xs text-red-700 dark:text-red-300" role="alert">
+            <p v-if="closeError" class="text-xs text-red-700 dark:text-red-200" role="alert">
               {{ closeError }}
             </p>
           </div>
@@ -210,6 +223,7 @@ export default {
       projects,
       parkedSessions,
       parkedBusy,
+      resumeParkedSession,
       closeParkedSession,
       discardParkedSession,
     } = useWorkstationContext([
@@ -217,6 +231,7 @@ export default {
       "projects",
       "parkedSessions",
       "parkedBusy",
+      "resumeParkedSession",
       "closeParkedSession",
       "discardParkedSession",
     ]);
@@ -262,8 +277,8 @@ export default {
 
     const natureOptions = [
       { label: "Work", value: "Work" },
-      { label: "Meeting", value: "Meeting" },
       { label: "Break", value: "Break" },
+      { label: "Away", value: "Away" },
     ];
 
     const onSelectProject = (val) => {
@@ -308,6 +323,7 @@ export default {
       projects,
       parkedSessions,
       parkedBusy,
+      resumeParkedSession,
       closeParkedSession,
       discardParkedSession,
       closingId,

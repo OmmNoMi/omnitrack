@@ -185,17 +185,6 @@
           <Button
             data-session-tool
             :class="TOOL_SQUARE"
-            variant="subtle"
-            icon-left="pause-circle"
-            tooltip="Park session &amp; fill details later"
-            label="Park session"
-            @click="parkCurrentSession"
-          >
-            <span class="hidden min-[480px]:inline">Park</span>
-          </Button>
-          <Button
-            data-session-tool
-            :class="TOOL_SQUARE"
             :tabindex="activeToolIndex === 2 ? 0 : -1"
             variant="solid"
             theme="red"
@@ -205,6 +194,28 @@
             @click="emit('stop')"
           >
             <span class="hidden min-[480px]:inline">Stop</span>
+          </Button>
+        </div>
+        <div class="flex items-center justify-end gap-1.5 mt-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon-left="pause-circle"
+            tooltip="Park session & fill details later"
+            label="Park session"
+            @click="parkCurrentSession"
+          >
+            <span>Park</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon-left="repeat"
+            tooltip="Park current & start an urgent task"
+            label="Park and switch"
+            @click="openParkSwitch"
+          >
+            <span>Park &amp; Switch</span>
           </Button>
         </div>
       </div>
@@ -281,7 +292,7 @@ export default {
   components: { BlockTasksSection, Button, Combobox, DayTimeFields, FeatherIcon },
   methods: { blockTitle },
   setup() {
-    const ws = useWorkstationContext(['cancelLiveAdjust', 'keepSessionRunning', 'liveAdjust', 'stopAndLogSession', 'parkCurrentSession']);
+    const ws = useWorkstationContext(['cancelLiveAdjust', 'keepSessionRunning', 'liveAdjust', 'stopAndLogSession', 'parkCurrentSession', 'showParkSwitchModal']);
     const box = useSessionContext(['activeToolIndex', 'isEntry', 'toolbarRef']);
     const adjustRef = ref(null);
     const adjustMins = computed(() => (ws.liveAdjust.value ? spanMins(ws.liveAdjust.value.from_time, ws.liveAdjust.value.to_time) : 0));
@@ -382,6 +393,7 @@ export default {
         'trackerBoundBlock',
       ]),
       parkCurrentSession: ws.parkCurrentSession,
+      openParkSwitch: () => { ws.showParkSwitchModal.value = true; },
     };
   },
 };

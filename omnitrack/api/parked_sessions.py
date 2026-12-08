@@ -4,10 +4,11 @@
 import json
 import uuid
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, now_datetime, nowdate
+from frappe.utils import get_system_timezone, getdate, now_datetime, nowdate
 from omnitrack.api.stopwatch import sync_active_session
 from omnitrack.permissions import (
 	can_change_others_time,
@@ -41,14 +42,26 @@ def _parse_session_payload(current_session):
 	return dict(current_session or {})
 
 
+def _site_tz():
+	try:
+		return ZoneInfo(get_system_timezone() or "Asia/Kolkata")
+	except Exception:
+		return ZoneInfo("UTC")
+
+
+def _now_ms(now_dt):
+	return int(now_dt.replace(tzinfo=_site_tz()).timestamp() * 1000)
+
+
 def _build_parked_item(cur, now_dt):
-	now_ms = int(now_dt.timestamp() * 1000)
+	tz = _site_tz()
+	now_ms = _now_ms(now_dt)
 	try:
 		start_ms = int(cur.get("start_time_ms") or now_ms)
 	except (TypeError, ValueError):
 		start_ms = now_ms
 	elapsed_secs = max(0, int((now_ms - start_ms) / 1000))
-	started_dt = datetime.fromtimestamp(start_ms / 1000.0)
+	started_dt = datetime.fromtimestamp(start_ms / 1000.0, tz=tz).replace(tzinfo=None)
 	return {
 		"park_id": uuid.uuid4().hex[:10],
 		"title": (cur.get("notes") or "").strip() or "Paused Session",
@@ -142,7 +155,7 @@ def park_and_start_session(
 	clean_project = _validate_project_access(new_project, user)
 	cur = _parse_session_payload(current_session)
 	now_dt = now_datetime()
-	now_ms = int(now_dt.timestamp() * 1000)
+	now_ms = _now_ms(now_dt)
 	parked_item = _build_parked_item(cur, now_dt)
 
 	with _parked_lock(user):
@@ -175,7 +188,7 @@ def resume_parked_session(park_id, current_session=None):
 	user = _require_team_user()
 	cur = _parse_session_payload(current_session)
 	now_dt = now_datetime()
-	now_ms = int(now_dt.timestamp() * 1000)
+	now_ms = _now_ms(now_dt)
 
 	with _parked_lock(user):
 		items = _load_parked(user)
@@ -183,16 +196,19 @@ def resume_parked_session(park_id, current_session=None):
 		if not target:
 			frappe.throw(_("Parked session not found or already closed."))
 
-		remaining = [x for x in items if x.get("park_id") != park_id]
+		# Keep prior worked segment (>= 60s) parked rather than backdating start_time_ms over intervening sessions
+		remaining = [
+			x for x in items
+			if x.get("park_id") != park_id or int(x.get("elapsed_seconds") or 0) >= 60
+		]
 		if cur.get("is_tracking") and cur.get("start_time_ms"):
 			remaining.insert(0, _build_parked_item(cur, now_dt))
 
 		_save_parked(user, remaining)
 
-		resumed_start_ms = now_ms - (int(target.get("elapsed_seconds") or 0) * 1000)
 		resumed = {
 			"is_tracking": True,
-			"start_time_ms": resumed_start_ms,
+			"start_time_ms": now_ms,
 			"notes": target.get("title") or "Resumed Session",
 			"project": target.get("project") or "",
 			"task_nature": target.get("task_nature") or "Work",
@@ -234,7 +250,9 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 		except (TypeError, ValueError):
 			frappe.throw(_("Invalid session date or time format. Expected HH:MM or HH:MM:SS."), frappe.ValidationError)
 
-		if et <= st:
+		if et == st:
+			frappe.throw(_("End time must be different from start time."), frappe.ValidationError)
+		if et < st:
 			et += timedelta(days=1)
 		hours = max(0.02, round((et - st).total_seconds() / 3600.0, 2))
 
@@ -244,6 +262,8 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 		block_name = target.get("block_name")
 		if block_name and frappe.db.exists("Planned Work Block", block_name):
 			block = frappe.get_doc("Planned Work Block", block_name)
+			if block.status == "Cancelled":
+				frappe.throw(_("Cannot log sessions onto a cancelled work block ({0}).").format(block_name), frappe.ValidationError)
 			if block.employee != user and not can_change_others_time(user):
 				frappe.throw(_("Not authorized to log sessions onto {0}.").format(block_name), frappe.PermissionError)
 			check_timesheet_date_permission(s_date, user=block.employee)

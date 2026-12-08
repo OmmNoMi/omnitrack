@@ -40,13 +40,13 @@
         />
       </div>
 
-      <p v-if="parkError" class="text-xs text-red-700 dark:text-red-300" role="alert">
+      <p v-if="parkError" class="text-xs text-red-700 dark:text-red-200" role="alert">
         {{ parkError }}
       </p>
 
       <div class="flex justify-end gap-2 pt-2">
         <Button variant="ghost" size="sm" label="Cancel" @click="open = false">Cancel</Button>
-        <Button variant="solid" theme="blue" size="sm" type="submit" :loading="parkedBusy" label="Park and start urgent">
+        <Button variant="solid" theme="blue" size="sm" class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white" type="submit" :loading="parkedBusy" label="Park and start urgent">
           Park &amp; Start Urgent
         </Button>
       </div>

@@ -24,10 +24,12 @@ class TestParkedAndOverlap(FrappeTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("OmniTrack Settings", "payroll_closed_through", self.orig_payroll_closed)
 		frappe.clear_cache(doctype="OmniTrack Settings")
+		site = getattr(frappe.local, "site", None) or "default"
 		for uid in ["Administrator", *self.created_users]:
 			frappe.cache().delete_value(f"{parked_sessions.PARKED_KEY_PREFIX}{uid}")
-			frappe.cache().delete_value(f"{parked_sessions.PARKED_LOCK_PREFIX}{uid}")
-		for bname in self.created_blocks:
+			frappe.cache().delete_value(f"{site}:{parked_sessions.PARKED_LOCK_PREFIX}{uid}")
+		extra_blocks = frappe.get_all("Planned Work Block", filters={"employee": ["in", self.created_users or [""]]}, pluck="name")
+		for bname in list(dict.fromkeys([*self.created_blocks, *extra_blocks])):
 			if frappe.db.exists("Planned Work Block", bname):
 				doc = frappe.get_doc("Planned Work Block", bname)
 				if doc.sessions:
@@ -266,3 +268,93 @@ class TestParkedAndOverlap(FrappeTestCase):
 				from_time="10:00:00",
 				to_time="10:15:00",
 			)
+
+	def test_zero_length_span_and_cancelled_block_and_resume_no_backdate(self):
+		day = self._past_day(2)
+		emp = self._make_user("park-edge@example.com")
+		if emp not in self.created_users:
+			self.created_users.append(emp)
+		for old_b in frappe.get_all("Planned Work Block", filters={"employee": emp}, pluck="name"):
+			frappe.db.delete("OmniTrack Work Session", {"parent": old_b})
+			frappe.db.delete("Planned Work Block", {"name": old_b})
+		frappe.set_user(emp)
+
+		# 1. Equal from_time == to_time is NOT a 24h blocking window in _to_span
+		b_zero = frappe.get_doc({
+			"doctype": "Planned Work Block",
+			"employee": emp,
+			"work_date": day,
+			"start_time": "10:00:00",
+			"end_time": "10:00:00",
+			"duration_hours": 0.0,
+			"task_nature": "Work",
+			"unplanned": 1,
+			"sessions": [{
+				"session_date": day,
+				"from_time": "10:00:00",
+				"to_time": "10:00:00",
+				"hours": 0.0,
+				"logged_via": "Manual",
+				"task_nature": "Work",
+				"notes": "Zero span",
+			}],
+		}).insert(ignore_permissions=True)
+		self.created_blocks.append(b_zero.name)
+
+		b_later = frappe.get_doc({
+			"doctype": "Planned Work Block",
+			"employee": emp,
+			"work_date": day,
+			"start_time": "14:00:00",
+			"end_time": "15:00:00",
+			"duration_hours": 1.0,
+			"task_nature": "Work",
+			"unplanned": 1,
+			"sessions": [{
+				"session_date": day,
+				"from_time": "14:00:00",
+				"to_time": "15:00:00",
+				"hours": 1.0,
+				"logged_via": "Manual",
+				"task_nature": "Work",
+				"notes": "Should not overlap zero-span",
+			}],
+		}).insert(ignore_permissions=True)
+		self.created_blocks.append(b_later.name)
+
+		# 2. close_parked_session rejects attaching to a Cancelled block
+		b_cancel = frappe.get_doc({
+			"doctype": "Planned Work Block",
+			"employee": emp,
+			"work_date": day,
+			"start_time": "16:00:00",
+			"end_time": "17:00:00",
+			"duration_hours": 1.0,
+			"task_nature": "Work",
+			"unplanned": 1,
+			"status": "Cancelled",
+			"cancel_reason": "Other",
+		}).insert(ignore_permissions=True)
+		self.created_blocks.append(b_cancel.name)
+
+		parked = parked_sessions.park_current_session(
+			current_session={
+				"start_time_ms": parked_sessions._now_ms(now_datetime() - timedelta(minutes=20)),
+				"notes": "Cancelled target test",
+				"block_name": b_cancel.name,
+			}
+		)
+		pid = parked["parked_item"]["park_id"]
+		with self.assertRaises(frappe.ValidationError):
+			parked_sessions.close_parked_session(
+				park_id=pid,
+				session_date=day,
+				from_time="16:00:00",
+				to_time="16:20:00",
+			)
+
+		# 3. resume_parked_session starts at now_ms (no backdating) and preserves >= 60s parked segment
+		resumed = parked_sessions.resume_parked_session(pid)
+		now_ms = parked_sessions._now_ms(now_datetime())
+		self.assertLessEqual(abs(resumed["active_session"]["start_time_ms"] - now_ms), 5000)
+		self.assertTrue(any(x["park_id"] == pid for x in resumed["parked_sessions"]))

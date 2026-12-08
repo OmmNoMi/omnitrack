@@ -155,7 +155,7 @@ class PlannedWorkBlock(OptionalLinks, Document):
 				et = datetime.combine(d, datetime.strptime(tt, "%H:%M:%S").time())
 			except ValueError:
 				return None
-			if et <= st:
+			if et < st:
 				et += timedelta(days=1)
 			return (st, et)
 
