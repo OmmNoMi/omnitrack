@@ -122,7 +122,7 @@ def get_virtual_room_payload(user=None):
 	user = user or frappe.session.user
 	if user == "Guest" or is_project_client(user):
 		return None
-	from omnitrack.api.meet import detect_meet_provider, get_meet_settings, get_upcoming_meets_for_user
+	from omnitrack.api.meet import _safe_display_url, detect_meet_provider, get_meet_settings, get_upcoming_meets_for_user
 
 	cfg = get_meet_settings()
 	participants = _load_participants()
@@ -137,7 +137,7 @@ def get_virtual_room_payload(user=None):
 		"active_huddle": _get_active_huddle_for_user(user),
 		"pending_invite": _get_pending_invite_for_user(user),
 		"preset_durations": cfg["preset_durations"],
-		"personal_meet_url": frappe.db.get_default("omnitrack_personal_meet_url", parent=user) or "",
+		"personal_meet_url": _safe_display_url(frappe.db.get_default("omnitrack_personal_meet_url", parent=user) or ""),
 		"personal_meet_dial_in": frappe.db.get_default("omnitrack_personal_meet_dial_in", parent=user) or "",
 		"upcoming_meets": get_upcoming_meets_for_user(user),
 	}

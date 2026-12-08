@@ -1,7 +1,7 @@
 # Copyright (c) 2026, OmmNoMi Automation LLP and contributors
 # For license information, please see license.txt
 
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from unittest.mock import patch
 
 import frappe
@@ -283,14 +283,133 @@ class TestMeet(FrappeTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			meet.cross_file_meet_session(u2_block, "14:00", "14:45", "Design sync write-up", target_users=[u1])
 
-		# Manager can cross-file u1_block write-up onto u2_block at Pending Approval
+		# Cancelled/Declined block cannot be cross-filed onto
+		frappe.set_user(mgr)
+		with self.assertRaises(frappe.ValidationError):
+			meet.cross_file_meet_session(u1_block, "14:00", "14:45", "Should fail on cancelled", target_users=[u2])
+
+		# u2 re-accepts -> block restored to Planned, then Manager can cross-file at Pending Approval
+		frappe.set_user(u2)
+		meet.rsvp_meet(u2_block, "Accepted")
 		frappe.set_user(mgr)
 		cf_res = meet.cross_file_meet_session(u1_block, "14:00", "14:45", "Joined design review", target_users=[u2])
 		self.assertIn(u2_block, cf_res["updated_blocks"])
 		cf_doc = frappe.get_doc("Planned Work Block", u2_block)
-		self.assertEqual(cf_doc.approved_by, u2)
+		self.assertIsNone(cf_doc.approved_by)
 		self.assertEqual(cf_doc.approval_status, "Pending Approval")
 		self.assertEqual(cf_doc.deliverable_notes, "Joined design review")
+
+		# Duplicate cross-file on same time slot is refused
+		with self.assertRaises(frappe.ValidationError):
+			meet.cross_file_meet_session(u1_block, "14:00", "14:45", "Duplicate slot", target_users=[u2])
+
+		# Approved block cannot be reopened/appended via cross-file
+		frappe.db.set_value("Planned Work Block", u2_block, "approval_status", "Approved", update_modified=False)
+		with self.assertRaises(frappe.ValidationError):
+			meet.cross_file_meet_session(u1_block, "15:00", "15:30", "Reopen approved", target_users=[u2])
+
+	def test_decline_then_accept_and_organizer_cannot_decline(self):
+		u1 = self._ensure_user("meet_da_u1@example.com", "Da", "One")
+		u2 = self._ensure_user("meet_da_u2@example.com", "Da", "Two")
+		target_day = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")
+
+		frappe.set_user(u1)
+		res = meet.schedule_meet(
+			title="Sync DA",
+			work_date=target_day,
+			start_time="11:00",
+			duration_mins=30,
+			participants=[u2],
+			meet_url="https://meet.google.com/sync-da",
+		)
+		for b in res["blocks"]:
+			self.created_blocks.append(b)
+		u1_block, u2_block = res["blocks"][0], res["blocks"][1]
+
+		# Organizer cannot decline their own Meet
+		with self.assertRaises(frappe.ValidationError):
+			meet.rsvp_meet(u1_block, "Declined")
+
+		# Participant declines -> Cancelled; then Accepts -> restored to Planned
+		frappe.set_user(u2)
+		meet.rsvp_meet(u2_block, "Declined")
+		self.assertEqual(frappe.db.get_value("Planned Work Block", u2_block, "status"), "Cancelled")
+		meet.rsvp_meet(u2_block, "Accepted")
+		self.assertEqual(frappe.db.get_value("Planned Work Block", u2_block, "status"), "Planned")
+
+	def test_invitees_not_assigned_to_task(self):
+		u1 = self._ensure_user("meet_task_u1@example.com", "Task", "One", roles=["OmniTrack Manager", "OmniTrack User", "Projects User"])
+		u2 = self._ensure_user("meet_task_u2@example.com", "Task", "Two", roles=["OmniTrack User", "Projects User"])
+		prj = self._make_project("taskassign")
+		task = frappe.get_doc({
+			"doctype": "Task",
+			"subject": "Meet Linked Task",
+			"project": prj,
+			"status": "Open",
+		}).insert(ignore_permissions=True)
+		target_day = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")
+
+		try:
+			frappe.set_user(u1)
+			res = meet.schedule_meet(
+				title="Task Sync",
+				work_date=target_day,
+				start_time="12:00",
+				duration_mins=30,
+				project=prj,
+				task=task.name,
+				participants=[u2],
+				meet_url="https://meet.google.com/task-sync",
+			)
+			for b in res["blocks"]:
+				self.created_blocks.append(b)
+			u2_block = frappe.get_doc("Planned Work Block", res["blocks"][1])
+			self.assertIsNone(u2_block.task)
+			assignees = frappe.db.get_value("Task", task.name, "_assign") or "[]"
+			self.assertNotIn(u2, assignees)
+		finally:
+			frappe.set_user("Administrator")
+			if frappe.db.exists("Task", task.name):
+				frappe.delete_doc("Task", task.name, force=1, ignore_permissions=True)
+
+	def test_timezone_recurrence_and_url_guards(self):
+		u1 = self._ensure_user("meet_tz_u1@example.com", "Tz", "One")
+		frappe.set_user(u1)
+		start_day = (now_datetime() + timedelta(days=2)).strftime("%Y-%m-%d")
+		bad_until = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")
+
+		# Malformed URL without host rejected
+		with self.assertRaises(frappe.ValidationError):
+			meet._validate_url("https://")
+
+		# repeat_until before start_date rejected
+		with self.assertRaises(frappe.ValidationError):
+			meet.schedule_meet(
+				title="Bad Recurrence",
+				work_date=start_day,
+				start_time="10:00",
+				duration_mins=30,
+				recurrence="Daily",
+				repeat_until=bad_until,
+			)
+
+		# Daily recurrence over 90 days is capped at 20 occurrences
+		far_until = (now_datetime() + timedelta(days=90)).strftime("%Y-%m-%d")
+		res = meet.schedule_meet(
+			title="Capped Daily",
+			work_date=start_day,
+			start_time="10:00",
+			duration_mins=30,
+			timezone="America/New_York",
+			recurrence="Daily",
+			repeat_until=far_until,
+		)
+		for b in res["blocks"]:
+			self.created_blocks.append(b)
+		self.assertEqual(res["occurrence_count"], 20)
+		first_doc = frappe.get_doc("Planned Work Block", res["blocks"][0])
+		# Stored in site timezone (not literal 10:00:00 NY time)
+		self.assertNotEqual(str(first_doc.start_time)[:5], "10:00")
 
 	def test_guest_and_client_blocked(self):
 		client = self._ensure_user("meet_client@example.com", "Client", "User", roles=["OmniTrack Client"])
@@ -308,11 +427,12 @@ class TestMeet(FrappeTestCase):
 	def test_upcoming_meet_reminders_dispatch(self):
 		u1 = self._ensure_user("meet_rem_u1@example.com", "Rem", "One")
 		frappe.set_user(u1)
-		soon_dt = now_datetime() + timedelta(minutes=5)
+		tomorrow = (now_datetime() + timedelta(days=1)).date()
+		test_now = datetime.combine(tomorrow, time(10, 0, 0))
 		res = meet.schedule_meet(
 			title="Standup Reminder",
-			work_date=soon_dt.strftime("%Y-%m-%d"),
-			start_time=soon_dt.strftime("%H:%M"),
+			work_date=tomorrow.strftime("%Y-%m-%d"),
+			start_time="10:05",
 			duration_mins=15,
 			meet_url="https://meet.google.com/standup-rem",
 		)
@@ -323,12 +443,12 @@ class TestMeet(FrappeTestCase):
 
 		frappe.set_user("Administrator")
 		with patch("omnitrack.api.meet.dispatch_block_notification") as mock_notify:
-			sent = meet.send_upcoming_meet_reminders()
+			sent = meet.send_upcoming_meet_reminders(test_now=test_now)
 			self.assertGreaterEqual(sent, 1)
 			self.assertTrue(mock_notify.called)
 			# Second immediate call is deduplicated by Redis cache key
 			mock_notify.reset_mock()
-			meet.send_upcoming_meet_reminders()
+			meet.send_upcoming_meet_reminders(test_now=test_now)
 			# Our block should not be notified twice
 			notified_blocks = [c.kwargs.get("block_name") for c in mock_notify.call_args_list]
 			self.assertNotIn(bname, notified_blocks)

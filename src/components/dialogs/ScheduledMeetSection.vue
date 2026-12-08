@@ -10,7 +10,7 @@
         <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
           Schedule a Team or Client Meet
         </h4>
-        <span v-if="resolvedLink.provider" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300">
+        <span v-if="resolvedLink.provider" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-800 dark:text-blue-200">
           {{ resolvedLink.provider }} · {{ resolvedLink.source_label }}
         </span>
       </div>
@@ -87,7 +87,7 @@
             variant="subtle"
             theme="blue"
             size="sm"
-            class="!rounded-full !text-blue-700 dark:!text-blue-300"
+            class="!rounded-full !text-blue-700 dark:!text-blue-200"
             icon-right="x"
             :label="`Remove ${teammateName(uid)}`"
             @click="toggleAttendee(uid)"
@@ -102,6 +102,10 @@
         <span class="font-mono">{{ resolvedLink.url || 'No link set yet — paste a URL or configure Workspace/Project/Personal line' }}</span>
       </p>
 
+      <p v-if="scheduleRefusal" role="alert" class="text-xs font-medium text-red-700 dark:text-red-300">
+        {{ scheduleRefusal }}
+      </p>
+
       <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
         <div class="flex items-center gap-1">
           <Button
@@ -110,6 +114,7 @@
             :variant="form.duration_mins === mins ? 'solid' : 'outline'"
             :theme="form.duration_mins === mins ? 'blue' : 'gray'"
             size="sm"
+            :class="form.duration_mins === mins ? 'enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white' : ''"
             :aria-pressed="form.duration_mins === mins"
             :label="`${mins} minutes`"
             @click="form.duration_mins = mins"
@@ -121,8 +126,9 @@
           variant="solid"
           theme="blue"
           size="sm"
+          class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
           icon-left="calendar"
-          :disabled="!form.title.trim() || !form.work_date || !form.start_time"
+          :disabled="!form.title.trim() || !form.work_date || !form.start_time || Boolean(scheduleRefusal)"
           :loading="virtualRoomLoading"
           label="Schedule Meet"
           @click="submitSchedule"
@@ -162,22 +168,24 @@
             :href="m.meet_join_url"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 shrink-0"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-700 text-white hover:bg-blue-800 shrink-0"
           >
             Join
           </a>
-          <span v-else class="text-[11px] px-2 py-0.5 rounded bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-300 shrink-0">
+          <span v-else class="text-[11px] px-2 py-0.5 rounded bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 shrink-0">
             No link
           </span>
         </div>
 
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-1">
+          <div v-if="!m.is_organizer" class="flex items-center gap-1">
             <Button
               v-for="st in ['Accepted', 'Tentative', 'Declined']"
               :key="st"
               :variant="m.my_rsvp === st ? 'solid' : 'outline'"
-              :theme="st === 'Accepted' ? 'green' : st === 'Declined' ? 'red' : 'gray'"
+              :theme="m.my_rsvp === st ? (st === 'Accepted' ? 'green' : st === 'Declined' ? 'red' : 'blue') : 'gray'"
+              :class="rsvpBtnClass(m.my_rsvp === st, st)"
+              :aria-pressed="m.my_rsvp === st"
               size="sm"
               :label="`RSVP ${st}`"
               @click="$emit('rsvp', m.name, st)"
@@ -185,8 +193,11 @@
               {{ st === 'Tentative' ? 'Maybe' : st }}
             </Button>
           </div>
+          <span v-else class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-800 dark:text-blue-200">
+            Organiser
+          </span>
           <Button
-            v-if="teammates.length > 0"
+            v-if="teammates.length > 0 && m.has_started"
             variant="ghost"
             size="sm"
             icon-left="share-2"
@@ -208,9 +219,21 @@
               <TextInput :id="`cf-notes-${m.name}`" v-model="crossFileNotes" type="text" variant="outline" size="sm" placeholder="Optional write-up note" />
             </div>
           </div>
+          <p v-if="crossFileRefusal(m)" role="alert" class="text-xs font-medium text-red-700 dark:text-red-300">
+            {{ crossFileRefusal(m) }}
+          </p>
           <div class="flex justify-end gap-2">
             <Button variant="ghost" size="sm" label="Cancel" @click="crossFileBlock = ''">Cancel</Button>
-            <Button variant="solid" theme="blue" size="sm" :disabled="!crossFileUser || crossFileNotes.trim().length < 3" :loading="virtualRoomLoading" label="Submit Pending Approval" @click="submitCrossFile(m)">
+            <Button
+              variant="solid"
+              theme="blue"
+              size="sm"
+              class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
+              :disabled="!crossFileUser || crossFileNotes.trim().length < 3 || Boolean(crossFileRefusal(m))"
+              :loading="virtualRoomLoading"
+              label="Submit Pending Approval"
+              @click="submitCrossFile(m)"
+            >
               Send (Pending Approval)
             </Button>
           </div>
@@ -221,7 +244,9 @@
 </template>
 
 <script>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onUnmounted, reactive, ref, watch } from "vue";
+import { planRefusal } from "../../utils/planWindow.js";
+import { logDayRefusal } from "../../utils/timesheetEntry.js";
 
 export default {
   name: "ScheduledMeetSection",
@@ -235,10 +260,13 @@ export default {
     tasks: { type: Array, default: () => [] },
     upcomingMeets: { type: Array, default: () => [] },
     previewMeetLink: { type: Function, required: true },
+    payrollClosedThrough: { type: String, default: null },
+    onCrossFile: { type: Function, default: null },
   },
-  emits: ["schedule", "rsvp", "cross-file"],
+  emits: ["schedule", "rsvp"],
   setup(props, { emit }) {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const _d = new Date();
+    const todayStr = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, "0")}-${String(_d.getDate()).padStart(2, "0")}`;
     const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
     const form = reactive({
       title: "",
@@ -261,12 +289,51 @@ export default {
     const crossFileBlock = ref("");
     const crossFileUser = ref("");
     const crossFileNotes = ref("");
+    let previewTimer = null;
+    let previewSeq = 0;
 
     const refreshPreview = async () => {
+      const seq = ++previewSeq;
       const res = await props.previewMeetLink(form.project, form.custom_url, form.custom_dial_in);
+      if (seq !== previewSeq) return;
       resolvedLink.value = res && typeof res === "object" ? res : { url: "", dial_in: "", source_label: "Not configured", provider: "" };
     };
-    watch(() => [form.project, form.custom_url, form.custom_dial_in], refreshPreview);
+    watch(
+      () => [form.project, form.custom_url, form.custom_dial_in],
+      () => {
+        if (previewTimer) clearTimeout(previewTimer);
+        previewTimer = setTimeout(refreshPreview, 250);
+      },
+      { immediate: true }
+    );
+    onUnmounted(() => {
+      if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+    });
+
+    const computeEndTime = (startStr, mins) => {
+      const [h, m] = String(startStr || "10:00").split(":").map(Number);
+      if (Number.isNaN(h) || Number.isNaN(m)) return "10:30";
+      const total = (h * 60 + m + Number(mins || 30)) % (24 * 60);
+      return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+    };
+
+    const scheduleRefusal = computed(() => {
+      if (!form.work_date || !form.start_time) return null;
+      const endStr = computeEndTime(form.start_time, form.duration_mins);
+      return planRefusal(form.work_date, form.start_time, endStr, { payrollClosedThrough: props.payrollClosedThrough });
+    });
+
+    const crossFileRefusal = (m) => {
+      if (!m?.work_date) return null;
+      return logDayRefusal(m.work_date, { payrollClosedThrough: props.payrollClosedThrough });
+    };
+
+    const rsvpBtnClass = (selected, st) => {
+      if (!selected) return "!text-gray-800 dark:!text-gray-200";
+      if (st === "Accepted") return "enabled:!bg-green-700 enabled:hover:!bg-green-800 enabled:!text-white";
+      if (st === "Declined") return "enabled:!bg-red-700 enabled:hover:!bg-red-800 enabled:!text-white";
+      return "enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white";
+    };
 
     const filteredTasks = computed(() => !form.project ? props.tasks : props.tasks.filter((t) => t.project === form.project));
     const projectOptions = computed(() => [{ label: "Project (optional)", value: "" }, ...props.projects.map((p) => ({ label: p.project_name || p.name, value: p.name }))]);
@@ -274,7 +341,8 @@ export default {
     const teammateOptions = computed(() => props.teammates.map((m) => ({ label: m.full_name || m.name, value: m.name })));
     const availableAttendeeOptions = computed(() => props.teammates.filter((m) => !form.attendees.includes(m.name)).map((m) => ({ label: m.full_name || m.name, value: m.name })));
     const teammateName = (uid) => { const m = props.teammates.find((t) => t.name === uid); return m ? (m.full_name || m.name) : uid; };
-    const timezoneOptions = ["Asia/Kolkata", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Asia/Singapore"].map((z) => ({ label: z, value: z }));
+    const baseTimezones = ["Asia/Kolkata", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Asia/Singapore"];
+    const timezoneOptions = (baseTimezones.includes(localTz) ? baseTimezones : [localTz, ...baseTimezones]).map((z) => ({ label: z, value: z }));
     const recurrenceOptions = ["None", "Daily", "Weekly", "Bi-Weekly"].map((r) => ({ label: r, value: r }));
 
     const unwrap = (v) => (v && typeof v === "object" ? (v.value || "") : (v || ""));
@@ -295,6 +363,7 @@ export default {
     };
 
     const submitSchedule = () => {
+      if (scheduleRefusal.value) return;
       const ext = form.external_contacts.split(",").map((s) => s.trim()).filter(Boolean);
       emit("schedule", {
         title: form.title,
@@ -314,19 +383,24 @@ export default {
       });
     };
 
-    const submitCrossFile = (m) => {
-      emit("cross-file", {
+    const submitCrossFile = async (m) => {
+      if (crossFileRefusal(m)) return;
+      const payload = {
         blockName: m.name,
         fromTime: (m.start_time || "10:00:00").slice(0, 8),
         toTime: (m.end_time || "10:30:00").slice(0, 8),
         notes: crossFileNotes.value,
         targetUsers: [crossFileUser.value],
-      });
-      crossFileBlock.value = "";
+      };
+      if (props.onCrossFile) {
+        const res = await props.onCrossFile(payload);
+        if (res) crossFileBlock.value = "";
+      }
     };
 
     return {
       form, resolvedLink, crossFileBlock, crossFileUser, crossFileNotes,
+      scheduleRefusal, crossFileRefusal, rsvpBtnClass,
       projectOptions, taskOptions, teammateOptions, availableAttendeeOptions, teammateName, timezoneOptions, recurrenceOptions,
       onSelectProject, onSelectTask, onSelectTimezone, onSelectRecurrence, onSelectCrossUser, onPickAttendee,
       toggleAttendee, toggleCrossFile, submitSchedule, submitCrossFile,
