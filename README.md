@@ -164,7 +164,8 @@ Professional trust requires clear, tamper-proof ground rules:
 * **Automatic Attendance from Actual Work**: Generates clean HR attendance records directly from validated work sessions and check-in logs—with smart midnight cutoffs that respect night owls and graveyard shifts.
 * **Dual-Mode Engine**: Operates independently on pure Frappe Framework or with full ERPNext Project, Task, and Timesheet integration.
 
-### 6. 🤖 Ambient AI Assistant & Frappe Assistant Core (FAC) Bridge
+### 6. 🤖 Ambient AI Assistant: Frappe Flow and Frappe Assistant Core (FAC)
+* **Frappe Flow**: with Flow on the site, OmniTrack adds four tools and an OmniTrack agent to Flow's panel in Desk. Reads run straight away; every change is shown to the person and waits for Approve. Flow is replacing FAC; see the [Flow guide](docs/OMNITRACK_FLOW_INTEGRATION.md).
 * **Any Employee, Any LLM**: Manage schedules and log work naturally from Cursor, VS Code, Claude Desktop, ChatGPT, Raycast, or Slack/Telegram bots.
 * **Purpose-Built MCP Tools**: Exposes 6 native domain tools (`omnitrack_get_my_workspace`, `omnitrack_plan_work_blocks`, `omnitrack_log_work_session`, `omnitrack_quick_create_task`, `omnitrack_quick_timer_action`, `omnitrack_get_eod_reconciliation`).
 * **Zero Form-Filling**: Transform git commits, terminal actions, and conversational summaries directly into compliant ERPNext timesheets with mandatory deliverable notes.
@@ -269,6 +270,7 @@ For deep technical specifications, mathematical proofs, and architectural audits
 * [⏱️ Domain Model Canonical Specification](docs/DOMAIN_MODEL.md) — Entity lifecycles, vocabulary discipline, and measured ground truth.
 * [⏱️ Split-Shift & Midnight Spanning Attendance Engine](docs/SPLIT_SHIFT_ENGINE.md) — Mathematical formulas and midnight cutoff logic.
 * [🌐 Cross-Site Synchronization](docs/CROSS_SITE_SYNC.md) — HMAC-SHA256 signature verification and replication protocols.
+* [Frappe Flow Guide](docs/OMNITRACK_FLOW_INTEGRATION.md) — OmniTrack's tools and agent in Frappe Flow, what asks first, and the plan to retire FAC.
 * [🤖 AI Assistant & Frappe Assistant Core (FAC) Guide](docs/OMNITRACK_FAC_INTEGRATION.md) — Conversational timesheets, work block planning, and multi-LLM setup for Claude Desktop, Cursor, ChatGPT, and Slack bots.
 * [🛠️ Developer Guide](docs/DEVELOPMENT_GUIDE.md) — Local development, test harnesses, and code conventions.
 
