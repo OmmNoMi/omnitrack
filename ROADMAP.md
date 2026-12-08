@@ -1575,3 +1575,13 @@ Open:
 - A tenant using a manager's view may one day need to log time for someone else. Today nobody can, and the dialog says it is your own.
 - The "Next day" toggle on End, and the 30-minute "still working?" rule, are still waiting for a decision.
 - The server still sends its "still working?" push from a stored copy that can lag the page by minutes. The page now ignores a push that its own rule does not agree with, but a closed tab or a phone can still get a push that is minutes early. The page could refresh that copy whenever a line is written, or the server could skip the push while the copy is recent.
+
+### Frappe Flow replaces FAC (2026-12-05)
+
+Done in the working tree (not yet committed): OmniTrack's tools and an OmniTrack agent in Frappe Flow (`omnitrack/flow_tools.py`, `docs/OMNITRACK_FLOW_INTEGRATION.md`). FAC still works alongside.
+
+Open:
+- **Check it against a live Flow.** Built from Flow's source with its `Tool` stood in by the tests; never run on a site with Flow. On a throwaway site: install Flow, add a model, migrate; then check the agent appears, a lookup runs without asking, a stop shows the Approve text and saves, a log outside the window is refused and saves nothing, and uninstalling OmniTrack leaves no OmniTrack rows in Flow.
+- **Writes that commit part-way cannot be fully undone.** `_run_write` rolls a refused write back to a savepoint, but several functions call `frappe.db.commit()` mid-way (`api/stopwatch.py`, `api/planner.py`, `api/timesheet.py`, `api/tasks.py`). After that commit the savepoint is gone, so a refusal later in the same call keeps the earlier writes. The page and FAC have the same gap. Each mid-way commit should either go (let the request commit) or come after every check that can refuse.
+- **Retire FAC** once people use Flow: drop the `assistant_tools` and `fac_tools` hooks and the FAC tool classes; move the three dispatchers and their helpers out of `fac.py` into a neutral module; move the schemas and descriptions into `flow_tools.py`; fold `check_fac_tools.mjs` into `check_flow_tools.mjs`; remove the FAC guide. Steps are in the Flow guide.
+- **Flow is new and may move.** The sync uses Flow's DocType and field names (Flow Tool, Flow Agent, Flow Agent Tool, Flow Model, `requires_confirmation`, `is_system_generated`). A Flow release that renames them makes the sync fail; it is logged as "OmniTrack: Frappe Flow sync failed" and never stops a migrate. Re-check on each Flow upgrade.

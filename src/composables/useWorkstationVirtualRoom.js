@@ -1,4 +1,4 @@
-import { ref, computed } from "vue";
+import { ref, computed, onUnmounted } from "vue";
 
 /**
  * Virtual Co-Working Room (Discord-style Google Meet) + Timed Shared Huddle
@@ -461,10 +461,11 @@ export function useWorkstationVirtualRoom(w) {
     }
   };
 
-  const rsvpMeet = async (blockName, status) => {
+  const rsvpMeet = async (blockName, status, cancelReason = "") => {
     try {
-      await postJSON("meet.rsvp_meet", { block_name: blockName, status });
+      await postJSON("meet.rsvp_meet", { block_name: blockName, status, cancel_reason: cancelReason || undefined });
       await refreshVirtualRoom();
+      if (fetchWorkstationData) await fetchWorkstationData();
       showToast?.(`RSVP updated: ${status}`, "success");
     } catch (e) {
       showToast?.(e?.message || "Could not update RSVP", "danger");
@@ -486,6 +487,13 @@ export function useWorkstationVirtualRoom(w) {
       virtualRoomLoading.value = false;
     }
   };
+
+  onUnmounted(() => {
+    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    closeHuddlePiP();
+  });
 
   Object.assign(w, {
     showVirtualRoomModal, virtualRoomLoading, virtualRoom, pendingSentHuddle,

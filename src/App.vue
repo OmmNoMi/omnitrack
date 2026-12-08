@@ -274,7 +274,7 @@
     </div>
     <div class="flex justify-end gap-2">
       <Button variant="ghost" size="sm" label="Decline" @click="respondHuddleInvite(virtualRoom.pending_invite.huddle_id, false)">Decline</Button>
-      <Button variant="solid" theme="blue" size="sm" label="Accept & Join" @click="respondHuddleInvite(virtualRoom.pending_invite.huddle_id, true)">Accept &amp; Join</Button>
+      <Button variant="solid" theme="blue" size="sm" class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white" label="Accept & Join" @click="respondHuddleInvite(virtualRoom.pending_invite.huddle_id, true)">Accept &amp; Join</Button>
     </div>
   </div>
 
@@ -302,6 +302,7 @@
       variant="solid"
       theme="blue"
       size="sm"
+      class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
       label="+10m Extend"
       @click="extendHuddle(10)"
     >
@@ -312,6 +313,7 @@
       variant="solid"
       theme="green"
       size="sm"
+      class="enabled:!bg-green-700 enabled:hover:!bg-green-800 enabled:!text-white"
       label="Save & Exit"
       @click="endHuddle(true)"
     >

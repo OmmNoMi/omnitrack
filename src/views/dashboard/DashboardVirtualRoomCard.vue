@@ -59,6 +59,7 @@
         variant="solid"
         theme="blue"
         size="sm"
+        class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
         icon-left="video"
         label="Join Meet"
         @click="joinVirtualRoom(true)"
