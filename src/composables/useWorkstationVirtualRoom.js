@@ -1,4 +1,4 @@
-import { ref, computed } from "vue";
+import { ref, computed, onUnmounted } from "vue";
 
 /**
  * Virtual Co-Working Room (Discord-style Google Meet) + Timed Shared Huddle
@@ -404,6 +404,13 @@ export function useWorkstationVirtualRoom(w) {
       showToast?.(e?.message || "Could not close huddle", "danger");
     }
   };
+
+  onUnmounted(() => {
+    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    closeHuddlePiP();
+  });
 
   Object.assign(w, {
     showVirtualRoomModal,

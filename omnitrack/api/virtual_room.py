@@ -507,14 +507,14 @@ def end_huddle(huddle_id, save_timesheet=True):
 		return huddle
 
 
-def close_expired_huddle_blocks():
+def close_expired_huddle_blocks(now_dt=None):
 	"""Scheduled cleanup: cancels any In Progress huddle blocks whose end time passed
 	at least 30 minutes ago and that have no logged sessions."""
-	now_dt = now_datetime()
+	now_dt = now_dt or now_datetime()
 	open_blocks = frappe.get_all(
 		"Planned Work Block",
 		filters={"status": ["in", ["In Progress", "Planned"]], "work_item_label": ["like", "Huddle:%"]},
-		fields=["name", "work_date", "end_time", "actual_hours"],
+		fields=["name", "work_date", "start_time", "end_time", "actual_hours"],
 		limit=200,
 	)
 	for row in open_blocks:
@@ -522,6 +522,10 @@ def close_expired_huddle_blocks():
 			continue
 		try:
 			end_dt = get_datetime(f"{row['work_date']} {row['end_time'] or '23:59:59'}")
+			if row.get("start_time") and row.get("end_time"):
+				start_dt = get_datetime(f"{row['work_date']} {row['start_time']}")
+				if end_dt < start_dt:
+					end_dt = end_dt + timedelta(days=1)
 			if (now_dt - end_dt).total_seconds() >= 1800:
 				doc = frappe.get_doc("Planned Work Block", row["name"])
 				if not doc.sessions:

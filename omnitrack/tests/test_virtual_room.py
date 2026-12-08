@@ -184,15 +184,16 @@ class TestVirtualRoom(FrappeTestCase):
 		from frappe.utils import now_datetime
 
 		# 1. close_expired_huddle_blocks cancels stale empty In Progress huddle blocks >30m past end_time
-		past_end = now_datetime() - timedelta(minutes=45)
+		from frappe.utils import get_datetime as _get_dt
+		today_str = nowdate()
 		stale = frappe.get_doc({
 			"doctype": "Planned Work Block",
 			"employee": "Administrator",
-			"work_date": past_end.strftime("%Y-%m-%d"),
-			"start_time": (past_end - timedelta(minutes=15)).strftime("%H:%M:%S"),
-			"end_time": past_end.strftime("%H:%M:%S"),
+			"work_date": today_str,
+			"start_time": "10:00:00",
+			"end_time": "10:15:00",
 			"duration_hours": 0.25,
-			"task_nature": "Meeting",
+			"task_nature": "Work",
 			"unplanned": 1,
 			"status": "In Progress",
 			"work_item_label": "Huddle: Stale Test",
@@ -201,8 +202,30 @@ class TestVirtualRoom(FrappeTestCase):
 		stale.insert(ignore_permissions=True)
 		self.created_blocks.append(stale.name)
 
-		virtual_room.close_expired_huddle_blocks()
+		virtual_room.close_expired_huddle_blocks(now_dt=_get_dt(f"{today_str} 12:00:00"))
 		self.assertEqual(frappe.db.get_value("Planned Work Block", stale.name, "status"), "Cancelled")
+
+		# 1b. Overnight huddle (23:50 -> 00:10) must NOT be cancelled at 23:55 same night
+		overnight = frappe.get_doc({
+			"doctype": "Planned Work Block",
+			"employee": "Administrator",
+			"work_date": today_str,
+			"start_time": "23:50:00",
+			"end_time": "00:10:00",
+			"duration_hours": 0.33,
+			"task_nature": "Work",
+			"unplanned": 1,
+			"status": "In Progress",
+			"work_item_label": "Huddle: Overnight Test",
+		})
+		overnight.flags.ignore_past_block_lock = True
+		overnight.insert(ignore_permissions=True)
+		frappe.db.set_value("Planned Work Block", overnight.name, "status", "In Progress", update_modified=False)
+		self.created_blocks.append(overnight.name)
+		virtual_room.close_expired_huddle_blocks(now_dt=_get_dt(f"{today_str} 23:55:00"))
+		self.assertEqual(frappe.db.get_value("Planned Work Block", overnight.name, "status"), "In Progress")
+		virtual_room.close_expired_huddle_blocks(now_dt=_get_dt(f"{today_str} 00:45:00") + timedelta(days=1))
+		self.assertEqual(frappe.db.get_value("Planned Work Block", overnight.name, "status"), "Cancelled")
 
 		# 2. Project permission check in send_huddle_invite rejects unpermitted project
 		# Give caller OmniTrack Manager so can_access_user_data(partner, caller) passes,
@@ -250,6 +273,7 @@ class TestVirtualRoom(FrappeTestCase):
 			topic="Concurrent Race Huddle",
 		)
 		hid = race_invite["huddle_id"]
+		self.created_huddle_ids.append(hid)
 		barrier = threading.Barrier(2)
 		errors = []
 		site = frappe.local.site

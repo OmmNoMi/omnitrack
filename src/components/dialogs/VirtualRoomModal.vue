@@ -51,6 +51,7 @@
               variant="solid"
               theme="blue"
               size="sm"
+              class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
               icon-left="video"
               :disabled="!virtualRoom.room_url && !virtualRoom.is_in_room"
               :label="virtualRoom.is_in_room ? 'Open Meet' : 'Join Room'"
@@ -89,7 +90,7 @@
           </div>
           <div class="flex justify-end gap-2">
             <Button variant="ghost" size="sm" label="Cancel" @click="editing = false">Cancel</Button>
-            <Button variant="solid" theme="blue" size="sm" type="submit" :loading="virtualRoomLoading" label="Save link">Save</Button>
+            <Button variant="solid" theme="blue" size="sm" class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white" type="submit" :loading="virtualRoomLoading" label="Save link">Save</Button>
           </div>
         </form>
       </div>
@@ -140,7 +141,7 @@
           <Button variant="subtle" theme="blue" size="sm" class="!text-blue-700 dark:!text-blue-300" label="+10m Extend" @click="extendHuddle(10)">
             +10m Extend
           </Button>
-          <Button variant="solid" theme="green" size="sm" label="Save & Exit" @click="endHuddle(true)">
+          <Button variant="solid" theme="green" size="sm" class="enabled:!bg-green-700 enabled:hover:!bg-green-800 enabled:!text-white" label="Save & Exit" @click="endHuddle(true)">
             Save &amp; Exit
           </Button>
         </div>
@@ -186,7 +187,7 @@
               :variant="huddleTargets.includes(m.name) ? 'solid' : 'outline'"
               :theme="huddleTargets.includes(m.name) ? 'blue' : 'gray'"
               size="sm"
-              class="!rounded-full"
+              :class="['!rounded-full', huddleTargets.includes(m.name) ? 'enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white' : '']"
               :icon-left="huddleTargets.includes(m.name) ? 'check' : 'plus'"
               :aria-pressed="huddleTargets.includes(m.name)"
               :label="m.full_name || m.name"
@@ -263,6 +264,7 @@
               :variant="huddleDuration === mins ? 'solid' : 'outline'"
               :theme="huddleDuration === mins ? 'blue' : 'gray'"
               size="sm"
+              :class="huddleDuration === mins ? 'enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white' : ''"
               :aria-pressed="huddleDuration === mins"
               :label="`${mins} minutes`"
               @click="huddleDuration = mins"
@@ -274,6 +276,7 @@
             variant="solid"
             theme="blue"
             size="sm"
+            class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
             icon-left="zap"
             :disabled="huddleTargets.length === 0"
             :loading="virtualRoomLoading"
@@ -346,7 +349,6 @@ export default {
     const editing = ref(false);
     const draftName = ref("");
     const draftUrl = ref("");
-    const pendingPick = ref("");
     const huddleTargets = ref([]);
     const huddleDuration = ref(15);
     const huddleTopic = ref("");
@@ -392,15 +394,6 @@ export default {
     const teammates = computed(() =>
       (teamMembers.value || []).filter((m) => m.name && m.name !== currentUser.value)
     );
-
-    const availableTeammates = computed(() =>
-      teammates.value.filter((m) => !huddleTargets.value.includes(m.name))
-    );
-
-    const teammateLabel = (uid) => {
-      const m = teammates.value.find((t) => t.name === uid);
-      return m ? (m.full_name || m.name) : uid;
-    };
 
     const toggleTarget = (uid) => {
       if (huddleTargets.value.includes(uid)) {
@@ -470,13 +463,10 @@ export default {
       openHuddlePiP,
       open,
       teammates,
-      availableTeammates,
-      teammateLabel,
       toggleTarget,
       editing,
       draftName,
       draftUrl,
-      pendingPick,
       huddleTargets,
       huddleDuration,
       huddleTopic,
