@@ -25,6 +25,9 @@ app_include_css = "omnitrack.bundle.css"
 # ------------------
 after_install = "omnitrack.install.after_install"
 after_migrate = "omnitrack.install.after_migrate"
+before_uninstall = "omnitrack.install.before_uninstall"
+# Frappe Flow installed after OmniTrack: add OmniTrack's tools to it straight away
+after_app_install = "omnitrack.flow_tools.after_app_install"
 
 # Document Events
 # ---------------
@@ -46,6 +49,10 @@ doc_events = {
 	"Timesheet": {
 		"validate": "omnitrack.permissions.validate_timesheet_permission",
 		"on_trash": "omnitrack.permissions.validate_timesheet_trash_event"
+	},
+	# Frappe Flow (optional): the first enabled model is when the OmniTrack agent can exist
+	"Flow Model": {
+		"on_update": "omnitrack.flow_tools.on_flow_model_update"
 	}
 }
 
@@ -91,6 +98,8 @@ commands = ["omnitrack.commands.commands"]
 
 # Frappe Assistant Core (FAC) MCP Tools Integration
 # -------------------------------------------------
+# Being replaced by Frappe Flow (omnitrack/flow_tools.py); kept until FAC is removed.
+# A change to a tool goes into both. See docs/OMNITRACK_FLOW_INTEGRATION.md.
 assistant_tools = [
 	"omnitrack.fac.OmniTrackGetMyWorkspaceTool",
 	"omnitrack.fac.OmniTrackPlanWorkBlocksTool",
