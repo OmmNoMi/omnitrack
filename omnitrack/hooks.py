@@ -50,6 +50,11 @@ doc_events = {
 		"validate": "omnitrack.permissions.validate_timesheet_permission",
 		"on_trash": "omnitrack.permissions.validate_timesheet_trash_event"
 	},
+	"Planned Work Block": {
+		"after_insert": "omnitrack.api.streak.clear_nomi_streak_cache",
+		"on_update": "omnitrack.api.streak.clear_nomi_streak_cache",
+		"on_trash": "omnitrack.api.streak.clear_nomi_streak_cache"
+	},
 	# Frappe Flow (optional): the first enabled model is when the OmniTrack agent can exist
 	"Flow Model": {
 		"on_update": "omnitrack.flow_tools.on_flow_model_update"

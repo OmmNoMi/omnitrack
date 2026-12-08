@@ -16,7 +16,7 @@ export function useWorkstationStreak(w) {
     is_holiday_or_off: false,
     today_hours: 0,
     target_hours: 6.0,
-    show_nomi_streak: true,
+    show_nomi_streak: false,
   });
 
   const applyNomiStreak = (payload) => {

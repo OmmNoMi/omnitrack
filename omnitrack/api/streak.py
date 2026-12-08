@@ -1,11 +1,27 @@
 # Copyright (c) 2026, OmmNoMi Automation LLP and contributors
 # For license information, please see license.txt
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import flt, getdate, now_datetime, nowdate
 from omnitrack.permissions import can_access_user_data, is_project_client
+from omnitrack.utils.activity import is_away
+from omnitrack.utils.session_time import counted_hours
+
+
+def _cache_key(user, today):
+	return f"omnitrack:nomi_streak_base:{user}:{today}"
+
+
+def clear_nomi_streak_cache(doc=None, method=None, user=None):
+	target = user
+	if not target and doc is not None:
+		target = doc if isinstance(doc, str) else getattr(doc, "employee", None)
+	if not target:
+		return
+	today = getdate(nowdate())
+	frappe.cache.delete_value(_cache_key(target, today))
 
 
 def _get_target_hours():
@@ -16,6 +32,8 @@ def _get_target_hours():
 def get_protected_dates(user, start_date, end_date):
 	"""Returns set of YYYY-MM-DD strings that are Holidays, Weekly Offs, or Approved Leaves."""
 	protected = set()
+	start_d = getdate(start_date)
+	end_d = getdate(end_date)
 	emp = None
 	if frappe.db.exists("DocType", "Employee"):
 		emp = frappe.db.get_value(
@@ -29,25 +47,53 @@ def get_protected_dates(user, start_date, end_date):
 	if not holiday_list and emp and emp.get("company") and frappe.db.exists("DocType", "Company"):
 		holiday_list = frappe.db.get_value("Company", emp["company"], "default_holiday_list")
 
+	covered_ranges = []
 	if holiday_list and frappe.db.exists("DocType", "Holiday"):
+		hl_lists = [holiday_list]
+		if frappe.db.exists("DocType", "Holiday List"):
+			hl_meta = frappe.db.get_value(
+				"Holiday List",
+				holiday_list,
+				["from_date", "to_date"],
+				as_dict=True,
+			)
+			if hl_meta and hl_meta.get("from_date") and hl_meta.get("to_date"):
+				covered_ranges.append((getdate(hl_meta["from_date"]), getdate(hl_meta["to_date"])))
+			# Include any other overlapping Holiday List (e.g. previous calendar year in Jan)
+			extra_lists = frappe.get_all(
+				"Holiday List",
+				filters={
+					"name": ["!=", holiday_list],
+					"from_date": ["<=", str(end_d)],
+					"to_date": [">=", str(start_d)],
+				},
+				fields=["name", "from_date", "to_date"],
+			)
+			for extra in extra_lists:
+				if extra.get("from_date") and extra.get("to_date"):
+					# Only adopt extra lists if our primary list doesn't cover the full range
+					if start_d < covered_ranges[0][0] or end_d > covered_ranges[0][1]:
+						hl_lists.append(extra["name"])
+						covered_ranges.append((getdate(extra["from_date"]), getdate(extra["to_date"])))
+
 		rows = frappe.get_all(
 			"Holiday",
 			filters={
-				"parent": holiday_list,
-				"holiday_date": ["between", [str(start_date), str(end_date)]],
+				"parent": ["in", hl_lists],
+				"holiday_date": ["between", [str(start_d), str(end_d)]],
 			},
 			pluck="holiday_date",
 		)
 		for d in rows:
 			protected.add(str(getdate(d)))
-	else:
-		# Fallback when no HR Holiday List is configured: protect weekends (Sat/Sun)
-		cur = getdate(start_date)
-		end = getdate(end_date)
-		while cur <= end:
-			if cur.weekday() in (5, 6):
-				protected.add(str(cur))
-			cur += timedelta(days=1)
+
+	# Weekend fallback (Sat/Sun) for any date not covered by a Holiday List range
+	cur = start_d
+	while cur <= end_d:
+		is_covered = any(r_start <= cur <= r_end for r_start, r_end in covered_ranges)
+		if not is_covered and cur.weekday() in (5, 6):
+			protected.add(str(cur))
+		cur += timedelta(days=1)
 
 	if emp and frappe.db.exists("DocType", "Leave Application"):
 		leaves = frappe.get_all(
@@ -56,92 +102,191 @@ def get_protected_dates(user, start_date, end_date):
 				"employee": emp["name"],
 				"status": "Approved",
 				"docstatus": 1,
-				"from_date": ["<=", str(end_date)],
-				"to_date": [">=", str(start_date)],
+				"from_date": ["<=", str(end_d)],
+				"to_date": [">=", str(start_d)],
 			},
 			fields=["from_date", "to_date"],
 		)
 		for lv in leaves:
-			cur = max(getdate(lv["from_date"]), getdate(start_date))
-			end = min(getdate(lv["to_date"]), getdate(end_date))
-			while cur <= end:
+			cur = max(getdate(lv["from_date"]), start_d)
+			lv_end = min(getdate(lv["to_date"]), end_d)
+			while cur <= lv_end:
 				protected.add(str(cur))
 				cur += timedelta(days=1)
 
 	return protected
 
 
-def _hours_by_day(user, start_date, end_date):
+def _hours_by_day(user, start_date, end_date, now_dt=None):
+	now_dt = now_dt or now_datetime()
 	rows = frappe.db.sql(
 		"""
-		SELECT s.session_date AS day, SUM(COALESCE(s.hours, 0)) AS total_hours
+		SELECT
+			s.session_date,
+			s.from_time,
+			s.to_time,
+			s.hours,
+			s.task_nature,
+			b.work_date,
+			b.start_time,
+			b.task_nature AS block_task_nature
 		FROM `tabOmniTrack Work Session` s
 		INNER JOIN `tabPlanned Work Block` b ON b.name = s.parent
 		WHERE b.employee = %s
 		  AND COALESCE(b.status, '') != 'Cancelled'
-		  AND COALESCE(s.task_nature, 'Work') NOT IN ('Break', '🌴 Leave', '🤒 Absent', 'Away')
 		  AND s.session_date BETWEEN %s AND %s
-		GROUP BY s.session_date
 		""",
 		(user, str(start_date), str(end_date)),
 		as_dict=True,
 	)
 	out = {}
 	for r in rows:
-		if r.get("day"):
-			out[str(getdate(r["day"]))] = flt(r.get("total_hours"))
+		nature = r.get("task_nature") or r.get("block_task_nature")
+		if is_away(nature):
+			continue
+		day = r.get("session_date")
+		if not day:
+			continue
+		day_key = str(getdate(day))
+		hrs = counted_hours(r.get("work_date"), r.get("start_time"), [r], now_dt)
+		out[day_key] = flt(out.get(day_key, 0.0)) + flt(hrs)
 	return out
+
+
+def _active_session_hours_today(user, today):
+	from omnitrack.api.stopwatch import get_active_session
+
+	active = get_active_session(user=user)
+	if not active or not isinstance(active, dict):
+		return 0.0
+	if is_away(active.get("selectedNature")):
+		return 0.0
+	start_ms = flt(active.get("startTime") or 0)
+	if start_ms <= 0:
+		return 0.0
+	now_ms = datetime.now().timestamp() * 1000.0
+	today_start_ms = datetime.combine(today, datetime.min.time()).timestamp() * 1000.0
+	eff_start = max(start_ms, today_start_ms)
+	if now_ms <= eff_start:
+		return 0.0
+	return (now_ms - eff_start) / 3600000.0
+
+
+def _earliest_session_date(user):
+	row = frappe.db.sql(
+		"""
+		SELECT MIN(s.session_date) AS first_day
+		FROM `tabOmniTrack Work Session` s
+		INNER JOIN `tabPlanned Work Block` b ON b.name = s.parent
+		WHERE b.employee = %s
+		  AND COALESCE(b.status, '') != 'Cancelled'
+		""",
+		(user,),
+		as_dict=True,
+	)
+	first = row[0].get("first_day") if row else None
+	return getdate(first) if first else None
 
 
 def _tier_for_streak(streak):
 	if streak <= 0:
 		return 0
-	if streak <= 2:
-		return 1
-	if streak <= 6:
-		return 2
-	if streak <= 14:
-		return 3
-	return 4
+	if streak >= 5:
+		return 5
+	return int(streak)
+
+
+def _compute_past_streak(user, today, earliest, target_hours, chunk_days, now_dt):
+	"""Walk backwards from yesterday in chunk_days windows until a real miss or earliest_date."""
+	if not earliest or earliest >= today:
+		today_protected = get_protected_dates(user, today, today)
+		return 0, False, (str(today) in today_protected)
+
+	streak = 0
+	missed_recent = False
+	is_holiday_today = str(today) in get_protected_dates(user, today, today)
+
+	chunk_end = today - timedelta(days=1)
+	while chunk_end >= earliest:
+		chunk_start = max(earliest, chunk_end - timedelta(days=chunk_days - 1))
+		protected = get_protected_dates(user, chunk_start, chunk_end)
+		hours_map = _hours_by_day(user, chunk_start, chunk_end, now_dt=now_dt)
+
+		cur = chunk_end
+		while cur >= chunk_start:
+			d_str = str(cur)
+			if d_str in protected:
+				cur -= timedelta(days=1)
+				continue
+			if flt(hours_map.get(d_str, 0.0)) >= target_hours:
+				streak += 1
+				cur -= timedelta(days=1)
+			else:
+				missed_recent = True
+				return streak, missed_recent, is_holiday_today
+
+		chunk_end = chunk_start - timedelta(days=1)
+
+	return streak, missed_recent, is_holiday_today
 
 
 def get_nomi_streak_for_user(user=None, lookback_days=60):
 	if not user or user == "Guest" or is_project_client(user):
 		return None
-	today = getdate(nowdate())
-	days = max(1, min(365, int(lookback_days or 60)))
-	start = today - timedelta(days=days)
+
 	target_hours = _get_target_hours()
-
-	protected = get_protected_dates(user, start, today)
-	hours_map = _hours_by_day(user, start, today)
-
-	today_str = str(today)
-	today_hours = round(flt(hours_map.get(today_str, 0.0)), 2)
-	is_holiday_or_off = today_str in protected
-	fed_today = today_hours >= target_hours
-
-	# Count consecutive completed working days going backwards from yesterday
-	streak = 0
-	missed_recent = False
-	cur = today - timedelta(days=1)
-	while cur >= start:
-		d_str = str(cur)
-		if d_str in protected:
-			cur -= timedelta(days=1)
-			continue
-		if flt(hours_map.get(d_str, 0.0)) >= target_hours:
-			streak += 1
-			cur -= timedelta(days=1)
-		else:
-			missed_recent = True
-			break
-
-	if fed_today:
-		streak += 1
-
 	pref = frappe.db.get_default("omnitrack_show_nomi_streak", user)
 	show_nomi = True if pref is None else str(pref) not in ("0", "false", "False")
+
+	if not show_nomi:
+		return {
+			"streak": 0,
+			"tier": 0,
+			"alive": False,
+			"missed_recent": False,
+			"fed_today": False,
+			"is_holiday_or_off": False,
+			"today_hours": 0.0,
+			"target_hours": target_hours,
+			"show_nomi_streak": False,
+		}
+
+	today = getdate(nowdate())
+	now_dt = now_datetime()
+	try:
+		chunk_days = max(1, min(365, int(lookback_days or 60)))
+	except (TypeError, ValueError):
+		chunk_days = 60
+
+	ckey = _cache_key(user, today)
+	cached = frappe.cache.get_value(ckey)
+	if isinstance(cached, dict) and "past_streak" in cached and flt(cached.get("target_hours")) == target_hours:
+		past_streak = int(cached["past_streak"])
+		missed_recent = bool(cached["missed_recent"])
+		is_holiday_or_off = bool(cached["is_holiday_or_off"])
+	else:
+		earliest = _earliest_session_date(user)
+		past_streak, missed_recent, is_holiday_or_off = _compute_past_streak(
+			user, today, earliest, target_hours, chunk_days, now_dt
+		)
+		frappe.cache.set_value(
+			ckey,
+			{
+				"past_streak": past_streak,
+				"missed_recent": missed_recent,
+				"is_holiday_or_off": is_holiday_or_off,
+				"target_hours": target_hours,
+			},
+			expires_in_sec=3600,
+		)
+
+	today_str = str(today)
+	today_map = _hours_by_day(user, today, today, now_dt=now_dt)
+	today_total = flt(today_map.get(today_str, 0.0)) + _active_session_hours_today(user, today)
+	today_hours = round(today_total, 2)
+	fed_today = today_hours >= target_hours
+
+	streak = past_streak + (1 if fed_today else 0)
 
 	return {
 		"streak": streak,
@@ -174,4 +319,5 @@ def toggle_nomi_streak(enabled=True):
 		frappe.throw(_("Login required"), frappe.PermissionError)
 	on = str(enabled).lower() in ("1", "true", "yes") if not isinstance(enabled, bool) else enabled
 	frappe.db.set_default("omnitrack_show_nomi_streak", "1" if on else "0", parent=user)
+	clear_nomi_streak_cache(user=user)
 	return get_nomi_streak(user=user)
