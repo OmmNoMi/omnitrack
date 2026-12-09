@@ -376,12 +376,6 @@
       "default": 10
     },
     {
-      "fieldname": "meet_auto_start_session",
-      "fieldtype": "Check",
-      "label": "Auto-Start Work Session on Join",
-      "default": 0
-    },
-    {
       "fieldname": "meet_default_billable_clients",
       "fieldtype": "Check",
       "label": "Client Meets Billable by Default",
