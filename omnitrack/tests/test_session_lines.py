@@ -11,6 +11,7 @@ the server copy stays until a save succeeds, and the server keeps the newer log.
 No site, no DB: the helpers are pure and loaded by path, so the mutation tests' copy is tested.
 """
 
+import ast
 import importlib.util
 import json
 import os
@@ -80,6 +81,61 @@ class TestKeepNewerLines(unittest.TestCase):
 		self.assertIn("sync_active_session(None)", body)
 		body = TIMESHEET[TIMESHEET.index("def log_work_session("):]
 		self.assertIn("sync_active_session(None)", body[:body.find("\ndef ", 1)])
+
+
+def _is_session_write(node):
+	"""A call that changes the running session: its cache hash or its stored default."""
+	if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+		return False
+	if node.func.attr not in ("hset", "hdel", "set_default", "clear_default", "add_default"):
+		return False
+	return any(isinstance(a, ast.Constant) and a.value in ("omnitrack:active_session", "omnitrack_active_session") for a in node.args)
+
+
+def unguarded_session_writes(source):
+	"""Lines that change the running session outside a function handed to write_active_session."""
+	tree = ast.parse(source)
+	guarded = set()
+	for outer in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+		handed = {
+			c.args[1].id for c in ast.walk(outer)
+			if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "write_active_session"
+			and len(c.args) > 1 and isinstance(c.args[1], ast.Name)
+		}
+		for inner in ast.walk(outer):
+			if isinstance(inner, ast.FunctionDef) and inner is not outer and inner.name in handed:
+				guarded.update(id(n) for n in ast.walk(inner))
+		# Reading fills an empty cache from the stored copy; it changes nothing
+		if outer.name == "get_active_session":
+			guarded.update(id(n) for n in ast.walk(outer))
+	return [n.lineno for n in ast.walk(tree) if _is_session_write(n) and id(n) not in guarded]
+
+
+class TestOneWriterAtATime(unittest.TestCase):
+	"""Two syncs of one session that landed together clashed in the database, and the clash inside
+	a Stop undid the session just logged. Every write goes through write_active_session."""
+
+	def test_every_write_goes_through_the_one_writer(self):
+		found = {}
+		for folder, dirs, files in os.walk(APP_DIR):
+			dirs[:] = [d for d in dirs if d not in ("tests", "public", "node_modules", "__pycache__")]
+			for name in files:
+				if name.endswith(".py") and not name.startswith("test_"):
+					path = os.path.join(folder, name)
+					with open(path, encoding="utf-8") as f:
+						lines = unguarded_session_writes(f.read())
+					if lines:
+						found[os.path.relpath(path, APP_DIR)] = lines
+		self.assertEqual(found, {}, "Hand the write to write_active_session (api/stopwatch.py)")
+
+	def test_the_check_sees_a_write_outside_it(self):
+		self.assertEqual(unguarded_session_writes('def f():\n\tfrappe.cache.hset("omnitrack:active_session", u, d)'), [2])
+
+	def test_the_writer_starts_from_a_fresh_view_and_holds_the_person(self):
+		body = STOPWATCH[STOPWATCH.index("def write_active_session("):STOPWATCH.index("def stamp_active_session(")]
+		order = [body.index(part) for part in ("\tfrappe.db.commit()\n\tfor attempt", "for_update=True", "result = write()", "return result")]
+		self.assertEqual(order, sorted(order))
+		self.assertIn("except frappe.QueryDeadlockError:", body)
 
 
 class TestComposeWrapNote(unittest.TestCase):
