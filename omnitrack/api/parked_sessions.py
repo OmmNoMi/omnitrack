@@ -9,16 +9,18 @@ from zoneinfo import ZoneInfo
 import frappe
 from frappe import _
 from frappe.utils import get_system_timezone, getdate, now_datetime, nowdate
-from omnitrack.api.stopwatch import sync_active_session
+from omnitrack.api.stopwatch import get_active_session, sync_active_session
+from omnitrack.api.timesheet import log_work_session
 from omnitrack.permissions import (
 	can_change_others_time,
 	check_timesheet_date_permission,
 	is_project_client,
 )
+from omnitrack.utils.block_tasks import attach_session_tasks, clean_session_tasks, set_row_done
+from omnitrack.utils.session_lines import compose_wrap_note
 
-PARKED_KEY_PREFIX = "omnitrack:parked_sessions:"
+PARKED_DEFAULT_KEY = "omnitrack_parked_sessions"
 PARKED_LOCK_PREFIX = "omnitrack:parked_lock:"
-PARKED_TTL_SECONDS = 172800  # 48 hours
 
 
 def _parked_lock(user):
@@ -69,12 +71,28 @@ def _build_parked_item(cur, now_dt):
 		"task_nature": cur.get("task_nature") or "Work",
 		"block_name": cur.get("block_name") or "",
 		"notes_list": cur.get("notes_list") or [],
+		"session_tasks": clean_session_tasks(cur.get("session_tasks")),
 		"session_date": started_dt.strftime("%Y-%m-%d"),
 		"from_time": started_dt.strftime("%H:%M:%S"),
 		"parked_to_time": now_dt.strftime("%H:%M:%S"),
 		"elapsed_seconds": elapsed_secs,
 		"parked_at": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
 	}
+
+
+def _put_parked_tasks_on(block, session_tasks):
+	"""Puts the parked time's tasks on its block. A task the block already has is only ticked, never
+	added a second time."""
+	on_block = {row.work_item: row for row in block.get("tasks") or []}
+	new_tasks = []
+	for task in clean_session_tasks(session_tasks):
+		# A Task may be named "task:<name>" here, and is kept on the block as its bare name
+		row = on_block.get(task["ref"].removeprefix("task:"))
+		if not row:
+			new_tasks.append(task)
+		elif task["status"] == "Completed" and row.status != "Completed":
+			set_row_done(row, True)
+	attach_session_tasks(block, new_tasks)
 
 
 def _validate_project_access(project, user):
@@ -88,25 +106,44 @@ def _validate_project_access(project, user):
 	return clean
 
 
-def _load_parked(user):
-	raw = frappe.cache().get_value(f"{PARKED_KEY_PREFIX}{user}")
-	if not raw:
-		return []
-	if isinstance(raw, (bytes, bytearray)):
-		raw = raw.decode("utf-8")
+def _load_parked(user, for_update=False):
+	raw = frappe.db.get_value(
+		"DefaultValue", {"parent": user, "defkey": PARKED_DEFAULT_KEY}, "defvalue", for_update=for_update
+	)
 	try:
-		items = json.loads(raw) if isinstance(raw, str) else list(raw)
-		return items if isinstance(items, list) else []
-	except Exception:
+		items = json.loads(raw) if raw else []
+	except ValueError:
 		return []
+	return items if isinstance(items, list) else []
 
 
 def _save_parked(user, items):
-	frappe.cache().set_value(
-		f"{PARKED_KEY_PREFIX}{user}",
-		json.dumps(items),
-		expires_in_sec=PARKED_TTL_SECONDS,
+	"""Kept in the database, as the running session is (sync_active_session): worked time that has
+	not been logged yet must outlive a cache flush and never expire on its own."""
+	frappe.db.set_default(PARKED_DEFAULT_KEY, json.dumps(items), parent=user)
+	frappe.db.commit()
+
+
+def _start_session(user, start_ms, title, project="", nature="Work", block_name=None, lines=None, tasks=None):
+	"""Makes this the running session and returns it as every device reads it back."""
+	now_dt_ms = _now_ms(now_datetime())
+	sync_active_session(
+		session_data={
+			"startTime": start_ms,
+			"selectedNature": nature,
+			"selectedProject": project,
+			"trackerNotes": title,
+			"trackerBlockName": block_name,
+			"sessionNotesList": lines or [],
+			"sessionTasks": tasks or [],
+			"linesRev": now_dt_ms,
+			"lastActivityTime": now_dt_ms,
+			"lastUpdated": now_dt_ms,
+			"status": "active",
+		},
+		user=user,
 	)
+	return get_active_session(user=user)
 
 
 def get_parked_sessions_for_user(user):
@@ -123,7 +160,7 @@ def get_parked_sessions():
 
 @frappe.whitelist()
 def park_current_session(current_session=None):
-	"""Parks the currently running session in Redis and stops the active clock
+	"""Parks the currently running session and stops the active clock
 	without auto-starting a new session."""
 	user = _require_team_user()
 	cur = _parse_session_payload(current_session)
@@ -131,7 +168,7 @@ def park_current_session(current_session=None):
 	parked_item = _build_parked_item(cur, now_dt)
 
 	with _parked_lock(user):
-		items = _load_parked(user)
+		items = _load_parked(user, for_update=True)
 		items.insert(0, parked_item)
 		_save_parked(user, items)
 		sync_active_session(session_data=None, user=user)
@@ -149,7 +186,7 @@ def park_and_start_session(
 	new_project=None,
 	new_nature="Work",
 ):
-	"""Parks the currently running session in Redis without closing/losing it,
+	"""Parks the currently running session without closing/losing it,
 	and immediately starts a fresh active session for the urgent task."""
 	user = _require_team_user()
 	clean_project = _validate_project_access(new_project, user)
@@ -159,20 +196,17 @@ def park_and_start_session(
 	parked_item = _build_parked_item(cur, now_dt)
 
 	with _parked_lock(user):
-		items = _load_parked(user)
+		items = _load_parked(user, for_update=True)
 		items.insert(0, parked_item)
 		_save_parked(user, items)
 
-		new_session = {
-			"is_tracking": True,
-			"start_time_ms": now_ms,
-			"notes": (new_title or "").strip() or "Urgent Task",
-			"project": clean_project or "",
-			"task_nature": new_nature or "Work",
-			"block_name": "",
-			"notes_list": [],
-		}
-		sync_active_session(session_data=new_session, user=user)
+		new_session = _start_session(
+			user,
+			now_ms,
+			(new_title or "").strip() or "Urgent Task",
+			project=clean_project or "",
+			nature=new_nature or "Work",
+		)
 
 	return {
 		"parked_item": parked_item,
@@ -191,31 +225,38 @@ def resume_parked_session(park_id, current_session=None):
 	now_ms = _now_ms(now_dt)
 
 	with _parked_lock(user):
-		items = _load_parked(user)
+		items = _load_parked(user, for_update=True)
 		target = next((x for x in items if x.get("park_id") == park_id), None)
 		if not target:
 			frappe.throw(_("Parked session not found or already closed."))
 
-		# Keep prior worked segment (>= 60s) parked rather than backdating start_time_ms over intervening sessions
-		remaining = [
-			x for x in items
-			if x.get("park_id") != park_id or int(x.get("elapsed_seconds") or 0) >= 60
-		]
+		# The time already worked (>= 60s) stays parked, to be closed on its own, rather than backdating
+		# the start over what ran in between. Its log lines and finished tasks belong to that time and
+		# stay with it; only the tasks still open go on, so nothing is logged twice.
+		tasks = target.get("session_tasks") or []
+		remaining = [x for x in items if x.get("park_id") != park_id]
+		if int(target.get("elapsed_seconds") or 0) >= 60:
+			kept = dict(target, session_tasks=[t for t in tasks if t.get("status") == "Completed"])
+			remaining.insert(items.index(target), kept)
+			tasks = [t for t in tasks if t.get("status") != "Completed"]
+			lines = []
+		else:
+			lines = target.get("notes_list") or []
 		if cur.get("is_tracking") and cur.get("start_time_ms"):
 			remaining.insert(0, _build_parked_item(cur, now_dt))
 
 		_save_parked(user, remaining)
 
-		resumed = {
-			"is_tracking": True,
-			"start_time_ms": now_ms,
-			"notes": target.get("title") or "Resumed Session",
-			"project": target.get("project") or "",
-			"task_nature": target.get("task_nature") or "Work",
-			"block_name": target.get("block_name") or "",
-			"notes_list": target.get("notes_list") or [],
-		}
-		sync_active_session(session_data=resumed, user=user)
+		resumed = _start_session(
+			user,
+			now_ms,
+			target.get("title") or "Resumed Session",
+			project=target.get("project") or "",
+			nature=target.get("task_nature") or "Work",
+			block_name=target.get("block_name") or None,
+			lines=lines,
+			tasks=tasks,
+		)
 
 	return {
 		"parked_sessions": remaining,
@@ -231,7 +272,7 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 	user = _require_team_user()
 
 	with _parked_lock(user):
-		items = _load_parked(user)
+		items = _load_parked(user, for_update=True)
 		target = next((x for x in items if x.get("park_id") == park_id), None)
 		if not target:
 			frappe.throw(_("Parked session not found or already closed."))
@@ -266,8 +307,11 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 				frappe.throw(_("Cannot log sessions onto a cancelled work block ({0}).").format(block_name), frappe.ValidationError)
 			if block.employee != user and not can_change_others_time(user):
 				frappe.throw(_("Not authorized to log sessions onto {0}.").format(block_name), frappe.PermissionError)
-			check_timesheet_date_permission(s_date, user=block.employee)
+			if target.get("session_tasks"):
+				_put_parked_tasks_on(block, target["session_tasks"])
+				block.save(ignore_permissions=True)
 		else:
+			# Checked before the block is made; log_work_session checks the person closing it again
 			check_timesheet_date_permission(s_date, user=user)
 			block = frappe.new_doc("Planned Work Block")
 			block.employee = user
@@ -280,22 +324,21 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 			block.unplanned = 1
 			block.work_item_label = (notes or target.get("title") or "Logged Session").strip()
 			block.deliverable_notes = block.work_item_label
+			_put_parked_tasks_on(block, target.get("session_tasks"))
+			block.insert(ignore_permissions=True)
 
-		note_lines = [str(n).strip() for n in (target.get("notes_list") or []) if str(n).strip()]
-		final_note = (notes or target.get("title") or "Session").strip()
-		if note_lines:
-			final_note = final_note + "\n" + "\n".join(note_lines)
-
-		block.append("sessions", {
-			"session_date": s_date,
-			"from_time": f_time,
-			"to_time": t_time,
-			"hours": hours,
-			"logged_via": "Stopwatch",
-			"task_nature": eff_nature,
-			"notes": final_note,
-		})
-		block.save(ignore_permissions=True)
+		# The one path every session is logged through: midnight split, partner's copy, Task progress
+		# and ERPNext Timesheet. The session running now is a different one and keeps running.
+		log_work_session(
+			block.name,
+			from_time=f_time,
+			to_time=t_time,
+			hours=hours,
+			session_date=s_date,
+			notes=compose_wrap_note(notes or target.get("title") or "Session", target.get("notes_list")),
+			logged_via="Stopwatch",
+			keep_active_session=True,
+		)
 
 		remaining = [x for x in items if x.get("park_id") != park_id]
 		_save_parked(user, remaining)
@@ -310,6 +353,6 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 def discard_parked_session(park_id):
 	user = _require_team_user()
 	with _parked_lock(user):
-		items = [x for x in _load_parked(user) if x.get("park_id") != park_id]
+		items = [x for x in _load_parked(user, for_update=True) if x.get("park_id") != park_id]
 		_save_parked(user, items)
 	return {"parked_sessions": items}

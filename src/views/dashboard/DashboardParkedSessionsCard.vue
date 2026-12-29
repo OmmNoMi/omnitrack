@@ -202,7 +202,16 @@
             :rows="6"
             variant="outline"
             placeholder="Describe what you worked on before parking..."
+            aria-describedby="ps-close-notes-hint"
           />
+          <p
+            id="ps-close-notes-hint"
+            class="text-xs"
+            :class="enoughWords ? (isDarkMode ? 'text-gray-300' : 'text-gray-700') : 'text-amber-800 dark:text-amber-200'"
+          >
+            <template v-if="enoughWords">Saved with the lines you logged before parking.</template>
+            <template v-else>Describe what you did in at least {{ minWords }} words (you wrote {{ wordsNow }}).</template>
+          </p>
         </div>
       </form>
     </FDialog>
@@ -213,6 +222,8 @@
 import { computed, reactive, ref } from "vue";
 import FDialog from "../../components/common/FDialog.vue";
 import { useWorkstationContext } from "../../composables/useWorkstationContext.js";
+import { countSessionWords, minSessionWords } from "../../utils/sessionWords.js";
+import { composeWrapNote } from "../../utils/wrapNote.js";
 
 export default {
   name: "DashboardParkedSessionsCard",
@@ -252,6 +263,14 @@ export default {
       get: () => !!closingId.value,
       set: (v) => { if (!v) closingId.value = null; },
     });
+
+    // Counted as the server counts it: these notes and the lines logged before parking
+    const closingItem = computed(() => (parkedSessions.value || []).find((p) => p.park_id === closingId.value));
+    const minWords = minSessionWords(typeof window !== "undefined" ? window.OMNITRACK_SESSION : null);
+    const wordsNow = computed(() =>
+      countSessionWords(composeWrapNote(closeForm.notes || closingItem.value?.title, closingItem.value?.notes_list))
+    );
+    const enoughWords = computed(() => wordsNow.value >= minWords);
 
     const computedDurationLabel = computed(() => {
       if (!closeForm.from_time || !closeForm.to_time) return "00:00:00";
@@ -303,6 +322,10 @@ export default {
     const submitClose = async () => {
       if (!closingId.value) return;
       closeError.value = "";
+      if (!enoughWords.value) {
+        closeError.value = `Describe what you did in at least ${minWords} words (you wrote ${wordsNow.value}).`;
+        return;
+      }
       const res = await closeParkedSession(closingId.value, {
         notes: closeForm.notes,
         project: closeForm.project,
@@ -332,6 +355,9 @@ export default {
       modalOpen,
       closeError,
       closeForm,
+      minWords,
+      wordsNow,
+      enoughWords,
       projectOptions,
       natureOptions,
       onSelectProject,

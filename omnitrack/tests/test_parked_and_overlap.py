@@ -2,10 +2,16 @@
 # For license information, please see license.txt
 
 from datetime import timedelta
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from omnitrack.api import parked_sessions
+from omnitrack.api import parked_sessions, stopwatch, timesheet
+
+
+# A session is saved only with a real description (OmniTrack Settings > Minimum Words per Session)
+WORK_NOTES = "Finished the first half of the report, checked every figure against the ledger and wrote up what is left"
 
 
 class TestParkedAndOverlap(FrappeTestCase):
@@ -18,7 +24,14 @@ class TestParkedAndOverlap(FrappeTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("OmniTrack Settings", "payroll_closed_through", None)
 		frappe.clear_cache(doctype="OmniTrack Settings")
-		frappe.cache().delete_value(f"{parked_sessions.PARKED_KEY_PREFIX}Administrator")
+		self._clear_sessions("Administrator")
+
+	def _clear_sessions(self, user):
+		frappe.cache.hdel("omnitrack:active_session", user)
+		frappe.db.delete(
+			"DefaultValue",
+			{"parent": user, "defkey": ["in", [parked_sessions.PARKED_DEFAULT_KEY, "omnitrack_active_session"]]},
+		)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -26,7 +39,7 @@ class TestParkedAndOverlap(FrappeTestCase):
 		frappe.clear_cache(doctype="OmniTrack Settings")
 		site = getattr(frappe.local, "site", None) or "default"
 		for uid in ["Administrator", *self.created_users]:
-			frappe.cache().delete_value(f"{parked_sessions.PARKED_KEY_PREFIX}{uid}")
+			self._clear_sessions(uid)
 			frappe.cache().delete_value(f"{site}:{parked_sessions.PARKED_LOCK_PREFIX}{uid}")
 		extra_blocks = frappe.get_all("Planned Work Block", filters={"employee": ["in", self.created_users or [""]]}, pluck="name")
 		for bname in list(dict.fromkeys([*self.created_blocks, *extra_blocks])):
@@ -40,6 +53,8 @@ class TestParkedAndOverlap(FrappeTestCase):
 		for uid in self.created_users:
 			if frappe.db.exists("User", uid):
 				frappe.delete_doc("User", uid, force=1, ignore_permissions=True)
+		# Parking commits, so what it left behind is only gone once this is committed too
+		frappe.db.commit()
 		frappe.set_user(self.orig_user)
 		super().tearDown()
 
@@ -183,7 +198,7 @@ class TestParkedAndOverlap(FrappeTestCase):
 			session_date=day,
 			from_time="02:00:00",
 			to_time="03:00:00",
-			notes="Completed Feature A",
+			notes=WORK_NOTES,
 		)
 		self.created_blocks.append(closed["block_name"])
 		self.assertEqual(closed["hours"], 1.0)
@@ -356,5 +371,125 @@ class TestParkedAndOverlap(FrappeTestCase):
 		# 3. resume_parked_session starts at now_ms (no backdating) and preserves >= 60s parked segment
 		resumed = parked_sessions.resume_parked_session(pid)
 		now_ms = parked_sessions._now_ms(now_datetime())
-		self.assertLessEqual(abs(resumed["active_session"]["start_time_ms"] - now_ms), 5000)
+		self.assertLessEqual(abs(resumed["active_session"]["startTime"] - now_ms), 5000)
 		self.assertTrue(any(x["park_id"] == pid for x in resumed["parked_sessions"]))
+
+	def _park(self, minutes=30, **session):
+		started = parked_sessions._now_ms(now_datetime() - timedelta(minutes=minutes))
+		payload = {"start_time_ms": started, "notes": "Parked work", "task_nature": "Work", **session}
+		return parked_sessions.park_current_session(current_session=payload)["parked_item"]
+
+	def test_started_session_is_read_back_by_every_device(self):
+		emp = self._make_user("park-sync@example.com")
+		frappe.set_user(emp)
+		started = parked_sessions._now_ms(now_datetime() - timedelta(minutes=10))
+		res = parked_sessions.park_and_start_session(
+			current_session={"start_time_ms": started, "notes": "First"}, new_title="Urgent fix"
+		)
+		stored = stopwatch.get_active_session()
+		self.assertEqual(stored["trackerNotes"], "Urgent fix")
+		self.assertEqual(stored["startTime"], res["active_session"]["startTime"])
+		self.assertLess(abs(stored["startTime"] - parked_sessions._now_ms(now_datetime())), 5000)
+
+		parked_sessions.resume_parked_session(
+			res["parked_item"]["park_id"],
+			current_session={"is_tracking": True, "start_time_ms": started, "notes": "Urgent fix"},
+		)
+		self.assertEqual(stopwatch.get_active_session()["trackerNotes"], "First")
+
+	def test_parked_work_outlives_the_cache(self):
+		emp = self._make_user("park-durable@example.com")
+		frappe.set_user(emp)
+		item = self._park()
+		# Both copies: the one in Redis, and the one this request keeps for itself
+		frappe.cache.delete_keys("omnitrack:parked")
+		frappe.local.cache.clear()
+		self.assertEqual([x["park_id"] for x in parked_sessions.get_parked_sessions()], [item["park_id"]])
+
+	def test_resume_does_not_carry_logged_lines_into_the_new_session(self):
+		emp = self._make_user("park-once@example.com")
+		frappe.set_user(emp)
+		item = self._park(notes_list=["Did step 1"])
+		res = parked_sessions.resume_parked_session(item["park_id"])
+		self.assertEqual(res["active_session"].get("sessionNotesList") or [], [])
+		self.assertEqual(res["parked_sessions"][0]["notes_list"], ["Did step 1"])
+
+		short = self._park(minutes=0, notes_list=["Just begun"])
+		res = parked_sessions.resume_parked_session(short["park_id"])
+		self.assertEqual(res["active_session"]["sessionNotesList"], ["Just begun"])
+		self.assertNotIn(short["park_id"], [x["park_id"] for x in res["parked_sessions"]])
+
+	def test_close_leaves_the_running_session_alone(self):
+		emp = self._make_user("park-running@example.com")
+		frappe.set_user(emp)
+		started = parked_sessions._now_ms(now_datetime() - timedelta(minutes=30))
+		res = parked_sessions.park_and_start_session(
+			current_session={"start_time_ms": started, "notes": "First"}, new_title="Still running"
+		)
+		closed = parked_sessions.close_parked_session(
+			res["parked_item"]["park_id"], session_date=self._past_day(1), from_time="09:00", to_time="10:00", notes=WORK_NOTES
+		)
+		self.created_blocks.append(closed["block_name"])
+		self.assertEqual(stopwatch.get_active_session()["trackerNotes"], "Still running")
+
+	def test_close_over_midnight_is_kept_on_both_days(self):
+		emp = self._make_user("park-night@example.com")
+		frappe.set_user(emp)
+		item = self._park(notes_list=["Night fix"])
+		with patch.object(timesheet, "refresh_after_logging") as refresh:
+			closed = parked_sessions.close_parked_session(
+				item["park_id"], session_date=self._past_day(3), from_time="23:00", to_time="01:00", notes=WORK_NOTES
+			)
+		self.created_blocks.append(closed["block_name"])
+		rows = frappe.get_all(
+			"OmniTrack Work Session",
+			filters={"parent": closed["block_name"]},
+			fields=["session_date", "hours", "notes"],
+			order_by="session_date",
+		)
+		self.assertEqual([str(r.session_date) for r in rows], [self._past_day(3), self._past_day(2)])
+		self.assertEqual([r.hours for r in rows], [1.0, 1.0])
+		self.assertIn("Night fix", rows[0].notes)
+		# Task progress and the ERPNext Timesheet follow, as for any logged session
+		self.assertEqual([c.args[0].name for c in refresh.call_args_list], [closed["block_name"]])
+
+	def test_refused_close_leaves_no_empty_block(self):
+		emp = self._make_user("park-refused@example.com")
+		frappe.set_user(emp)
+		item = self._park()
+		frappe.db.savepoint("refused_close")
+		with patch.object(parked_sessions, "log_work_session", side_effect=frappe.ValidationError("refused")):
+			with self.assertRaises(frappe.ValidationError):
+				parked_sessions.close_parked_session(
+					item["park_id"], session_date=self._past_day(1), from_time="09:00", to_time="10:00", notes=WORK_NOTES
+				)
+		frappe.db.rollback(save_point="refused_close")
+		self.assertFalse(frappe.db.exists("Planned Work Block", {"employee": emp}))
+		self.assertEqual(len(parked_sessions.get_parked_sessions()), 1)
+
+	def test_tasks_are_put_on_the_block_once(self):
+		emp = self._make_user("park-tasks@example.com")
+		todos = []
+		for text in ("Finish report", "Call vendor"):
+			todos.append("todo:" + frappe.get_doc({"doctype": "ToDo", "description": text, "allocated_to": emp}).insert(ignore_permissions=True).name)
+		frappe.set_user(emp)
+		tasks = [{"ref": todos[0], "status": "Open", "subject": "Finish report"}]
+		day = self._past_day(1)
+		first = parked_sessions.close_parked_session(
+			self._park(session_tasks=tasks)["park_id"], session_date=day, from_time="09:00", to_time="10:00", notes=WORK_NOTES
+		)
+		self.created_blocks.append(first["block_name"])
+		self.assertEqual(frappe.db.count("OmniTrack Block Task", {"parent": first["block_name"]}), 1)
+
+		both = [
+			{"ref": todos[0], "status": "Completed", "subject": "Finish report"},
+			{"ref": todos[1], "status": "Open", "subject": "Call vendor"},
+		]
+		again = parked_sessions.close_parked_session(
+			self._park(session_tasks=both, block_name=first["block_name"])["park_id"],
+			session_date=day, from_time="10:00", to_time="11:00", notes=WORK_NOTES,
+		)
+		self.assertEqual(again["block_name"], first["block_name"])
+		block = frappe.get_doc("Planned Work Block", first["block_name"])
+		self.assertEqual([(t.work_item, t.status) for t in block.tasks], [(todos[0], "Completed"), (todos[1], "Open")])
+		self.assertEqual(len(block.sessions), 2)

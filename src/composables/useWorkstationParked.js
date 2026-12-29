@@ -11,13 +11,21 @@ export function useWorkstationParked(w) {
     isTracking,
     isSessionElevated,
     startTime,
-    trackerSeconds,
     trackerNotes,
     trackerProject,
-    trackerNature,
+    selectedProject,
+    selectedNature,
     trackerBlockName,
     trackerBoundBlock,
     sessionNotesList,
+    sessionTasks,
+    syncActiveSession,
+    restoreActiveSession,
+    handleRemoteSessionCleared,
+    broadcastSessionCleared,
+    cancelSyncDebounce,
+    setStoppingSession,
+    setLastLocalStop,
   } = w;
 
   const parkedSessions = ref([]);
@@ -30,47 +38,54 @@ export function useWorkstationParked(w) {
     }
   };
 
+  // The running session as the server parks it: the same fields syncActiveSession sends
+  const _currentSession = () => ({
+    is_tracking: true,
+    start_time_ms: startTime.value,
+    notes: trackerNotes.value,
+    project: selectedProject.value,
+    task_nature: selectedNature.value,
+    block_name: trackerBlockName.value,
+    notes_list: sessionNotesList.value,
+    session_tasks: sessionTasks.value,
+  });
+
+  // The person chose this session, so a stop made moments ago must not make restore refuse it.
+  // restoreActiveSession also swaps the running clock for one that counts from the new start.
   const _applyActive = (active) => {
     if (!active) return;
-    isTracking.value = true;
-    startTime.value = Number(active.start_time_ms) || Date.now();
-    trackerSeconds.value = Math.max(0, Math.floor((Date.now() - startTime.value) / 1000));
-    trackerNotes.value = active.notes || "";
-    trackerProject.value = active.project || "";
-    trackerNature.value = active.task_nature || "Work";
-    trackerBlockName.value = active.block_name || "";
+    setStoppingSession(false);
+    setLastLocalStop(0);
     trackerBoundBlock.value = null;
-    sessionNotesList.value = Array.isArray(active.notes_list) ? [...active.notes_list] : [];
+    restoreActiveSession(active);
+  };
+
+  // Clears the clock here and in other tabs; the server has already stopped the session
+  const _clearRunning = () => {
+    handleRemoteSessionCleared({ authoritative: true, silent: true });
+    isSessionElevated.value = false;
+    trackerProject.value = "";
+    trackerBoundBlock.value = null;
+    broadcastSessionCleared();
+    setLastLocalStop();
   };
 
   const parkCurrentSession = async () => {
     if (!isTracking.value) return false;
     parkedBusy.value = true;
     try {
+      cancelSyncDebounce();
       const res = await postJSON("parked_sessions.park_current_session", {
-        current_session: {
-          start_time_ms: startTime.value,
-          notes: trackerNotes.value,
-          project: trackerProject.value,
-          task_nature: trackerNature.value,
-          block_name: trackerBlockName.value,
-          notes_list: sessionNotesList.value,
-        },
+        current_session: _currentSession(),
       });
       if (res) {
         applyParkedSessions(res.parked_sessions || []);
-        isTracking.value = false;
-        isSessionElevated.value = false;
-        trackerSeconds.value = 0;
-        trackerNotes.value = "";
-        trackerProject.value = "";
-        trackerBlockName.value = "";
-        trackerBoundBlock.value = null;
-        sessionNotesList.value = [];
+        _clearRunning();
         showToast?.("Session parked — fill details & close anytime", "success");
       }
       return true;
     } catch (e) {
+      syncActiveSession(true);
       showToast?.(e?.message || "Could not park session", "danger");
       return false;
     } finally {
@@ -81,15 +96,9 @@ export function useWorkstationParked(w) {
   const parkAndStartNew = async ({ title = "Urgent Task", project = "", nature = "Work" } = {}) => {
     parkedBusy.value = true;
     try {
+      cancelSyncDebounce();
       const res = await postJSON("parked_sessions.park_and_start_session", {
-        current_session: {
-          start_time_ms: startTime.value,
-          notes: trackerNotes.value,
-          project: trackerProject.value,
-          task_nature: trackerNature.value,
-          block_name: trackerBlockName.value,
-          notes_list: sessionNotesList.value,
-        },
+        current_session: _currentSession(),
         new_title: title,
         new_project: project,
         new_nature: nature,
@@ -102,6 +111,7 @@ export function useWorkstationParked(w) {
       }
       return { ok: true };
     } catch (e) {
+      if (isTracking.value) syncActiveSession(true);
       const msg = e?.message || "Could not park session";
       return { ok: false, error: msg };
     } finally {
@@ -112,19 +122,10 @@ export function useWorkstationParked(w) {
   const resumeParkedSession = async (parkId) => {
     parkedBusy.value = true;
     try {
+      cancelSyncDebounce();
       const res = await postJSON("parked_sessions.resume_parked_session", {
         park_id: parkId,
-        current_session: isTracking.value
-          ? {
-              is_tracking: true,
-              start_time_ms: startTime.value,
-              notes: trackerNotes.value,
-              project: trackerProject.value,
-              task_nature: trackerNature.value,
-              block_name: trackerBlockName.value,
-              notes_list: sessionNotesList.value,
-            }
-          : null,
+        current_session: isTracking.value ? _currentSession() : null,
       });
       if (res) {
         applyParkedSessions(res.parked_sessions || []);
@@ -133,6 +134,7 @@ export function useWorkstationParked(w) {
       }
       return true;
     } catch (e) {
+      if (isTracking.value) syncActiveSession(true);
       showToast?.(e?.message || "Could not resume session", "danger");
       return false;
     } finally {
