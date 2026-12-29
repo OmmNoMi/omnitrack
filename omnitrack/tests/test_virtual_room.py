@@ -1,10 +1,13 @@
 # Copyright (c) 2026, OmmNoMi Automation LLP and contributors
 # For license information, please see license.txt
 
+import time
 from datetime import timedelta
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import now_datetime, nowdate
+from frappe.utils import add_days, get_datetime, get_time, getdate, now_datetime, nowdate
 from omnitrack.api import virtual_room
 
 
@@ -259,6 +262,84 @@ class TestVirtualRoom(FrappeTestCase):
 		self.assertIn(frappe.local.site, lock.name)
 		self.assertEqual(lock.timeout, 30)
 
+	def _start_huddle(self, duration_mins=15):
+		peer = self._ensure_user("huddle_peer_test@example.com", "Huddle", "Peer")
+		frappe.set_user("Administrator")
+		invite = virtual_room.send_huddle_invite(target_users=[peer], duration_mins=duration_mins, topic="Fix Check")
+		self.created_huddle_ids.append(invite["huddle_id"])
+		frappe.set_user(peer)
+		active = virtual_room.respond_huddle_invite(invite["huddle_id"], accept=True)
+		self.created_blocks.extend(active["participant_blocks"].values())
+		return peer, active
+
+	def test_failed_save_keeps_the_huddle_open_for_a_retry(self):
+		_peer, active = self._start_huddle()
+		blocks = list(active["participant_blocks"].values())
+		self.assertEqual(len(blocks), 2)
+		real, calls = virtual_room.append_session_rows, []
+
+		def fail_on_second(*args, **kwargs):
+			calls.append(1)
+			if len(calls) == 2:
+				raise frappe.ValidationError("overlap")
+			return real(*args, **kwargs)
+
+		frappe.db.savepoint("huddle_end")
+		with patch.object(virtual_room, "append_session_rows", side_effect=fail_on_second):
+			with self.assertRaises(frappe.ValidationError):
+				virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
+		frappe.db.rollback(save_point="huddle_end")
+		self.assertEqual(virtual_room._get_huddle(active["huddle_id"])["status"], "active")
+
+		with patch.object(virtual_room, "refresh_after_logging") as refresh:
+			ended = virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
+		self.assertFalse(ended.get("already_closed"))
+		for name in blocks:
+			self.assertEqual(frappe.db.count("OmniTrack Work Session", {"parent": name}), 1)
+		# Task progress and the ERPNext Timesheet follow every participant's block
+		self.assertEqual({c.args[0].name for c in refresh.call_args_list}, set(blocks))
+
+	def test_date_rule_is_checked_for_the_person_ending(self):
+		peer, active = self._start_huddle()
+		with patch.object(virtual_room, "check_timesheet_date_permission") as check:
+			virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
+		self.assertEqual([c.kwargs["user"] for c in check.call_args_list], [peer])
+
+	def test_extended_huddle_is_not_cancelled_by_the_cleanup(self):
+		_peer, active = self._start_huddle(duration_mins=15)
+		extended = virtual_room.extend_huddle(active["huddle_id"], extra_mins=60)
+		new_end = get_datetime(extended["ends_at"])
+		# Well past the first end time, still before the extended one
+		virtual_room.close_expired_huddle_blocks(now_dt=new_end - timedelta(minutes=5))
+		for name in active["participant_blocks"].values():
+			block = frappe.db.get_value("Planned Work Block", name, ["status", "end_time"], as_dict=True)
+			self.assertNotEqual(block.status, "Cancelled")
+			self.assertEqual(get_time(block.end_time), new_end.time())
+
+	def test_countdown_end_is_a_moment_not_a_wall_clock(self):
+		_peer, active = self._start_huddle(duration_mins=15)
+		self.assertLess(abs(active["ends_at_ms"] - (time.time() + 15 * 60) * 1000), 10000)
+		extended = virtual_room.extend_huddle(active["huddle_id"], extra_mins=10)
+		self.assertEqual(extended["ends_at_ms"] - active["ends_at_ms"], 10 * 60 * 1000)
+
+	def test_huddle_over_midnight_is_kept_on_both_days(self):
+		_peer, active = self._start_huddle()
+		today = getdate(nowdate())
+		yesterday = add_days(today, -1)
+		huddle = virtual_room._get_huddle(active["huddle_id"])
+		huddle["started_at"] = f"{yesterday} 23:50:00"
+		virtual_room._save_huddle(huddle)
+		for name in active["participant_blocks"].values():
+			frappe.db.set_value("Planned Work Block", name, {"work_date": yesterday, "start_time": "23:50:00"})
+		with patch.object(virtual_room, "now_datetime", return_value=get_datetime(f"{today} 00:10:00")):
+			virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
+		for name in active["participant_blocks"].values():
+			rows = frappe.get_all(
+				"OmniTrack Work Session", filters={"parent": name}, fields=["session_date", "hours"], order_by="session_date"
+			)
+			self.assertEqual([r.session_date for r in rows], [yesterday, today])
+			self.assertAlmostEqual(sum(r.hours for r in rows), 0.34, delta=0.02)
+
 	def test_concurrent_accept_creates_one_initiator_block(self):
 		import threading
 
@@ -299,6 +380,9 @@ class TestVirtualRoom(FrappeTestCase):
 		t2.join(timeout=15)
 		self.assertEqual(errors, [])
 
+		# The workers saved on their own connections: start a new read here, or this one still sees
+		# the database as it was before them
+		frappe.db.commit()
 		# Clear main thread's in-process cache so we read the Redis state written by worker threads
 		frappe.local.cache.clear()
 		huddle = virtual_room._get_huddle(hid)

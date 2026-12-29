@@ -316,6 +316,60 @@ def process_scheduled_timesheet_sync():
 	frappe.logger("omnitrack").info("Scheduled timesheet batch aggregation completed.")
 
 
+def append_session_rows(doc, base_date, from_time, to_time, hours=None, notes=None,
+						logged_via="Manual", task_nature=None):
+	"""Add one finished session to the block: one row, or one per day when it crosses midnight.
+	The caller checks who may log and saves the block. Returns the session's hours."""
+	from omnitrack.services import MidnightSplitter
+
+	task_nature = task_nature or doc.task_nature
+	if MidnightSplitter.is_overnight(from_time, to_time):
+		for row in MidnightSplitter.split_session_rows(
+			base_date=base_date,
+			from_time=from_time,
+			to_time=to_time,
+			notes=notes,
+			logged_via=logged_via,
+			task_nature=task_nature,
+		):
+			doc.append("sessions", row)
+		return hours
+
+	if not hours and from_time and to_time:
+		hours = _duration_hours(from_time, to_time)
+	hours = flt(hours)
+	if hours <= 0:
+		frappe.throw(_("Session hours must be greater than zero."))
+
+	doc.append("sessions", {
+		"session_date": base_date,
+		"from_time": from_time,
+		"to_time": to_time,
+		"hours": hours,
+		"notes": notes,
+		"logged_via": logged_via or "Manual",
+		"task_nature": task_nature,
+	})
+	return hours
+
+
+def refresh_after_logging(doc):
+	"""What follows every logged session once the block is saved: the Task's KPI progress, and the
+	ERPNext Timesheet when the sync mode is Immediate. Neither may lose the session itself."""
+	if doc.task:
+		try:
+			update_task_kpi_progress(doc.task)
+		except Exception:
+			pass
+
+	if frappe.db.exists("DocType", "Timesheet") and get_timesheet_sync_mode() == "Immediate":
+		try:
+			create_timesheet_from_work_block(doc.name)
+		except Exception:
+			# Kept on record: a Timesheet that silently never appears is lost time
+			frappe.log_error(title="OmniTrack: Timesheet sync failed", reference_doctype="Planned Work Block", reference_name=doc.name)
+
+
 @frappe.whitelist()
 def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 					 session_date=None, notes=None, logged_via="Manual",
@@ -329,38 +383,14 @@ def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 
 	base_date = session_date or doc.work_date or nowdate()
 
-	from omnitrack.services import TemporalGovernor, MidnightSplitter, PairingEngine
+	from omnitrack.services import TemporalGovernor, PairingEngine
 	# OmniTrack Users can only log timesheets for today and yesterday; earlier dates require Manager
 	TemporalGovernor.check_timesheet_date_permission(base_date, frappe.session.user)
 	_require_worked(base_date, from_time, to_time)
 
-	if MidnightSplitter.is_overnight(from_time, to_time):
-		p1, p2 = MidnightSplitter.split_session_rows(
-			base_date=base_date,
-			from_time=from_time,
-			to_time=to_time,
-			notes=notes,
-			logged_via=logged_via,
-			task_nature=doc.task_nature
-		)
-		doc.append("sessions", p1)
-		doc.append("sessions", p2)
-	else:
-		if not hours and from_time and to_time:
-			hours = _duration_hours(from_time, to_time)
-		hours = flt(hours)
-		if hours <= 0:
-			frappe.throw(_("Session hours must be greater than zero."))
-
-		doc.append("sessions", {
-			"session_date": base_date,
-			"from_time": from_time,
-			"to_time": to_time,
-			"hours": hours,
-			"notes": notes,
-			"logged_via": logged_via or "Manual",
-			"task_nature": doc.task_nature,
-		})
+	hours = append_session_rows(
+		doc, base_date, from_time, to_time, hours=hours, notes=notes, logged_via=logged_via
+	)
 
 	# Phase 2: Quantitative Deliverable Output Metrics
 	if output_metrics:
@@ -397,21 +427,7 @@ def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 		output_metrics=output_metrics
 	)
 
-	# Update Task KPI progress if linked to a Task
-	if doc.task:
-		try:
-			from omnitrack.api.tasks import update_task_kpi_progress
-			update_task_kpi_progress(doc.task)
-		except Exception:
-			pass
-
-	# Auto-create / update Timesheet connected to Project and Task if sync_mode is Immediate
-	if frappe.db.exists("DocType", "Timesheet") and get_timesheet_sync_mode() == "Immediate":
-		try:
-			create_timesheet_from_work_block(doc.name)
-		except Exception:
-			# Kept on record: a Timesheet that silently never appears is lost time
-			frappe.log_error(title="OmniTrack: Timesheet sync failed", reference_doctype="Planned Work Block", reference_name=doc.name)
+	refresh_after_logging(doc)
 
 	# Auto-post structured sprint accomplishment recap to Raven task thread
 	try:

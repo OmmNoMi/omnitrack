@@ -209,6 +209,7 @@
           :projects="projects || []"
           :tasks="tasks || []"
           :upcoming-meets="virtualRoom.upcoming_meets || []"
+          :ended-meets="virtualRoom.ended_meets || []"
           :preview-meet-link="previewMeetLink"
           :payroll-closed-through="payrollClosedThrough"
           :on-cross-file="handleCrossFile"

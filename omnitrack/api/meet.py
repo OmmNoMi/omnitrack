@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_system_timezone, getdate, now_datetime, nowdate
+from frappe.utils import flt, get_datetime, get_system_timezone, getdate, now_datetime, nowdate
+from omnitrack.api.timesheet import append_session_rows, refresh_after_logging
 from omnitrack.notifications import dispatch_block_notification
 from omnitrack.permissions import (
 	can_access_user_data,
@@ -20,6 +21,10 @@ from omnitrack.permissions import (
 
 REMINDER_SENT_PREFIX = "omnitrack:meet_reminder_sent:"
 ALLOWED_RECURRENCE = ("None", "Daily", "Weekly", "Bi-Weekly")
+# A repeating Meet makes one block per person per date, so a series stops at whichever comes first
+MAX_OCCURRENCES = 20
+MAX_REPEAT_DAYS = 60
+UPCOMING_LIMIT = 20
 ALLOWED_RSVP = ("Pending", "Accepted", "Declined", "Tentative")
 ALLOWED_CANCEL_REASONS = (
 	"Client No-Show",
@@ -237,20 +242,21 @@ def _parse_list(val):
 
 
 def _expand_occurrence_dates(base_date, recurrence, repeat_until):
+	"""The dates a Meet falls on, and whether the series was cut short of repeat_until."""
 	d0 = getdate(base_date)
 	if recurrence not in ALLOWED_RECURRENCE or recurrence == "None" or not repeat_until:
-		return [d0]
+		return [d0], False
 	until_raw = getdate(repeat_until)
 	if until_raw < d0:
 		frappe.throw(_("Repeat until date cannot be before start date."), frappe.ValidationError)
-	until = min(until_raw, d0 + timedelta(days=60))
+	until = min(until_raw, d0 + timedelta(days=MAX_REPEAT_DAYS))
 	step = 1 if recurrence == "Daily" else (7 if recurrence == "Weekly" else 14)
 	dates = []
 	cur = d0
-	while cur <= until and len(dates) < 20:
+	while cur <= until and len(dates) < MAX_OCCURRENCES:
 		dates.append(cur)
 		cur += timedelta(days=step)
-	return dates or [d0]
+	return dates, cur <= until_raw
 
 
 def _default_billing_status(project):
@@ -287,7 +293,7 @@ def schedule_meet(
 	agenda="",
 	meet_url=None,
 	dial_in=None,
-	timezone="Asia/Kolkata",
+	timezone=None,
 	recurrence="None",
 	repeat_until=None,
 ):
@@ -295,16 +301,14 @@ def schedule_meet(
 	with external client contacts recorded in meet_participants without fabricating blocks for them."""
 	organizer = _require_team_user()
 
-	tz_name = (timezone or "Asia/Kolkata").strip()
+	site_tz_name = get_system_timezone()
+	tz_name = (timezone or site_tz_name).strip()
 	try:
 		src_tz = ZoneInfo(tz_name)
 	except (ZoneInfoNotFoundError, Exception):
 		frappe.throw(_("Invalid timezone: {0}").format(tz_name), frappe.ValidationError)
 
-	try:
-		site_tz = ZoneInfo(get_system_timezone() or "Asia/Kolkata")
-	except Exception:
-		site_tz = ZoneInfo("Asia/Kolkata")
+	site_tz = ZoneInfo(site_tz_name)
 
 	rec = (recurrence or "None").strip()
 	if rec not in ALLOWED_RECURRENCE:
@@ -359,8 +363,12 @@ def schedule_meet(
 			frappe.throw(_("Participant {0} is disabled or not a team user.").format(u), frappe.ValidationError)
 		if is_project_client(u) or u == "Guest":
 			frappe.throw(_("External client user {0} should be added as a contact, not a team block.").format(u), frappe.ValidationError)
-		if u != organizer and clean_project and not frappe.has_permission("Project", "read", clean_project, user=u):
-			if not can_access_user_data(u, organizer):
+		# A Meet goes onto the invitee's own plan: the project must be shared, or the organiser must have
+		# access to that person (the same rule as a huddle invite)
+		if u != organizer and not can_access_user_data(u, organizer):
+			if not clean_project:
+				frappe.throw(_("Not authorized to schedule a Meet for {0}.").format(u), frappe.PermissionError)
+			if not frappe.has_permission("Project", "read", clean_project, user=u):
 				frappe.throw(_("Participant {0} does not have access to project {1}.").format(u, clean_project), frappe.PermissionError)
 
 	raw_contacts = _parse_list(external_contacts)
@@ -383,7 +391,7 @@ def schedule_meet(
 		elif dname:
 			ext_rows.append({"contact": None, "display_name": dname})
 
-	occ_dates = _expand_occurrence_dates(w_date, rec, repeat_until)
+	occ_dates, cut_short = _expand_occurrence_dates(w_date, rec, repeat_until)
 	site_slots = []
 	for occ_d in occ_dates:
 		site_d, site_s, site_e = _to_site_slot(occ_d, s_time, dur_secs, src_tz, site_tz)
@@ -464,6 +472,10 @@ def schedule_meet(
 		"blocks": created_blocks,
 		"link_info": link_info,
 		"occurrence_count": len(occ_dates),
+		"last_date": str(occ_dates[-1]),
+		"cut_short": cut_short,
+		"max_occurrences": MAX_OCCURRENCES,
+		"max_repeat_days": MAX_REPEAT_DAYS,
 	}
 
 
@@ -543,9 +555,10 @@ def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=
 	if et <= st:
 		et += timedelta(days=1)
 	hours = max(0.02, round((et - st).total_seconds() / 3600.0, 2))
+	overnight = et.date() > st.date()
 
 	requested = set(_parse_list(target_users))
-	updated = []
+	filed = []
 	for row in source_block.meet_participants or []:
 		if not row.user or row.user == caller or not row.linked_block:
 			continue
@@ -563,7 +576,9 @@ def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=
 
 		target_date_str = str(t_block.work_date)
 		dup = any(
-			str(s.session_date) == target_date_str and str(s.from_time)[:8] == f_time and str(s.to_time)[:8] == t_time
+			str(s.session_date) == target_date_str and str(s.from_time).zfill(8)[:8] == f_time
+			# an overnight session is kept as one row per day, so its first row ends at midnight
+			and (overnight or str(s.to_time).zfill(8)[:8] == t_time)
 			for s in (t_block.sessions or [])
 		)
 		if dup:
@@ -571,39 +586,52 @@ def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=
 
 		if not (t_block.deliverable_notes or "").strip() or (t_block.deliverable_notes or "").startswith("Scheduled Meet:"):
 			t_block.deliverable_notes = clean_notes
+			# The write-up replaces a placeholder, not a plan; which days may be logged is checked above
+			t_block.flags.ignore_past_block_lock = True
 		t_block.approval_status = "Pending Approval"
 		t_block.approved_by = None
-		t_block.append("sessions", {
-			"session_date": target_date_str,
-			"from_time": f_time,
-			"to_time": t_time,
-			"hours": hours,
-			"logged_via": "Manual",
-			"task_nature": "Work",
-			"notes": clean_notes,
-		})
+		append_session_rows(
+			t_block, target_date_str, f_time, t_time, hours=hours, notes=clean_notes, task_nature="Work"
+		)
 		t_block.save(ignore_permissions=True)
-		updated.append(t_block.name)
+		filed.append(t_block)
 
-	return {"ok": True, "updated_blocks": updated, "hours": hours}
+	for t_block in filed:
+		refresh_after_logging(t_block)
+
+	return {"ok": True, "updated_blocks": [b.name for b in filed], "hours": hours}
 
 
-def get_upcoming_meets_for_user(user):
+def _slot_datetimes(row):
+	"""(start, end) of a block's slot, the end on the next day when it runs past midnight."""
+	start_dt = get_datetime(f"{row['work_date']} {row.get('start_time') or '00:00:00'}")
+	end_dt = get_datetime(f"{row['work_date']} {row.get('end_time') or '23:59:59'}")
+	if end_dt <= start_dt:
+		end_dt += timedelta(days=1)
+	return start_dt, end_dt
+
+
+def get_meets_for_user(user):
+	"""The user's running and coming Meets, and those that ended since yesterday.
+
+	Time can be cross-filed only once a Meet is over, so the ended ones stay available."""
 	if not user or user == "Guest" or is_project_client(user):
-		return []
+		return {"upcoming_meets": [], "ended_meets": []}
 	now_dt = now_datetime()
-	today = now_dt.strftime("%Y-%m-%d")
+	# From yesterday: a Meet that began before midnight may still be running
+	since = (now_dt - timedelta(days=1)).strftime("%Y-%m-%d")
 	rows = frappe.get_all(
 		"Planned Work Block",
 		filters={
 			"employee": user,
-			"work_date": [">=", today],
-			"status": ["in", ["Planned", "In Progress"]],
+			"work_date": [">=", since],
+			"status": ["!=", "Cancelled"],
 			"meet_series_id": ["is", "set"],
 		},
 		fields=[
 			"name",
 			"owner",
+			"status",
 			"work_date",
 			"start_time",
 			"end_time",
@@ -618,10 +646,19 @@ def get_upcoming_meets_for_user(user):
 			"billing_status",
 		],
 		order_by="work_date asc, start_time asc",
-		limit=20,
 	)
+	# Limited only after the ended ones are gone, or a busy morning would hide the afternoon's Meets
+	upcoming, ended = [], []
+	for r in rows:
+		if _slot_datetimes(r)[1] <= now_dt:
+			ended.append(r)
+		elif r["status"] in ("Planned", "In Progress"):
+			upcoming.append(r)
+	upcoming = upcoming[:UPCOMING_LIMIT]
+	ended = ended[::-1][:UPCOMING_LIMIT]
+	rows = upcoming + ended
 	if not rows:
-		return []
+		return {"upcoming_meets": [], "ended_meets": []}
 
 	block_names = [r["name"] for r in rows]
 	all_parts = frappe.get_all(
@@ -636,18 +673,7 @@ def get_upcoming_meets_for_user(user):
 
 	out = []
 	for r in rows:
-		st_str = str(r.get("start_time") or "00:00:00").strip().zfill(8)[:8]
-		et_str = str(r.get("end_time") or "23:59:59").strip().zfill(8)[:8]
-		try:
-			start_dt = datetime.strptime(f"{r['work_date']} {st_str}", "%Y-%m-%d %H:%M:%S")
-			end_dt = datetime.strptime(f"{r['work_date']} {et_str}", "%Y-%m-%d %H:%M:%S")
-			if end_dt <= start_dt:
-				end_dt += timedelta(days=1)
-			if end_dt <= now_dt:
-				continue
-			has_started = start_dt <= now_dt
-		except ValueError:
-			has_started = False
+		start_dt, end_dt = _slot_datetimes(r)
 
 		my_rsvp = "Accepted"
 		participants = []
@@ -665,8 +691,8 @@ def get_upcoming_meets_for_user(user):
 			"name": r["name"],
 			"title": (r["work_item_label"] or "").replace("Meet: ", "", 1),
 			"work_date": str(r["work_date"]),
-			"start_time": st_str[:5],
-			"end_time": et_str[:5],
+			"start_time": start_dt.strftime("%H:%M"),
+			"end_time": end_dt.strftime("%H:%M"),
 			"project": r["project"] or "",
 			"task": r["task"] or "",
 			"meet_join_url": safe_url,
@@ -674,14 +700,15 @@ def get_upcoming_meets_for_user(user):
 			"meet_url_source": r["meet_url_source"] or "",
 			"provider": detect_meet_provider(safe_url),
 			"meet_agenda": r["meet_agenda"] or "",
-			"meet_timezone": r["meet_timezone"] or "Asia/Kolkata",
+			"meet_timezone": r["meet_timezone"] or get_system_timezone(),
 			"billing_status": r["billing_status"] or "Non-Billable",
 			"my_rsvp": my_rsvp,
 			"is_organizer": r.get("owner") == user,
-			"has_started": has_started,
+			"has_started": start_dt <= now_dt,
+			"has_ended": end_dt <= now_dt,
 			"participants": participants,
 		})
-	return out
+	return {"upcoming_meets": out[: len(upcoming)], "ended_meets": out[len(upcoming) :]}
 
 
 def send_upcoming_meet_reminders(test_now=None):
@@ -689,17 +716,18 @@ def send_upcoming_meet_reminders(test_now=None):
 	cfg = get_meet_settings()
 	lead_mins = cfg["reminder_lead_mins"]
 	now_dt = test_now or now_datetime()
-	today = now_dt.strftime("%Y-%m-%d")
+	# Just before midnight the Meets about to start are on tomorrow's date
+	days = sorted({now_dt.strftime("%Y-%m-%d"), (now_dt + timedelta(minutes=lead_mins)).strftime("%Y-%m-%d")})
 
 	blocks = frappe.get_all(
 		"Planned Work Block",
 		filters={
-			"work_date": today,
+			"work_date": ["in", days],
 			"status": "Planned",
 			"meet_series_id": ["is", "set"],
 		},
 		fields=["name", "employee", "work_date", "start_time", "work_item_label", "meet_join_url"],
-		limit=100,
+		order_by="work_date asc, start_time asc",
 	)
 	sent = 0
 	for b in blocks:

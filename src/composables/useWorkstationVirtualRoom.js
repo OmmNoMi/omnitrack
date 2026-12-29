@@ -23,6 +23,7 @@ export function useWorkstationVirtualRoom(w) {
     personal_meet_url: "",
     personal_meet_dial_in: "",
     upcoming_meets: [],
+    ended_meets: [],
   });
 
   const huddleRemainingSeconds = ref(0);
@@ -50,9 +51,9 @@ export function useWorkstationVirtualRoom(w) {
   };
 
   const computeRemaining = (huddle) => {
-    if (!huddle || !huddle.ends_at) return 0;
-    const endMs = new Date(String(huddle.ends_at).replace(" ", "T")).getTime();
-    if (Number.isNaN(endMs)) return 0;
+    // ends_at is site time; ends_at_ms is the same moment in every browser's timezone
+    const endMs = Number(huddle?.ends_at_ms);
+    if (!endMs) return 0;
     return Math.max(0, Math.floor((endMs - Date.now()) / 1000));
   };
 
@@ -224,6 +225,7 @@ export function useWorkstationVirtualRoom(w) {
       warnedTwoMin = false;
       virtualRoom.value = { ...virtualRoom.value, active_huddle: huddle };
       syncCountdown();
+      if (fetchWorkstationData) fetchWorkstationData();
     });
     window.frappe.realtime.on("omnitrack_huddle_ended", () => {
       virtualRoom.value = { ...virtualRoom.value, active_huddle: null };
@@ -234,6 +236,7 @@ export function useWorkstationVirtualRoom(w) {
 
   const applyVirtualRoomPayload = (payload) => {
     if (!payload) return;
+    const before = virtualRoom.value.active_huddle;
     virtualRoom.value = {
       room_name: payload.room_name || "Team Meet",
       room_url: payload.room_url || "",
@@ -249,7 +252,14 @@ export function useWorkstationVirtualRoom(w) {
       personal_meet_url: payload.personal_meet_url || "",
       personal_meet_dial_in: payload.personal_meet_dial_in || "",
       upcoming_meets: Array.isArray(payload.upcoming_meets) ? payload.upcoming_meets : [],
+      ended_meets: Array.isArray(payload.ended_meets) ? payload.ended_meets : [],
     };
+    const now = virtualRoom.value.active_huddle;
+    // The poll also has to do what the live events do, for when they don't arrive
+    if (now) pendingSentHuddle.value = null;
+    if (before && (before.huddle_id !== now?.huddle_id || before.ends_at_ms !== now?.ends_at_ms)) {
+      fetchWorkstationData?.();
+    }
     bindRealtime();
     startHeartbeat();
     syncCountdown();
@@ -392,6 +402,7 @@ export function useWorkstationVirtualRoom(w) {
         virtualRoom.value = { ...virtualRoom.value, active_huddle: updated };
         syncCountdown();
         showToast?.(`Huddle extended +${extraMins}m`, "success");
+        if (fetchWorkstationData) await fetchWorkstationData();
       }
     } catch (e) {
       showToast?.(e?.message || "Could not extend huddle", "danger");

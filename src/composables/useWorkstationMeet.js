@@ -40,7 +40,15 @@ export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoo
       await refreshVirtualRoom();
       if (fetchWorkstationData) await fetchWorkstationData();
       const count = res?.occurrence_count || 1;
-      showToast?.(`Meet scheduled (${count} session${count > 1 ? "s" : ""})`, "success");
+      if (res?.cut_short) {
+        showToast?.(
+          `Meet scheduled ${count} times, up to ${res.last_date}. A series stops at ${res.max_occurrences} Meets or ${res.max_repeat_days} days, so schedule the later dates separately.`,
+          "warning",
+          { duration: 9000 },
+        );
+      } else {
+        showToast?.(`Meet scheduled (${count} session${count > 1 ? "s" : ""})`, "success");
+      }
       return res;
     } catch (e) {
       showToast?.(e?.message || "Could not schedule Meet", "danger");

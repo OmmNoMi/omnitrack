@@ -194,7 +194,8 @@ class TestMeet(FrappeTestCase):
 		self.assertEqual(res["source_label"], "No Meet link configured")
 
 	def test_schedule_meet_recurrence_and_external_contacts(self):
-		u1 = self._ensure_user("meet_sched_u1@example.com", "Sched", "One")
+		# Without a shared project, only someone with access to the invitee can plan their time
+		u1 = self._ensure_user("meet_sched_u1@example.com", "Sched", "One", roles=["OmniTrack Manager", "OmniTrack User"])
 		u2 = self._ensure_user("meet_sched_u2@example.com", "Sched", "Two")
 		contact = frappe.get_doc({
 			"doctype": "Contact",
@@ -243,20 +244,20 @@ class TestMeet(FrappeTestCase):
 		u2 = self._ensure_user("meet_cf_u2@example.com", "Cf", "Two")
 		target_day = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")
 
-		frappe.set_user(u1)
+		frappe.set_user(mgr)
 		res = meet.schedule_meet(
 			title="Design Review",
 			work_date=target_day,
 			start_time="14:00",
 			duration_mins=45,
-			participants=[u2],
+			participants=[u1, u2],
 			meet_url="https://meet.google.com/design-rev",
 		)
 		for b in res["blocks"]:
 			self.created_blocks.append(b)
 
-		u1_block = res["blocks"][0]
-		u2_block = res["blocks"][1]
+		block_of = {frappe.db.get_value("Planned Work Block", b, "employee"): b for b in res["blocks"]}
+		u1_block, u2_block = block_of[u1], block_of[u2]
 
 		# u2 can RSVP Accepted, and Declined cancels u2's own block with valid cancel_reason while keeping u1's Planned
 		frappe.set_user(u2)
@@ -309,7 +310,7 @@ class TestMeet(FrappeTestCase):
 			meet.cross_file_meet_session(u1_block, "15:00", "15:30", "Reopen approved", target_users=[u2])
 
 	def test_decline_then_accept_and_organizer_cannot_decline(self):
-		u1 = self._ensure_user("meet_da_u1@example.com", "Da", "One")
+		u1 = self._ensure_user("meet_da_u1@example.com", "Da", "One", roles=["OmniTrack Manager", "OmniTrack User"])
 		u2 = self._ensure_user("meet_da_u2@example.com", "Da", "Two")
 		target_day = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")
 
@@ -407,6 +408,10 @@ class TestMeet(FrappeTestCase):
 		for b in res["blocks"]:
 			self.created_blocks.append(b)
 		self.assertEqual(res["occurrence_count"], 20)
+		# and says so, with the last date it reached
+		self.assertTrue(res["cut_short"])
+		last = frappe.db.get_value("Planned Work Block", res["blocks"][-1], "work_date")
+		self.assertIn(res["last_date"], (str(last), str(last - timedelta(days=1))))
 		first_doc = frappe.get_doc("Planned Work Block", res["blocks"][0])
 		# Stored in site timezone (not literal 10:00:00 NY time)
 		self.assertNotEqual(str(first_doc.start_time)[:5], "10:00")
@@ -452,3 +457,115 @@ class TestMeet(FrappeTestCase):
 			# Our block should not be notified twice
 			notified_blocks = [c.kwargs.get("block_name") for c in mock_notify.call_args_list]
 			self.assertNotIn(bname, notified_blocks)
+
+	def test_series_says_when_it_stops_early(self):
+		day = datetime(2027, 1, 4).date()
+		for rec, days, cut in (
+			("Daily", 19, False),
+			("Daily", 20, True),
+			("Weekly", 56, False),
+			("Weekly", 70, True),
+		):
+			dates, cut_short = meet._expand_occurrence_dates(day, rec, day + timedelta(days=days))
+			self.assertEqual(cut_short, cut, (rec, days, len(dates)))
+		self.assertEqual(meet._expand_occurrence_dates(day, None, None), ([day], False))
+
+	def test_cannot_plan_a_colleagues_time_without_a_shared_project(self):
+		u1 = self._ensure_user("meet_peer_u1@example.com", "Peer", "One")
+		u2 = self._ensure_user("meet_peer_u2@example.com", "Peer", "Two")
+		day = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")
+		frappe.set_user(u1)
+		with self.assertRaises(frappe.PermissionError):
+			meet.schedule_meet(title="Surprise", work_date=day, start_time="10:00", duration_mins=30, participants=[u2])
+		self.assertFalse(frappe.db.exists("Planned Work Block", {"employee": u2}))
+
+	def _meet_block(self, user, day, start, end, title="Slot"):
+		block = frappe.get_doc({
+			"doctype": "Planned Work Block",
+			"employee": user,
+			"work_date": day,
+			"start_time": start,
+			"end_time": end,
+			"task_nature": "Work",
+			"work_item_label": title,
+			"meet_join_url": "https://meet.google.com/abc-defg-hij",
+			"meet_series_id": frappe.generate_hash(length=10),
+			"meet_participants": [{"user": user, "rsvp_status": "Accepted"}],
+		})
+		block.flags.ignore_past_block_lock = True
+		block.insert(ignore_permissions=True)
+		self.created_blocks.append(block.name)
+		return block.name
+
+	def test_ended_meets_do_not_crowd_out_the_next_one(self):
+		u1 = self._ensure_user("meet_up_u1@example.com", "Up", "One")
+		day = (now_datetime() + timedelta(days=1)).date()
+		for i in range(meet.UPCOMING_LIMIT + 1):
+			self._meet_block(u1, day, f"08:{i:02d}:00", f"08:{i + 1:02d}:00")
+		running = self._meet_block(u1, day - timedelta(days=1), "23:30:00", "12:30:00", "Runs past midnight")
+		upcoming = self._meet_block(u1, day, "15:00:00", "15:30:00", "Afternoon")
+		with patch.object(meet, "now_datetime", return_value=datetime.combine(day, time(12, 0))):
+			meets = meet.get_meets_for_user(u1)
+		self.assertEqual(
+			[(r["name"], r["has_started"]) for r in meets["upcoming_meets"]], [(running, True), (upcoming, False)]
+		)
+		self.assertEqual(len(meets["ended_meets"]), meet.UPCOMING_LIMIT)
+
+	def test_an_ended_meet_is_still_offered_for_cross_filing(self):
+		mgr = self._ensure_user("meet_cf_mgr@example.com", "Cf", "Mgr", roles=["OmniTrack Manager", "OmniTrack User"])
+		u1 = self._ensure_user("meet_cf_u1@example.com", "Cf", "One")
+		day = (now_datetime() - timedelta(days=1)).date()
+		theirs = self._meet_block(u1, day, "10:00:00", "10:30:00")
+		mine = self._meet_block(mgr, day, "10:00:00", "10:30:00")
+		doc = frappe.get_doc("Planned Work Block", mine)
+		doc.append("meet_participants", {"user": u1, "rsvp_status": "Accepted", "linked_block": theirs})
+		doc.flags.ignore_past_block_lock = True
+		doc.save(ignore_permissions=True)
+		# Logging their own time must not take the Meet away from the organiser
+		frappe.db.set_value("Planned Work Block", mine, "status", "Completed")
+		frappe.set_user(mgr)
+		# As the screen does it: take the Meet from the list, file its own times
+		row = next(r for r in meet.get_meets_for_user(mgr)["ended_meets"] if r["name"] == mine)
+		self.assertTrue(row["has_ended"])
+		with patch.object(meet, "refresh_after_logging"):
+			res = meet.cross_file_meet_session(
+				mine, row["start_time"], row["end_time"], "Agreed the plan", target_users=[u1]
+			)
+		self.assertEqual(res["updated_blocks"], [theirs])
+		self.assertEqual(frappe.db.get_value("Planned Work Block", theirs, "approval_status"), "Pending Approval")
+
+	def test_reminder_reaches_a_meet_just_after_midnight(self):
+		u1 = self._ensure_user("meet_mid_u1@example.com", "Mid", "One")
+		day = (now_datetime() + timedelta(days=2)).date()
+		block = self._meet_block(u1, day, "00:03:00", "00:30:00")
+		before = datetime.combine(day - timedelta(days=1), time(23, 58))
+		frappe.cache().delete_value(f"{meet.REMINDER_SENT_PREFIX}{block}")
+		with patch.object(meet, "dispatch_block_notification") as notify:
+			meet.send_upcoming_meet_reminders(test_now=before)
+		self.assertIn(block, [c.kwargs["block_name"] for c in notify.call_args_list])
+
+	def test_cross_filed_overnight_meet_is_kept_on_both_days(self):
+		mgr = self._ensure_user("meet_nt_mgr@example.com", "Nt", "Mgr", roles=["OmniTrack Manager", "OmniTrack User"])
+		u1 = self._ensure_user("meet_nt_u1@example.com", "Nt", "One")
+		day = (now_datetime() - timedelta(days=3)).date()
+		block = self._meet_block(u1, day, "23:30:00", "00:30:00")
+		frappe.db.set_value("OmniTrack Meet Participant", {"parent": block, "user": u1}, "linked_block", block)
+		frappe.set_user(mgr)
+		with patch.object(meet, "refresh_after_logging") as refresh:
+			meet.cross_file_meet_session(block, "23:30", "00:30", "Night release call", target_users=[u1])
+			# Filing it twice must not log it twice
+			with self.assertRaises(frappe.ValidationError):
+				meet.cross_file_meet_session(block, "23:30", "00:30", "Night release call", target_users=[u1])
+		rows = frappe.get_all(
+			"OmniTrack Work Session", filters={"parent": block}, fields=["session_date", "hours"], order_by="session_date"
+		)
+		self.assertEqual([(r.session_date, r.hours) for r in rows], [(day, 0.5), (day + timedelta(days=1), 0.5)])
+		self.assertEqual(refresh.call_count, 1)
+
+	def test_timezone_defaults_to_the_sites(self):
+		day = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")
+		with patch.object(meet, "get_system_timezone", return_value="America/New_York"):
+			res = meet.schedule_meet(title="Site time", work_date=day, start_time="10:00", duration_mins=30)
+		self.created_blocks.extend(res["blocks"])
+		block = frappe.get_doc("Planned Work Block", res["blocks"][0])
+		self.assertEqual((str(block.start_time), block.meet_timezone), ("10:00:00", "America/New_York"))

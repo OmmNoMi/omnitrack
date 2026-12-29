@@ -144,7 +144,7 @@
         No upcoming scheduled Meets. Switch to <strong>Schedule</strong> to book one.
       </div>
       <div
-        v-for="m in upcomingMeets"
+        v-for="m in [...upcomingMeets, ...endedMeets]"
         :key="m.name"
         class="rounded-xl p-3 border space-y-2"
         :class="isDarkMode ? 'bg-[#18191C] border-gray-800' : 'bg-gray-50 border-gray-200'"
@@ -164,7 +164,7 @@
             </p>
           </div>
           <a
-            v-if="m.meet_join_url"
+            v-if="m.meet_join_url && !m.has_ended"
             :href="m.meet_join_url"
             target="_blank"
             rel="noopener noreferrer"
@@ -173,12 +173,12 @@
             Join
           </a>
           <span v-else class="text-[11px] px-2 py-0.5 rounded bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 shrink-0">
-            No link
+            {{ m.has_ended ? "Ended" : "No link" }}
           </span>
         </div>
 
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div v-if="!m.is_organizer" class="flex items-center gap-1">
+          <div v-if="!m.is_organizer && !m.has_ended" class="flex items-center gap-1">
             <Button
               v-for="st in ['Accepted', 'Tentative', 'Declined']"
               :key="st"
@@ -194,10 +194,10 @@
             </Button>
           </div>
           <span v-else class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-800 dark:text-blue-200">
-            Organiser
+            {{ m.is_organizer ? "Organiser" : `RSVP: ${m.my_rsvp}` }}
           </span>
           <Button
-            v-if="teammates.length > 0 && m.has_started"
+            v-if="teammates.length > 0 && m.has_ended"
             variant="ghost"
             size="sm"
             icon-left="share-2"
@@ -259,6 +259,7 @@ export default {
     projects: { type: Array, default: () => [] },
     tasks: { type: Array, default: () => [] },
     upcomingMeets: { type: Array, default: () => [] },
+    endedMeets: { type: Array, default: () => [] },
     previewMeetLink: { type: Function, required: true },
     payrollClosedThrough: { type: String, default: null },
     onCrossFile: { type: Function, default: null },

@@ -4,10 +4,12 @@
 import json
 import uuid
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_datetime, now_datetime, nowdate
+from frappe.utils import flt, get_datetime, get_system_timezone, now_datetime, nowdate
+from omnitrack.api.timesheet import append_session_rows, refresh_after_logging
 from omnitrack.permissions import can_access_user_data, check_timesheet_date_permission, is_project_client
 
 PRESENCE_HASH_KEY = "omnitrack:virtual_room:participants_hash"
@@ -94,7 +96,14 @@ def _get_huddle(huddle_id):
 		return None
 
 
+def _site_epoch_ms(site_dt):
+	"""A site-time moment as epoch milliseconds, so a browser in any timezone counts to the same end."""
+	return int(get_datetime(site_dt).replace(tzinfo=ZoneInfo(get_system_timezone())).timestamp() * 1000)
+
+
 def _save_huddle(huddle):
+	if huddle.get("ends_at"):
+		huddle["ends_at_ms"] = _site_epoch_ms(huddle["ends_at"])
 	frappe.cache().set_value(
 		f"{HUDDLE_KEY_PREFIX}{huddle['huddle_id']}",
 		json.dumps(huddle),
@@ -122,7 +131,7 @@ def get_virtual_room_payload(user=None):
 	user = user or frappe.session.user
 	if user == "Guest" or is_project_client(user):
 		return None
-	from omnitrack.api.meet import _safe_display_url, detect_meet_provider, get_meet_settings, get_upcoming_meets_for_user
+	from omnitrack.api.meet import _safe_display_url, detect_meet_provider, get_meet_settings, get_meets_for_user
 
 	cfg = get_meet_settings()
 	participants = _load_participants()
@@ -139,7 +148,7 @@ def get_virtual_room_payload(user=None):
 		"preset_durations": cfg["preset_durations"],
 		"personal_meet_url": _safe_display_url(frappe.db.get_default("omnitrack_personal_meet_url", parent=user) or ""),
 		"personal_meet_dial_in": frappe.db.get_default("omnitrack_personal_meet_dial_in", parent=user) or "",
-		"upcoming_meets": get_upcoming_meets_for_user(user),
+		**get_meets_for_user(user),
 	}
 
 
@@ -408,6 +417,14 @@ def respond_huddle_invite(huddle_id, accept=True):
 		return huddle
 
 
+def _huddle_blocks(huddle):
+	"""Every participant's Planned Work Block that still exists."""
+	names = list(dict.fromkeys((huddle.get("participant_blocks") or {}).values()))
+	if not names and huddle.get("block_name"):
+		names = [huddle["block_name"]]
+	return [frappe.get_doc("Planned Work Block", n) for n in names if n and frappe.db.exists("Planned Work Block", n)]
+
+
 @frappe.whitelist()
 def extend_huddle(huddle_id, extra_mins=10):
 	user = frappe.session.user
@@ -424,6 +441,10 @@ def extend_huddle(huddle_id, extra_mins=10):
 		new_end = base_end + timedelta(minutes=mins)
 		huddle["ends_at"] = new_end.strftime("%Y-%m-%d %H:%M:%S")
 		huddle["duration_mins"] = int(huddle["duration_mins"]) + mins
+		# The blocks move too: the cleanup reads their end time and would cancel a huddle still running
+		for block in _huddle_blocks(huddle):
+			block.end_time = new_end.strftime("%H:%M:%S")
+			block.save(ignore_permissions=True)
 		_save_huddle(huddle)
 
 		for participant in allowed:
@@ -461,27 +482,13 @@ def end_huddle(huddle_id, save_timesheet=True):
 			actual_hours = 0.02
 
 		should_save = str(save_timesheet).lower() in ("1", "true", "yes") if not isinstance(save_timesheet, bool) else save_timesheet
-		block_names = list(dict.fromkeys((huddle.get("participant_blocks") or {}).values()))
-		if not block_names and huddle.get("block_name"):
-			block_names = [huddle["block_name"]]
+		session_date = started_dt.strftime("%Y-%m-%d")
+		if should_save:
+			check_timesheet_date_permission(session_date, user=user)
 
-		loaded_blocks = []
-		for bname in block_names:
-			if not bname or not frappe.db.exists("Planned Work Block", bname):
-				continue
-			block = frappe.get_doc("Planned Work Block", bname)
-			if should_save:
-				check_timesheet_date_permission(block.work_date, user=block.employee)
-			loaded_blocks.append(block)
-
-		# Flip status to ended BEFORE writing any sessions to guarantee idempotency
-		huddle["status"] = "ended"
-		huddle["ended_at"] = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-		huddle["actual_hours"] = actual_hours
-		_save_huddle(huddle)
-
+		logged_blocks = []
 		session_marker = f"[huddle:{huddle_id}]"
-		for block in loaded_blocks:
+		for block in _huddle_blocks(huddle):
 			if not should_save:
 				block.status = "Cancelled"
 				block.save(ignore_permissions=True)
@@ -494,16 +501,29 @@ def end_huddle(huddle_id, save_timesheet=True):
 			block.end_time = now_dt.strftime("%H:%M:%S")
 			block.duration_hours = actual_hours
 			block.status = "Completed"
-			block.append("sessions", {
-				"session_date": str(block.work_date),
-				"from_time": started_dt.strftime("%H:%M:%S"),
-				"to_time": now_dt.strftime("%H:%M:%S"),
-				"hours": actual_hours,
-				"logged_via": "Stopwatch",
-				"task_nature": "Work",
-				"notes": f"Huddle ({huddle.get('topic', 'Team Huddle')}) {session_marker}",
-			})
+			append_session_rows(
+				block,
+				session_date,
+				started_dt.strftime("%H:%M:%S"),
+				now_dt.strftime("%H:%M:%S"),
+				hours=actual_hours,
+				notes=f"Huddle ({huddle.get('topic', 'Team Huddle')}) {session_marker}",
+				logged_via="Stopwatch",
+				task_nature="Work",
+			)
 			block.save(ignore_permissions=True)
+			logged_blocks.append(block)
+
+		# Ended only once every block is saved. A failed save rolls the database back but not Redis,
+		# so marking it first would turn the retry into "already closed" and lose everyone's time.
+		# The marker in the notes is what stops a retry from logging the same huddle twice.
+		huddle["status"] = "ended"
+		huddle["ended_at"] = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+		huddle["actual_hours"] = actual_hours
+		_save_huddle(huddle)
+
+		for block in logged_blocks:
+			refresh_after_logging(block)
 
 		for participant in ({huddle["initiator"], *(huddle.get("accepted_users") or []), *(huddle.get("target_users") or [])}):
 			frappe.cache().delete_value(f"{USER_HUDDLE_PREFIX}{participant}")
