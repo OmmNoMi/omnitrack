@@ -1,12 +1,15 @@
 # Copyright (c) 2026, OmmNoMi Automation LLP and contributors
 # For license information, please see license.txt
 
-from datetime import datetime, timedelta
 import math
+from datetime import datetime, timedelta
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import getdate, nowdate
-from omnitrack.api import streak
+from frappe.utils import get_system_timezone, getdate, now_datetime, nowdate
+from omnitrack.api import streak, workstation
 
 
 class TestNomiStreak(FrappeTestCase):
@@ -142,10 +145,11 @@ class TestNomiStreak(FrappeTestCase):
 	def test_active_stopwatch_counts_towards_today(self):
 		emp = self._make_user("streak-live@example.com")
 		frappe.set_user(emp)
-		now_ms = datetime.now().timestamp() * 1000.0
+		site_tz = ZoneInfo(get_system_timezone())
+		now_ms = now_datetime().replace(tzinfo=site_tz).timestamp() * 1000.0
 		# Running for 2 hours today (or since midnight if near midnight)
 		today = getdate(nowdate())
-		today_start_ms = datetime.combine(today, datetime.min.time()).timestamp() * 1000.0
+		today_start_ms = datetime.combine(today, datetime.min.time(), tzinfo=site_tz).timestamp() * 1000.0
 		elapsed_target_ms = min(2 * 3600 * 1000.0, max(600 * 1000.0, (now_ms - today_start_ms) * 0.8))
 		frappe.cache.hset(
 			"omnitrack:active_session",
@@ -154,6 +158,62 @@ class TestNomiStreak(FrappeTestCase):
 		)
 		res = streak.get_nomi_streak(user=emp)
 		self.assertGreater(res["today_hours"], 0.1)
+
+	def test_running_session_is_counted_from_the_sites_midnight(self):
+		"""The server may sit in another timezone than the site; the day is the site's."""
+		emp = self._make_user("streak-tz@example.com")
+		for tz in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):
+			now = datetime(2026, 12, 9, 1, 0, 0)
+			with (
+				patch.object(streak, "get_system_timezone", return_value=tz),
+				patch.object(streak, "now_datetime", return_value=now),
+			):
+				# Began at 23:00 the evening before: one hour of it is today's
+				start = (now - timedelta(hours=2)).replace(tzinfo=ZoneInfo(tz)).timestamp() * 1000.0
+				frappe.cache.hset(
+					"omnitrack:active_session", emp, {"startTime": start, "selectedNature": "Work", "status": "active"}
+				)
+				self.assertAlmostEqual(streak._active_session_hours_today(emp, now.date()), 1.0, places=2)
+
+	def test_a_failing_streak_does_not_take_the_workstation_down(self):
+		with patch.object(streak, "get_nomi_streak_for_user", side_effect=RuntimeError("boom")):
+			data = workstation.get_workstation_data()
+		self.assertIsNone(data["nomi_streak"])
+		self.assertIn("work_blocks", data)
+
+	def test_leave_and_holiday_changes_refresh_the_streak(self):
+		emp = self._make_user("streak-leave@example.com")
+		other = self._make_user("streak-other@example.com")
+
+		def fill():
+			for u in (emp, other):
+				streak.get_nomi_streak_for_user(user=u)
+			self.assertEqual((cached(emp), cached(other)), (True, True))
+
+		def cached(u):
+			return any(u in frappe.safe_decode(k) for k in frappe.cache.get_keys("omnitrack:nomi_streak_base:"))
+
+		fill()
+		leave = frappe._dict(employee="HR-EMP-TEST")
+		with patch.object(streak.frappe.db, "get_value", return_value=emp):
+			for path in ("on_submit", "on_cancel", "on_update_after_submit"):
+				self.assertIn(
+					"omnitrack.api.streak.clear_streak_cache_for_leave", self._hooked("Leave Application", path)
+				)
+			streak.clear_streak_cache_for_leave(leave)
+		self.assertEqual((cached(emp), cached(other)), (False, True))
+
+		fill()
+		for path in ("on_update", "on_trash"):
+			self.assertIn("omnitrack.api.streak.clear_all_streak_caches", self._hooked("Holiday List", path))
+		streak.clear_all_streak_caches()
+		self.assertEqual((cached(emp), cached(other)), (False, False))
+
+	def _hooked(self, doctype, event):
+		from omnitrack import hooks
+
+		handlers = hooks.doc_events.get(doctype, {}).get(event, [])
+		return [handlers] if isinstance(handlers, str) else handlers
 
 	def test_security_and_cross_user_guards(self):
 		user_a = self._make_user("streak-a@example.com")

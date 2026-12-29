@@ -2,9 +2,11 @@
 # For license information, please see license.txt
 
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, now_datetime, nowdate
+from frappe.utils import flt, get_system_timezone, getdate, now_datetime, nowdate
 from omnitrack.permissions import can_access_user_data, is_project_client
 from omnitrack.utils.activity import is_away
 from omnitrack.utils.session_time import counted_hours
@@ -22,6 +24,19 @@ def clear_nomi_streak_cache(doc=None, method=None, user=None):
 		return
 	today = getdate(nowdate())
 	frappe.cache.delete_value(_cache_key(target, today))
+
+
+def clear_streak_cache_for_leave(doc, method=None):
+	"""An approved or cancelled leave changes which past days are protected. A Leave Application names
+	an Employee; the streak is kept per user."""
+	user = frappe.db.get_value("Employee", doc.employee, "user_id") if doc.get("employee") else None
+	if user:
+		clear_nomi_streak_cache(user=user)
+
+
+def clear_all_streak_caches(doc=None, method=None):
+	"""A Holiday List is shared by many people, so everyone's streak is worked out again."""
+	frappe.cache.delete_keys("omnitrack:nomi_streak_base:")
 
 
 def _get_target_hours():
@@ -164,8 +179,10 @@ def _active_session_hours_today(user, today):
 	start_ms = flt(active.get("startTime") or 0)
 	if start_ms <= 0:
 		return 0.0
-	now_ms = datetime.now().timestamp() * 1000.0
-	today_start_ms = datetime.combine(today, datetime.min.time()).timestamp() * 1000.0
+	# The site's day, not the server's: `today` is site time, and so is every logged session
+	site_tz = ZoneInfo(get_system_timezone())
+	now_ms = now_datetime().replace(tzinfo=site_tz).timestamp() * 1000.0
+	today_start_ms = datetime.combine(today, datetime.min.time(), tzinfo=site_tz).timestamp() * 1000.0
 	eff_start = max(start_ms, today_start_ms)
 	if now_ms <= eff_start:
 		return 0.0
@@ -299,6 +316,15 @@ def get_nomi_streak_for_user(user=None, lookback_days=60):
 		"target_hours": target_hours,
 		"show_nomi_streak": show_nomi,
 	}
+
+
+def get_nomi_streak_for_dashboard(user):
+	"""The streak is an extra: if it fails, only its card is missing, not the whole workstation."""
+	try:
+		return get_nomi_streak_for_user(user=user)
+	except Exception:
+		frappe.log_error(title="OmniTrack: Nomi streak failed")
+		return None
 
 
 @frappe.whitelist()
