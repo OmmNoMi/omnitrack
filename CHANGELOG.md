@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Checks on every pull request** (`.github/workflows/checks.yml`): the page build, static, bundle, smoke, interaction, invariant, accessibility and unit tests, plus Python errors and the two test files that need no site. Server and mutation tests need a bench and still run on the author's machine.
+- **Pull request template a reviewer can decide from**, and `scripts/check_pr.py`, which names every section still empty. GitHub runs it on each pull request too.
+- **Release notes for one version only** (`scripts/release_notes.py`). A release used to show the whole changelog, and a manual release took the branch name as its version.
 - **Frappe Flow support** (`omnitrack/flow_tools.py`). On a site with Flow, OmniTrack adds four Flow Tools and an OmniTrack agent: `omnitrack_lookup` reads and runs without asking; `omnitrack_session`, `omnitrack_schedule` and `omnitrack_tasks` change data and show the person what will be saved, notes in full, before they run. They call the same functions as the FAC tools, so every rule holds. A refused write is rolled back to a savepoint, because Flow commits the request after a tool fails. Synced on install, migrate, when Flow is installed later and when its first model is enabled; removed on uninstall. Flow stays optional. FAC keeps working and will be retired later (docs/OMNITRACK_FLOW_INTEGRATION.md).
 - **`omnitrack/tests/test_flow_tools.py`** (24 tests, in `test:fixtures`), **`scripts/check_flow_tools.mjs`** (in `test:static`) and 13 mutants in `run_mutation_tests.cjs`.
 

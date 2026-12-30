@@ -1,0 +1,60 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  page:
+    name: Page build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Each runs even when an earlier one fails, so one run shows everything there is to fix
+      - run: npm run test:static
+      - if: ${{ !cancelled() }}
+        run: npm run test:bundle
+      - if: ${{ !cancelled() }}
+        run: npm run test:smoke
+      - if: ${{ !cancelled() }}
+        run: npm run test:interactions
+      - if: ${{ !cancelled() }}
+        run: npm run test:invariants
+      - if: ${{ !cancelled() }}
+        run: npm run test:axe
+      - if: ${{ !cancelled() }}
+        run: npm run test:js
+
+  python:
+    name: Python errors and file checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14"
+      - run: pip install ruff==0.15.14
+      - run: ruff check --select E9,F63,F7,F82 omnitrack/
+      # The two test files that need neither Frappe nor a database. The rest need a site: see docs/DEVELOPMENT_GUIDE.md
+      - run: python -m unittest omnitrack.tests.test_workspace_fixtures omnitrack.tests.test_task_parity scripts.test_pr_tools -v

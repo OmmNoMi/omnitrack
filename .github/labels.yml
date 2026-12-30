@@ -120,3 +120,7 @@
 - name: "breaking change"
   color: "d93f0b"
   description: "Changes that break backward compatibility"
+
+- name: "dx: ci-cd"
+  color: "bfd4f2"
+  description: "Checks, packaging and repository tooling"
