@@ -32,6 +32,9 @@ export function useWorkstationApi(w) {
           teamMembers.value = m.team_members;
         }
         synthesizerLogs.value = m.synthesizer_logs || [];
+        if (m.nomi_streak && w.applyNomiStreak) {
+          w.applyNomiStreak(m.nomi_streak);
+        }
         if (m.today_date) {
           const localToday = getLocalTodayISO();
           todayDate.value = localToday || m.today_date;

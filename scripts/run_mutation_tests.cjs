@@ -545,6 +545,14 @@ runMutationTest('update_task drops description argument', path.resolve(omnitrack
   (code) => code.replace('def update_task(doctype, name, subject=None, due_date=None, priority=None, description=None):', 'def update_task(doctype, name, subject=None, due_date=None, priority=None):'), DP, 'must accept description');
 runMutationTest('_task_form drops description', path.resolve(omnitrackDir, 'omnitrack/api/tasks.py'),
   (code) => code.replace('"description": doc.get("description") or "",', ''), DP, 'must return description');
+const STREAK = path.resolve(omnitrackDir, 'src/composables/useWorkstationStreak.js');
+const NS = 'node scripts/check_nomi_streak.mjs';
+runMutationTest('The streak card flashes before the server answers', STREAK,
+  (code) => code.replace('show_nomi_streak: false,', 'show_nomi_streak: true,'), NS, 'must not flash');
+runMutationTest('The streak switch sends what is already set', STREAK,
+  (code) => code.replace('const next = !nomiStreak', 'const next = nomiStreak'), NS, 'the opposite');
+runMutationTest('A refused streak switch is never said', STREAK,
+  (code) => code.replace('showToast?.(e?.message', '(() => {})(e?.message'), NS, 'says why');
 const DA = 'node scripts/check_doc_activity.mjs';
 runMutationTest('The task panel loses its Activity', drawerDir('TaskDetailDrawer.vue'),
   (code) => code.replace('<DocActivity v-if="d" :doctype="doc.doctype" :name="doc.name" :is-dark-mode="isDarkMode" />', ''), DA, "task's or to-do's own Activity");
