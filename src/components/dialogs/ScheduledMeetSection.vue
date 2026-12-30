@@ -1,256 +1,233 @@
 <template>
-  <div class="space-y-3">
-    <!-- Schedule Meet Form -->
-    <div
-      v-if="mode === 'schedule'"
-      class="rounded-xl p-3.5 border space-y-2.5"
-      :class="isDarkMode ? 'bg-[#18191C] border-gray-800' : 'bg-gray-50 border-gray-200'"
-    >
-      <div class="flex items-center justify-between gap-2">
-        <h4 class="text-xs font-semibold uppercase tracking-wider" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
-          Schedule a Team or Client Meet
-        </h4>
-        <span v-if="resolvedLink.provider" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-800 dark:text-blue-200">
-          {{ resolvedLink.provider }} · {{ resolvedLink.source_label }}
-        </span>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div class="sm:col-span-2">
-          <label for="meet-title" class="sr-only">Meet title</label>
-          <TextInput id="meet-title" v-model="form.title" type="text" variant="outline" size="sm" placeholder="Meet title (e.g. Sprint Sync)" />
-        </div>
-        <div>
-          <label for="meet-date" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Date</label>
-          <TextInput id="meet-date" v-model="form.work_date" type="date" variant="outline" size="sm" />
-        </div>
-        <div>
-          <label for="meet-time" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Start time</label>
-          <TextInput id="meet-time" v-model="form.start_time" type="time" variant="outline" size="sm" />
-        </div>
-        <div>
-          <label for="meet-project" class="sr-only">Project</label>
-          <Combobox id="meet-project" open-on-click variant="outline" size="sm" :model-value="form.project" :options="projectOptions" placeholder="Project (optional)" @update:model-value="onSelectProject" />
-        </div>
-        <div>
-          <label for="meet-task" class="sr-only">Task</label>
-          <Combobox id="meet-task" open-on-click variant="outline" size="sm" :model-value="form.task" :options="taskOptions" placeholder="Task (optional)" @update:model-value="onSelectTask" />
-        </div>
-        <div>
-          <label for="meet-tz" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Timezone</label>
-          <Combobox id="meet-tz" open-on-click variant="outline" size="sm" :model-value="form.timezone" :options="timezoneOptions" placeholder="Timezone" @update:model-value="onSelectTimezone" />
-        </div>
-        <div>
-          <label for="meet-recur" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Repeat</label>
-          <Combobox id="meet-recur" open-on-click variant="outline" size="sm" :model-value="form.recurrence" :options="recurrenceOptions" placeholder="Repeat" @update:model-value="onSelectRecurrence" />
-        </div>
-        <div v-if="form.recurrence !== 'None'" class="sm:col-span-2">
-          <label for="meet-until" class="block text-[11px] font-medium mb-1" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Repeat until</label>
-          <TextInput id="meet-until" v-model="form.recurrence_until" type="date" variant="outline" size="sm" />
-        </div>
-        <div class="sm:col-span-2">
-          <label for="meet-url" class="sr-only">Custom Meet URL</label>
-          <TextInput id="meet-url" v-model="form.custom_url" type="url" variant="outline" size="sm" placeholder="Custom Meet URL (leave blank to auto-resolve)" />
-        </div>
-        <div class="sm:col-span-2">
-          <label for="meet-dial" class="sr-only">Dial-in or passcode</label>
-          <TextInput id="meet-dial" v-model="form.custom_dial_in" type="text" variant="outline" size="sm" placeholder="Dial-in / passcode (optional)" />
-        </div>
-        <div class="sm:col-span-2">
-          <label for="meet-ext" class="sr-only">External contact emails</label>
-          <TextInput id="meet-ext" v-model="form.external_contacts" type="text" variant="outline" size="sm" placeholder="External client emails (comma-separated, optional)" />
-        </div>
-        <div class="sm:col-span-2">
-          <label for="meet-agenda" class="sr-only">Agenda</label>
-          <Textarea id="meet-agenda" v-model="form.agenda" variant="outline" size="sm" :rows="2" placeholder="Agenda / notes for participants (optional)" />
-        </div>
-      </div>
-
-      <!-- Teammates Searchable Dropdown + Selected Pills -->
-      <div v-if="teammates.length > 0" class="space-y-1.5">
-        <label for="meet-attendee-pick" class="block text-[11px] font-medium" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">Add teammates</label>
-        <Combobox
-          id="meet-attendee-pick"
-          aria-label="Add teammates"
-          open-on-click
+  <div>
+    <!-- Planning a Meet reads like planning any other time: what, when, then who and which project -->
+    <form v-show="mode === 'schedule'" id="vr-meet-form" novalidate class="space-y-4" @submit.prevent="submitSchedule">
+      <div>
+        <label for="meet-title" class="block mb-1 text-sm font-medium text-ink-gray-8">Title</label>
+        <TextInput
+          id="meet-title"
+          v-model="form.title"
+          size="lg"
           variant="outline"
-          size="sm"
-          :model-value="''"
-          :options="availableAttendeeOptions"
-          placeholder="Search & add teammate..."
-          @update:model-value="onPickAttendee"
+          placeholder="Team Meet"
+          autocomplete="off"
+          :data-autofocus="mode === 'schedule' ? '' : null"
         />
-        <div v-if="form.attendees.length > 0" class="flex flex-wrap gap-1.5 pt-0.5">
-          <Button
-            v-for="uid in form.attendees"
-            :key="uid"
-            variant="subtle"
-            theme="blue"
-            size="sm"
-            class="!rounded-full !text-blue-700 dark:!text-blue-200"
-            icon-right="x"
-            :label="`Remove ${teammateName(uid)}`"
-            @click="toggleAttendee(uid)"
+      </div>
+
+      <DayTimeFields
+        v-model:date="form.work_date"
+        v-model:start="form.start_time"
+        v-model:end="form.end_time"
+        :durations="durations"
+        :is-dark-mode="isDarkMode"
+      />
+      <p v-if="scheduleRefusal" role="alert" class="text-sm text-ink-red-4">{{ scheduleRefusal }}</p>
+
+      <div class="flex gap-3">
+        <FeatherIcon name="users" class="w-5 h-5 mt-7 shrink-0 text-ink-gray-6" aria-hidden="true" />
+        <div class="flex-1 min-w-0">
+          <label for="meet-people" class="block mb-1 text-sm font-medium text-ink-gray-8">People</label>
+          <MultiSelect
+            id="meet-people"
+            v-model="form.attendees"
+            variant="outline"
+            size="md"
+            :options="teammateOptions"
+            placeholder="Search people"
+            empty-text="No one matches"
+            @update:open="focusListSearch"
           >
-            {{ teammateName(uid) }}
-          </Button>
+            <template #trigger="{ open: listOpen }">
+              <Button
+                id="meet-people"
+                variant="outline"
+                size="md"
+                class="w-full !justify-between"
+                icon-right="chevron-down"
+                aria-haspopup="listbox"
+                :aria-expanded="listOpen ? 'true' : 'false'"
+                :label="'People: ' + (pickedPeople || 'just you')"
+                :title="pickedPeople || undefined"
+              >
+                <span class="truncate" :class="pickedPeople ? 'text-ink-gray-8' : 'text-ink-gray-7'">{{ pickedPeople || 'Just you' }}</span>
+              </Button>
+            </template>
+            <template #footer="{ clearAll, selectedOptions }">
+              <div class="flex items-center justify-between gap-2 border-t border-outline-gray-1 px-3 py-1.5">
+                <span class="text-sm text-ink-gray-7">{{ selectedOptions.length ? `${selectedOptions.length} picked` : 'Pick one or more' }}</span>
+                <Button v-if="selectedOptions.length" variant="ghost" size="sm" label="Clear" @click="clearAll" />
+              </div>
+            </template>
+          </MultiSelect>
         </div>
       </div>
 
-      <p class="text-[11px] truncate" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
-        Resolved link ({{ resolvedLink.source_label }}):
-        <span class="font-mono">{{ resolvedLink.url || 'No link set yet — paste a URL or configure Workspace/Project/Personal line' }}</span>
-      </p>
-
-      <p v-if="scheduleRefusal" role="alert" class="text-xs font-medium text-red-700 dark:text-red-300">
-        {{ scheduleRefusal }}
-      </p>
-
-      <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
-        <div class="flex items-center gap-1">
-          <Button
-            v-for="mins in presetDurations"
-            :key="mins"
-            :variant="form.duration_mins === mins ? 'solid' : 'outline'"
-            :theme="form.duration_mins === mins ? 'blue' : 'gray'"
-            size="sm"
-            :class="form.duration_mins === mins ? 'enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white' : ''"
-            :aria-pressed="form.duration_mins === mins"
-            :label="`${mins} minutes`"
-            @click="form.duration_mins = mins"
-          >
-            {{ mins }}m
-          </Button>
-        </div>
-        <Button
-          variant="solid"
-          theme="blue"
-          size="sm"
-          class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
-          icon-left="calendar"
-          :disabled="!form.title.trim() || !form.work_date || !form.start_time || Boolean(scheduleRefusal)"
-          :loading="virtualRoomLoading"
-          label="Schedule Meet"
-          @click="submitSchedule"
-        >
-          Schedule Meet
-        </Button>
-      </div>
-    </div>
-
-    <!-- Upcoming Meets List (RSVP + Join + Cross-File) -->
-    <div v-if="mode === 'upcoming'" class="space-y-2.5">
-      <div v-if="upcomingMeets.length === 0" class="rounded-xl p-4 border text-center text-xs" :class="isDarkMode ? 'bg-[#18191C] border-gray-800 text-gray-300' : 'bg-gray-50 border-gray-200 text-gray-700'">
-        No upcoming scheduled Meets. Switch to <strong>Schedule</strong> to book one.
-      </div>
-      <div
-        v-for="m in [...upcomingMeets, ...endedMeets]"
-        :key="m.name"
-        class="rounded-xl p-3 border space-y-2"
-        :class="isDarkMode ? 'bg-[#18191C] border-gray-800' : 'bg-gray-50 border-gray-200'"
-      >
-        <div class="flex items-start justify-between gap-2">
+      <div class="flex gap-3">
+        <FeatherIcon name="folder" class="w-5 h-5 mt-7 shrink-0 text-ink-gray-6" aria-hidden="true" />
+        <div class="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div class="min-w-0">
-            <p class="text-sm font-semibold truncate" :class="isDarkMode ? 'text-gray-100' : 'text-gray-900'">
-              {{ m.title || m.work_item_label }}
-            </p>
-            <p class="text-[11px]" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
-              {{ m.work_date }} · {{ (m.start_time || '').slice(0, 5) }} - {{ (m.end_time || '').slice(0, 5) }}
-              <span v-if="m.meet_timezone">({{ m.meet_timezone }})</span>
-              <span v-if="m.meet_url_source"> · {{ m.meet_url_source }}</span>
-            </p>
-            <p v-if="m.meet_agenda" class="text-[11px] mt-1 line-clamp-2" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
-              {{ m.meet_agenda }}
-            </p>
+            <label for="meet-project" class="block mb-1 text-sm font-medium text-ink-gray-8">Project</label>
+            <Combobox id="meet-project" open-on-click variant="outline" size="md" :model-value="form.project" :options="projectOptions" placeholder="Optional" @update:model-value="onSelectProject" />
           </div>
-          <a
-            v-if="m.meet_join_url && !m.has_ended"
-            :href="m.meet_join_url"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-700 text-white hover:bg-blue-800 shrink-0"
-          >
-            Join
-          </a>
-          <span v-else class="text-[11px] px-2 py-0.5 rounded bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 shrink-0">
-            {{ m.has_ended ? "Ended" : "No link" }}
-          </span>
-        </div>
-
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div v-if="!m.is_organizer && !m.has_ended" class="flex items-center gap-1">
-            <Button
-              v-for="st in ['Accepted', 'Tentative', 'Declined']"
-              :key="st"
-              :variant="m.my_rsvp === st ? 'solid' : 'outline'"
-              :theme="m.my_rsvp === st ? (st === 'Accepted' ? 'green' : st === 'Declined' ? 'red' : 'blue') : 'gray'"
-              :class="rsvpBtnClass(m.my_rsvp === st, st)"
-              :aria-pressed="m.my_rsvp === st"
-              size="sm"
-              :label="`RSVP ${st}`"
-              @click="$emit('rsvp', m.name, st)"
-            >
-              {{ st === 'Tentative' ? 'Maybe' : st }}
-            </Button>
-          </div>
-          <span v-else class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-800 dark:text-blue-200">
-            {{ m.is_organizer ? "Organiser" : `RSVP: ${m.my_rsvp}` }}
-          </span>
-          <Button
-            v-if="teammates.length > 0 && m.has_ended"
-            variant="ghost"
-            size="sm"
-            icon-left="share-2"
-            label="Cross-file work session"
-            @click="toggleCrossFile(m.name)"
-          >
-            Cross-file
-          </Button>
-        </div>
-
-        <div v-if="crossFileBlock === m.name" class="pt-2 border-t flex flex-col gap-2" :class="isDarkMode ? 'border-gray-800' : 'border-gray-200'">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label :for="`cf-user-${m.name}`" class="sr-only">Teammate to cross-file for</label>
-              <Combobox :id="`cf-user-${m.name}`" aria-label="Teammate to cross-file for" open-on-click variant="outline" size="sm" :model-value="crossFileUser" :options="teammateOptions" placeholder="Select teammate" @update:model-value="onSelectCrossUser" />
-            </div>
-            <div>
-              <label :for="`cf-notes-${m.name}`" class="sr-only">Notes</label>
-              <TextInput :id="`cf-notes-${m.name}`" v-model="crossFileNotes" type="text" variant="outline" size="sm" placeholder="Optional write-up note" />
-            </div>
-          </div>
-          <p v-if="crossFileRefusal(m)" role="alert" class="text-xs font-medium text-red-700 dark:text-red-300">
-            {{ crossFileRefusal(m) }}
-          </p>
-          <div class="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" label="Cancel" @click="crossFileBlock = ''">Cancel</Button>
-            <Button
-              variant="solid"
-              theme="blue"
-              size="sm"
-              class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
-              :disabled="!crossFileUser || crossFileNotes.trim().length < 3 || Boolean(crossFileRefusal(m))"
-              :loading="virtualRoomLoading"
-              label="Submit Pending Approval"
-              @click="submitCrossFile(m)"
-            >
-              Send (Pending Approval)
-            </Button>
+          <div class="min-w-0">
+            <label for="meet-task" class="block mb-1 text-sm font-medium text-ink-gray-8">Task</label>
+            <Combobox id="meet-task" open-on-click variant="outline" size="md" :model-value="form.task" :options="taskOptions" placeholder="Optional" @update:model-value="onSelectTask" />
           </div>
         </div>
       </div>
+
+      <div class="flex gap-3">
+        <FeatherIcon name="repeat" class="w-5 h-5 mt-7 shrink-0 text-ink-gray-6" aria-hidden="true" />
+        <div class="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="min-w-0">
+            <label for="meet-recur" class="block mb-1 text-sm font-medium text-ink-gray-8">Repeat</label>
+            <Combobox id="meet-recur" open-on-click variant="outline" size="md" :model-value="form.recurrence" :options="recurrenceOptions" @update:model-value="onSelectRecurrence" />
+          </div>
+          <div v-if="form.recurrence !== 'None'" class="min-w-0">
+            <p class="mb-1 text-sm font-medium text-ink-gray-8" aria-hidden="true">Until</p>
+            <div v-input-attrs="{ 'aria-label': 'Repeat until', 'aria-haspopup': 'dialog' }">
+              <DatePicker variant="outline" size="md" :model-value="form.repeat_until" format="ddd, D MMM YYYY" :clearable="false" placeholder="Pick a day" @update:model-value="form.repeat_until = $event" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <p v-if="repeatRefusal" role="alert" class="text-sm text-ink-red-4">{{ repeatRefusal }}</p>
+
+      <div class="flex gap-3">
+        <FeatherIcon name="video" class="w-5 h-5 shrink-0 text-ink-gray-6" aria-hidden="true" />
+        <p class="flex-1 min-w-0 text-sm text-ink-gray-7 break-words" aria-live="polite">{{ linkLine }}</p>
+      </div>
+
+      <div>
+        <Button
+          id="meet-more"
+          variant="ghost"
+          :icon-left="showMore ? 'chevron-up' : 'chevron-down'"
+          :label="showMore ? 'Fewer options' : 'More options'"
+          :aria-expanded="showMore ? 'true' : 'false'"
+          aria-controls="meet-more-fields"
+          @click="showMore = !showMore"
+        />
+        <div v-show="showMore" id="meet-more-fields" class="mt-3 space-y-4">
+          <div>
+            <label for="meet-agenda" class="block mb-1 text-sm font-medium text-ink-gray-8">Agenda</label>
+            <Textarea id="meet-agenda" v-model="form.agenda" variant="outline" size="md" :rows="2" placeholder="Optional" />
+          </div>
+          <div>
+            <label for="meet-ext" class="block mb-1 text-sm font-medium text-ink-gray-8">Guest emails</label>
+            <TextInput id="meet-ext" v-model="form.external_contacts" variant="outline" size="md" placeholder="Separate with commas" autocomplete="off" />
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="min-w-0">
+              <label for="meet-url" class="block mb-1 text-sm font-medium text-ink-gray-8">Link for this Meet</label>
+              <TextInput id="meet-url" v-model="form.custom_url" type="url" variant="outline" size="md" placeholder="Optional" />
+            </div>
+            <div class="min-w-0">
+              <label for="meet-dial" class="block mb-1 text-sm font-medium text-ink-gray-8">Dial-in</label>
+              <TextInput id="meet-dial" v-model="form.custom_dial_in" variant="outline" size="md" placeholder="Optional" autocomplete="off" />
+            </div>
+          </div>
+          <div>
+            <label for="meet-tz" class="block mb-1 text-sm font-medium text-ink-gray-8">Time zone</label>
+            <Combobox id="meet-tz" open-on-click variant="outline" size="md" :model-value="form.timezone" :options="timezoneOptions" @update:model-value="onSelectTimezone" />
+          </div>
+        </div>
+      </div>
+    </form>
+
+    <div v-if="mode === 'upcoming'" class="space-y-5">
+      <p v-if="!upcomingMeets.length && !endedMeets.length" class="py-2 text-sm text-ink-gray-7">No Meets are scheduled.</p>
+      <section v-for="group in groups" :key="group.label" :aria-label="group.label">
+        <h3 v-if="group.heading" class="mb-1 text-sm font-medium text-ink-gray-8">{{ group.heading }}</h3>
+        <ul class="divide-y divide-outline-gray-1">
+          <li v-for="m in group.meets" :key="m.name" class="py-3 first:pt-0 space-y-2">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-base font-medium text-ink-gray-9 break-words">{{ m.title || 'Team Meet' }}</p>
+                <p class="mt-0.5 text-sm text-ink-gray-7">{{ whenLine(m.work_date, m.start_time, m.end_time) }}</p>
+                <p v-if="peopleLine(m)" class="mt-0.5 text-sm text-ink-gray-7 break-words">{{ peopleLine(m) }}</p>
+                <p v-if="m.meet_agenda" class="mt-1 text-sm text-ink-gray-7 break-words whitespace-pre-line">{{ m.meet_agenda }}</p>
+                <p v-if="m.meet_dial_in && !m.has_ended" class="mt-0.5 text-sm text-ink-gray-7 break-words">Dial-in: {{ m.meet_dial_in }}</p>
+              </div>
+              <a
+                v-if="m.meet_join_url && !m.has_ended"
+                :href="m.meet_join_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                :aria-label="`Join ${m.title || 'Team Meet'}`"
+                class="shrink-0 inline-flex items-center gap-1.5 h-7 px-2 rounded text-base text-ink-gray-8 bg-surface-gray-2 hover:bg-surface-gray-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
+                <FeatherIcon name="video" class="w-4 h-4" aria-hidden="true" />Join
+              </a>
+              <Button
+                v-else-if="m.has_ended && fileableFor(m).length && crossFileBlock !== m.name"
+                :id="`cf-open-${m.name}`"
+                class="shrink-0"
+                variant="subtle"
+                label="Log for a teammate"
+                @click="openCrossFile(m)"
+              />
+            </div>
+
+            <div v-if="!m.is_organizer && !m.has_ended" class="flex flex-wrap items-center gap-1.5" role="group" :aria-label="`Your reply to ${m.title || 'Team Meet'}`">
+              <Button
+                v-for="r in replies"
+                :key="r.value"
+                size="sm"
+                :variant="m.my_rsvp === r.value ? 'subtle' : 'ghost'"
+                :icon-left="m.my_rsvp === r.value ? 'check' : undefined"
+                :aria-pressed="m.my_rsvp === r.value ? 'true' : 'false'"
+                :label="r.label"
+                @click="reply(m, r.value)"
+              />
+            </div>
+
+            <form v-if="crossFileBlock === m.name" novalidate class="pt-1 space-y-3" :aria-label="`Log ${m.title || 'Team Meet'} for a teammate`" @submit.prevent="submitCrossFile(m)">
+              <div>
+                <label :for="`cf-user-${m.name}`" class="block mb-1 text-sm font-medium text-ink-gray-8">Teammate</label>
+                <Combobox :id="`cf-user-${m.name}`" aria-label="Teammate" open-on-click variant="outline" size="md" :model-value="crossFileUser" :options="fileableFor(m)" placeholder="Pick a teammate" @update:model-value="onSelectCrossUser" />
+              </div>
+              <div>
+                <label :for="`cf-notes-${m.name}`" class="block mb-1 text-sm font-medium text-ink-gray-8">What was done</label>
+                <TextInput :id="`cf-notes-${m.name}`" v-model="crossFileNotes" variant="outline" size="md" autocomplete="off" />
+              </div>
+              <p v-if="crossFileRefusal(m)" role="alert" class="text-sm text-ink-red-4">{{ crossFileRefusal(m) }}</p>
+              <p v-else class="text-sm text-ink-gray-7">It waits for approval.</p>
+              <div class="flex justify-end gap-2">
+                <Button variant="ghost" label="Cancel" @click="closeCrossFile" />
+                <Button
+                  variant="subtle"
+                  type="submit"
+                  label="Log time"
+                  :disabled="!crossFileUser || crossFileNotes.trim().length < 3 || Boolean(crossFileRefusal(m))"
+                  :loading="virtualRoomLoading"
+                />
+              </div>
+            </form>
+          </li>
+        </ul>
+      </section>
     </div>
   </div>
 </template>
 
 <script>
-import { computed, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
+import DayTimeFields from "../common/DayTimeFields.vue";
+import { localISO, spanMins, toHHMM, whenLine } from "../../utils/clockTime.js";
 import { planRefusal } from "../../utils/planWindow.js";
+import { focusListSearch, vInputAttrs } from "../../utils/popover.js";
 import { logDayRefusal } from "../../utils/timesheetEntry.js";
+
+const NO_LINK = { url: "", dial_in: "", source_label: "", provider: "" };
 
 export default {
   name: "ScheduledMeetSection",
+  components: { DayTimeFields },
+  directives: { inputAttrs: vInputAttrs },
   props: {
+    // "schedule", "upcoming", or anything else for neither (what was typed stays)
     mode: { type: String, default: "schedule" },
     isDarkMode: { type: Boolean, default: false },
     virtualRoomLoading: { type: Boolean, default: false },
@@ -260,44 +237,49 @@ export default {
     tasks: { type: Array, default: () => [] },
     upcomingMeets: { type: Array, default: () => [] },
     endedMeets: { type: Array, default: () => [] },
-    previewMeetLink: { type: Function, required: true },
     payrollClosedThrough: { type: String, default: null },
-    onCrossFile: { type: Function, default: null },
+    previewMeetLink: { type: Function, required: true },
+    // Each answers whether it went through, so a refused form keeps what was typed
+    schedule: { type: Function, required: true },
+    rsvp: { type: Function, required: true },
+    crossFile: { type: Function, required: true },
   },
-  emits: ["schedule", "rsvp"],
-  setup(props, { emit }) {
-    const _d = new Date();
-    const todayStr = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, "0")}-${String(_d.getDate()).padStart(2, "0")}`;
+  setup(props) {
     const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
-    const form = reactive({
-      title: "",
-      work_date: todayStr,
-      start_time: "10:00",
-      duration_mins: props.presetDurations[0] || 30,
-      project: "",
-      task: "",
-      timezone: localTz,
-      recurrence: "None",
-      recurrence_until: "",
-      custom_url: "",
-      custom_dial_in: "",
-      external_contacts: "",
-      agenda: "",
-      attendees: [],
-    });
+    const durations = computed(() => props.presetDurations.slice(0, 4));
 
-    const resolvedLink = ref({ url: "", dial_in: "", source_label: "Not configured", provider: "" });
-    const crossFileBlock = ref("");
-    const crossFileUser = ref("");
-    const crossFileNotes = ref("");
+    const blankForm = () => {
+      // As in Plan time: the next quarter hour
+      const now = new Date();
+      const start = Math.min(23 * 60 + 45, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 15) * 15);
+      return {
+        title: "",
+        work_date: localISO(now),
+        start_time: toHHMM(start),
+        end_time: toHHMM((start + (props.presetDurations[0] || 30)) % (24 * 60)),
+        project: "",
+        task: "",
+        timezone: localTz,
+        recurrence: "None",
+        repeat_until: "",
+        custom_url: "",
+        custom_dial_in: "",
+        external_contacts: "",
+        agenda: "",
+        attendees: [],
+      };
+    };
+    const form = reactive(blankForm());
+    const showMore = ref(false);
+
+    const resolvedLink = ref(NO_LINK);
     let previewTimer = null;
     let previewSeq = 0;
-
     const refreshPreview = async () => {
       const seq = ++previewSeq;
       const res = await props.previewMeetLink(form.project, form.custom_url, form.custom_dial_in);
       if (seq !== previewSeq) return;
-      resolvedLink.value = res && typeof res === "object" ? res : { url: "", dial_in: "", source_label: "Not configured", provider: "" };
+      resolvedLink.value = res && typeof res === "object" ? res : NO_LINK;
     };
     watch(
       () => [form.project, form.custom_url, form.custom_dial_in],
@@ -310,101 +292,125 @@ export default {
     onUnmounted(() => {
       if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
     });
-
-    const computeEndTime = (startStr, mins) => {
-      const [h, m] = String(startStr || "10:00").split(":").map(Number);
-      if (Number.isNaN(h) || Number.isNaN(m)) return "10:30";
-      const total = (h * 60 + m + Number(mins || 30)) % (24 * 60);
-      return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
-    };
-
-    const scheduleRefusal = computed(() => {
-      if (!form.work_date || !form.start_time) return null;
-      const endStr = computeEndTime(form.start_time, form.duration_mins);
-      return planRefusal(form.work_date, form.start_time, endStr, { payrollClosedThrough: props.payrollClosedThrough });
+    const linkLine = computed(() => {
+      const { url, source_label: source } = resolvedLink.value;
+      if (!url) return "No Meet link is set. Add one under More options.";
+      return source === "Custom link" ? "Uses the link you added." : `Uses this link: ${source}`;
     });
 
-    const crossFileRefusal = (m) => {
-      if (!m?.work_date) return null;
-      return logDayRefusal(m.work_date, { payrollClosedThrough: props.payrollClosedThrough });
-    };
+    // Another time zone's clock is the server's to judge; here it would be read as this one's
+    const scheduleRefusal = computed(() => {
+      if (!form.work_date || !form.start_time || !form.end_time || form.timezone !== localTz) return "";
+      return planRefusal(form.work_date, form.start_time, form.end_time, { payrollClosedThrough: props.payrollClosedThrough });
+    });
+    const repeatRefusal = computed(() => {
+      if (form.recurrence === "None") return "";
+      return !form.repeat_until || form.repeat_until <= form.work_date ? "Pick a later day for it to repeat until." : "";
+    });
+    const crossFileRefusal = (m) => logDayRefusal(m.work_date, { payrollClosedThrough: props.payrollClosedThrough });
 
-    const rsvpBtnClass = (selected, st) => {
-      if (!selected) return "!text-gray-800 dark:!text-gray-200";
-      if (st === "Accepted") return "enabled:!bg-green-700 enabled:hover:!bg-green-800 enabled:!text-white";
-      if (st === "Declined") return "enabled:!bg-red-700 enabled:hover:!bg-red-800 enabled:!text-white";
-      return "enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white";
-    };
-
-    const filteredTasks = computed(() => !form.project ? props.tasks : props.tasks.filter((t) => t.project === form.project));
-    const projectOptions = computed(() => [{ label: "Project (optional)", value: "" }, ...props.projects.map((p) => ({ label: p.project_name || p.name, value: p.name }))]);
-    const taskOptions = computed(() => [{ label: "Task (optional)", value: "" }, ...filteredTasks.value.map((t) => ({ label: t.subject || t.name, value: t.name }))]);
+    const filteredTasks = computed(() => (!form.project ? props.tasks : props.tasks.filter((t) => t.project === form.project)));
+    const projectOptions = computed(() => [{ label: "No project", value: "" }, ...props.projects.map((p) => ({ label: p.project_name || p.name, value: p.name }))]);
+    const taskOptions = computed(() => [{ label: "No task", value: "" }, ...filteredTasks.value.map((t) => ({ label: t.subject || t.name, value: t.name }))]);
     const teammateOptions = computed(() => props.teammates.map((m) => ({ label: m.full_name || m.name, value: m.name })));
-    const availableAttendeeOptions = computed(() => props.teammates.filter((m) => !form.attendees.includes(m.name)).map((m) => ({ label: m.full_name || m.name, value: m.name })));
-    const teammateName = (uid) => { const m = props.teammates.find((t) => t.name === uid); return m ? (m.full_name || m.name) : uid; };
+    const pickedPeople = computed(() => teammateOptions.value.filter((o) => form.attendees.includes(o.value)).map((o) => o.label).join(", "));
     const baseTimezones = ["Asia/Kolkata", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Asia/Singapore"];
-    const timezoneOptions = (baseTimezones.includes(localTz) ? baseTimezones : [localTz, ...baseTimezones]).map((z) => ({ label: z, value: z }));
-    const recurrenceOptions = ["None", "Daily", "Weekly", "Bi-Weekly"].map((r) => ({ label: r, value: r }));
+    const timezoneOptions = (baseTimezones.includes(localTz) ? baseTimezones : [localTz, ...baseTimezones]).map((z) => ({ label: z.replace(/_/g, " "), value: z }));
+    const recurrenceOptions = [["None", "Does not repeat"], ["Daily", "Every day"], ["Weekly", "Every week"], ["Bi-Weekly", "Every two weeks"]].map(([value, label]) => ({ label, value }));
 
     const unwrap = (v) => (v && typeof v === "object" ? (v.value || "") : (v || ""));
-    const onSelectProject = (v) => { form.project = unwrap(v); if (form.task && !filteredTasks.value.some((t) => t.name === form.task)) form.task = ""; };
+    const onSelectProject = (v) => {
+      form.project = unwrap(v);
+      if (form.task && !filteredTasks.value.some((t) => t.name === form.task)) form.task = "";
+    };
     const onSelectTask = (v) => { form.task = unwrap(v); };
     const onSelectTimezone = (v) => { form.timezone = unwrap(v) || localTz; };
-    const onSelectRecurrence = (v) => { form.recurrence = unwrap(v) || "None"; };
-    const onSelectCrossUser = (v) => { crossFileUser.value = unwrap(v); };
-    const onPickAttendee = (v) => { const uid = unwrap(v); if (uid && !form.attendees.includes(uid)) form.attendees = [...form.attendees, uid]; };
-
-    const toggleAttendee = (uid) => {
-      form.attendees = form.attendees.includes(uid) ? form.attendees.filter((u) => u !== uid) : [...form.attendees, uid];
-    };
-    const toggleCrossFile = (name) => {
-      crossFileBlock.value = crossFileBlock.value === name ? "" : name;
-      crossFileUser.value = "";
-      crossFileNotes.value = "";
+    const onSelectRecurrence = (v) => {
+      form.recurrence = unwrap(v) || "None";
+      // With no end day the server would book only the first one
+      if (form.recurrence !== "None" && !form.repeat_until) {
+        const [y, m, d] = form.work_date.split("-").map(Number);
+        form.repeat_until = localISO(new Date(y, m - 1, d + (form.recurrence === "Daily" ? 7 : 28)));
+      }
     };
 
-    const submitSchedule = () => {
-      if (scheduleRefusal.value) return;
-      const ext = form.external_contacts.split(",").map((s) => s.trim()).filter(Boolean);
-      emit("schedule", {
+    const submitSchedule = async () => {
+      const mins = spanMins(form.start_time, form.end_time);
+      if (props.virtualRoomLoading || scheduleRefusal.value || repeatRefusal.value || !(mins > 0)) return;
+      const repeats = form.recurrence !== "None";
+      const done = await props.schedule({
         title: form.title,
         work_date: form.work_date,
         start_time: form.start_time,
-        duration_mins: form.duration_mins,
+        duration_mins: mins,
         project: form.project || null,
         task: form.task || null,
         participants: form.attendees,
-        external_contacts: ext,
+        external_contacts: form.external_contacts.split(",").map((s) => s.trim()).filter(Boolean),
         agenda: form.agenda,
         meet_url: form.custom_url || null,
         dial_in: form.custom_dial_in || null,
         timezone: form.timezone,
         recurrence: form.recurrence,
-        repeat_until: form.recurrence_until || null,
+        repeat_until: repeats ? form.repeat_until : null,
       });
+      // Refused: everything stays as it was filled in
+      if (!done) return;
+      Object.assign(form, blankForm());
+      showMore.value = false;
     };
 
+    const groups = computed(() => [
+      { label: "Upcoming", heading: "", meets: props.upcomingMeets },
+      { label: "Ended", heading: "Ended", meets: props.endedMeets },
+    ].filter((g) => g.meets.length));
+    const replies = [
+      { label: "Accept", value: "Accepted" },
+      { label: "Maybe", value: "Tentative" },
+      { label: "Decline", value: "Declined" },
+    ];
+    const REPLIED = { Accepted: "", Tentative: " (maybe)", Declined: " (declined)", Pending: " (no reply yet)" };
+    const peopleLine = (m) => (m.participants || []).map((p) => p.display_name + (REPLIED[p.rsvp_status] || "")).join(", ");
+    const reply = (m, status) => {
+      if (m.my_rsvp !== status) props.rsvp(m.name, status);
+    };
+
+    // Only someone who was in the Meet has a block to log it on
+    const fileableFor = (m) => {
+      const inIt = (m.participants || []).filter((p) => p.user && p.rsvp_status !== "Declined").map((p) => p.user);
+      return teammateOptions.value.filter((o) => inIt.includes(o.value));
+    };
+    const crossFileBlock = ref("");
+    const crossFileUser = ref("");
+    const crossFileNotes = ref("");
+    const onSelectCrossUser = (v) => { crossFileUser.value = unwrap(v); };
+    // The form takes the place of its button, so focus moves into it and back out
+    const openCrossFile = async (m) => {
+      const people = fileableFor(m);
+      crossFileUser.value = people.length === 1 ? people[0].value : "";
+      crossFileNotes.value = "";
+      crossFileBlock.value = m.name;
+      await nextTick();
+      document.getElementById(`${people.length === 1 ? "cf-notes" : "cf-user"}-${m.name}`)?.focus();
+    };
+    const closeCrossFile = async () => {
+      const name = crossFileBlock.value;
+      crossFileBlock.value = "";
+      await nextTick();
+      document.getElementById(`cf-open-${name}`)?.focus();
+    };
     const submitCrossFile = async (m) => {
-      if (crossFileRefusal(m)) return;
-      const payload = {
-        blockName: m.name,
-        fromTime: (m.start_time || "10:00:00").slice(0, 8),
-        toTime: (m.end_time || "10:30:00").slice(0, 8),
-        notes: crossFileNotes.value,
-        targetUsers: [crossFileUser.value],
-      };
-      if (props.onCrossFile) {
-        const res = await props.onCrossFile(payload);
-        if (res) crossFileBlock.value = "";
-      }
+      if (props.virtualRoomLoading || !crossFileUser.value || crossFileNotes.value.trim().length < 3 || crossFileRefusal(m)) return;
+      const done = await props.crossFile(m.name, m.start_time, m.end_time, crossFileNotes.value, [crossFileUser.value]);
+      if (done) await closeCrossFile();
     };
 
     return {
-      form, resolvedLink, crossFileBlock, crossFileUser, crossFileNotes,
-      scheduleRefusal, crossFileRefusal, rsvpBtnClass,
-      projectOptions, taskOptions, teammateOptions, availableAttendeeOptions, teammateName, timezoneOptions, recurrenceOptions,
-      onSelectProject, onSelectTask, onSelectTimezone, onSelectRecurrence, onSelectCrossUser, onPickAttendee,
-      toggleAttendee, toggleCrossFile, submitSchedule, submitCrossFile,
+      focusListSearch, whenLine, durations, form, showMore, linkLine, scheduleRefusal, repeatRefusal, crossFileRefusal,
+      projectOptions, taskOptions, teammateOptions, pickedPeople, timezoneOptions, recurrenceOptions,
+      onSelectProject, onSelectTask, onSelectTimezone, onSelectRecurrence, submitSchedule,
+      groups, replies, peopleLine, reply, fileableFor,
+      crossFileBlock, crossFileUser, crossFileNotes, onSelectCrossUser, openCrossFile, closeCrossFile, submitCrossFile,
     };
   },
 };

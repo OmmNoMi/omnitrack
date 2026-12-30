@@ -17,6 +17,8 @@
 // - A component's $el is not always an element: frappe-ui's Button can root on a text or
 //   fragment node, so `this.$refs.keepBtn.$el.focus()` threw "e.focus is not a function" and
 //   focus fell to <body>. Focus an element found by querySelector (a data- attribute), never $el.
+// - frappe-ui's MultiSelect waits for an openAutoFocus that reka's Combobox never sends, so its
+//   search box opened without focus: typing went nowhere. Every MultiSelect calls focusListSearch.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +35,7 @@ const walk = (d, o = []) => {
 };
 const problems = [];
 
-let pickers = 0;
+let pickers = 0, lists = 0;
 for (const file of walk(path.join(root, "src"))) {
   const src = fs.readFileSync(file, "utf8");
   for (const m of src.matchAll(/<div v-input-attrs="([^"]*)"[^>]*>\s*<(DatePicker|DateTimePicker|DateRangePicker)\b([^>]*)>|<(DatePicker|DateTimePicker|DateRangePicker)\b([^>]*)>/g)) {
@@ -44,6 +46,10 @@ for (const file of walk(path.join(root, "src"))) {
     if (!/'aria-label': /.test(wrap)) problems.push(`${rel}: <${name}> has no aria-label on its input (v-input-attrs), so it has no name`);
     if (!/'aria-haspopup': 'dialog'/.test(wrap)) problems.push(`${rel}: <${name}> needs 'aria-haspopup': 'dialog' on its input (v-input-attrs), so a dialog does not focus it (and open its calendar) on open`);
     if (/\s:?(aria-label|aria-haspopup|label)=/.test(own)) problems.push(`${rel}: <${name}> drops aria-label, aria-haspopup and label; put them in v-input-attrs`);
+  }
+  for (const m of src.matchAll(/<MultiSelect\b([^>]*)>/g)) {
+    lists++;
+    if (!/@update:open="focusListSearch"/.test(m[1])) problems.push(`${path.relative(root, file)}: <MultiSelect> has @update:open="focusListSearch", or its search box opens without focus`);
   }
   if (/<(DatePicker|DateTimePicker|DateRangePicker)\b/.test(src) && !/directives: \{ inputAttrs: vInputAttrs \}/.test(src)) problems.push(`${path.relative(root, file)}: registers v-input-attrs (directives: { inputAttrs: vInputAttrs })`);
 }
@@ -65,6 +71,9 @@ if (!/\}, true\);\s*\};\s*\n\/\/ frappe-ui's DatePicker/.test(pop)) problems.pus
 if (!/\nquietReopenOnEscape\(\);\n/.test(read("src/main.js"))) problems.push("src/main.js: quietReopenOnEscape is installed when the app loads");
 if (!/import \{ popoverOpen, markDialogEscape, focusBack, opensOnFocus \} from '\.\.\/\.\.\/utils\/popover\.js';/.test(dialog)) problems.push("src/components/common/FDialog.vue: opensOnFocus and focusBack come from utils/popover.js");
 if (!/items\.find\(\(el\) => !isClose\(el\) && !isDestructive\(el\) && !opensOnFocus\(el\)\)/.test(dialog)) problems.push("src/components/common/FDialog.vue focusSafe: the first focus skips a field that opens a popup");
+
+if (!/export const focusListSearch = \(open\) => \{\s*if \(!open\) return;[\s\S]*?\[data-slot="search"\] input`\);\s*if \(box\) box\.focus\(\);/.test(pop)) problems.push("src/utils/popover.js: focusListSearch focuses the search box of the list that opened");
+if (!lists) problems.push("no <MultiSelect> found: this check reads nothing");
 
 const css = read("src/styles/main.css");
 if (!/\[data-reka-popper-content-wrapper\] \[role="listbox"\]\.w-44 \{\s*width: max-content;\s*min-width: 11rem;\s*max-width: calc\(100vw - 1\.5rem\);/.test(css)) problems.push("src/styles/main.css: a TimePicker list grows to its longest option, so an end time's length is never cut off");

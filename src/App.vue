@@ -280,7 +280,7 @@
 
   <!-- In-App Auto-Fade Floating Huddle Mini-Timer (fallback & mobile companion) -->
   <div
-    v-if="virtualRoom.active_huddle"
+    v-if="virtualRoom.active_huddle && !showVirtualRoomModal"
     class="fixed bottom-20 right-4 z-[60] rounded-2xl border px-3.5 py-2.5 shadow-lg transition-all duration-300 flex items-center gap-3"
     :class="[
       huddlePhase === 'faded' ? 'opacity-60 hover:opacity-100 border-blue-500/40' : 'opacity-100',
@@ -291,7 +291,7 @@
   >
     <div class="min-w-0">
       <p class="text-[11px] font-medium truncate max-w-[130px]" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
-        {{ huddlePhase === 'expired' ? 'Time up' : (virtualRoom.active_huddle.topic || 'Huddle') }}
+        {{ huddlePhase === 'expired' ? 'Time is up' : (virtualRoom.active_huddle.topic || 'Huddle') }}
       </p>
       <p class="font-mono text-sm font-bold tabular-nums">
         {{ formatCountdown(huddleRemainingSeconds) }}
@@ -303,21 +303,21 @@
       theme="blue"
       size="sm"
       class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
-      label="+10m Extend"
+      label="Add 10 min"
       @click="extendHuddle(10)"
     >
-      +10m
+      Add 10 min
     </Button>
     <Button
       v-if="huddlePhase === 'expired'"
       variant="solid"
-      theme="green"
+      theme="blue"
       size="sm"
-      class="enabled:!bg-green-700 enabled:hover:!bg-green-800 enabled:!text-white"
-      label="Save & Exit"
+      class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
+      label="End and save"
       @click="endHuddle(true)"
     >
-      Save &amp; Exit
+      End and save
     </Button>
     <Button
       v-if="huddlePhase === 'faded'"

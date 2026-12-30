@@ -1459,6 +1459,10 @@ runMutationTest('An away card shows hours worked', SRC('src/views/calendar/Calen
   (code) => code.replace('const hours = time && lines >= 4 && !seg.block.is_away;', 'const hours = time && lines >= 4;'), AW, 'no hours-worked line');
 
 const FF = 'node scripts/check_field_focus.mjs';
+runMutationTest('The huddle people list opens without focus in its search', SRC('src/components/dialogs/VirtualRoomModal.vue'),
+  (code) => code.replace('@update:open="focusListSearch"', ''), FF, 'its search box opens without focus');
+runMutationTest('The list search helper focuses nothing', SRC('src/utils/popover.js'),
+  (code) => code.replace('if (box) box.focus();', 'if (box) return;'), FF, 'focusListSearch focuses the search box');
 runMutationTest('A dialog opens its date picker on open again', SRC('src/components/common/FDialog.vue'),
   (code) => code.replace(' && !opensOnFocus(el))', ')'), FF, 'skips a field that opens a popup');
 runMutationTest('The Due picker loses its name', SRC('src/components/dialogs/TaskFormDialog.vue'),
@@ -1785,6 +1789,26 @@ runMutationTest('The hours-to-days patch is not run', SRC('omnitrack/patches.txt
 
 // Refused dialogs say why inside themselves; cancel asks for a real reason (scripts/check_dialog_refusals.mjs)
 const DR = 'node scripts/check_dialog_refusals.mjs';
+const ROOMJS = SRC('src/composables/useWorkstationVirtualRoom.js');
+const ROOMDLG = SRC('src/components/dialogs/VirtualRoomModal.vue');
+runMutationTest('A refused huddle invite is a toast behind the dialog', ROOMJS,
+  (code) => code.replace('refused("Not sent.", e)', 'showToast?.(e?.message, "danger")'), DR, 'Send invite says why in the dialog');
+runMutationTest('A refused huddle invite empties the form', ROOMDLG,
+  (code) => code.replace('if (!sent) return;', ''), DR, 'a refused invite keeps the form');
+runMutationTest('A refused Meet is a toast behind the dialog', SRC('src/composables/useWorkstationMeet.js'),
+  (code) => code.replace('refused("Not scheduled.", e)', 'showToast?.(e?.message, "danger")'), DR, 'Schedule Meet says why in the dialog');
+runMutationTest('A refused Meet empties the form', SRC('src/components/dialogs/ScheduledMeetSection.vue'),
+  (code) => code.replace('if (!done) return;', ''), DR, 'a refused Meet keeps the form');
+runMutationTest('A refused Meet leaves its form', ROOMDLG,
+  (code) => code.replace('if (!done) return false;', ''), DR, 'a refused Meet stays on its form');
+runMutationTest('A refusal stays below the fold', ROOMDLG,
+  (code) => code.replace('refusalRef.value?.scrollIntoView', 'refusalRef.value?.toString'), DR, 'a refusal below the fold is scrolled into view');
+runMutationTest('The Co-Work Room hides why it was refused', ROOMDLG,
+  (code) => code.replace('<p v-if="virtualRoomError" role="alert"', '<p v-if="false"'), DR, 'Co-Work Room: the refusal shows');
+runMutationTest('Two countdowns of one huddle on screen', SRC('src/App.vue'),
+  (code) => code.replace('virtualRoom.active_huddle && !showVirtualRoomModal', 'virtualRoom.active_huddle'), DR, 'the floating countdown steps aside');
+runMutationTest('A refusal from the floating countdown is never said', ROOMJS,
+  (code) => code.replace('if (showVirtualRoomModal.value) virtualRoomError.value = why;', 'virtualRoomError.value = why; if (true) return;'), 'node scripts/check_huddle_countdown.mjs', 'with the dialog closed a refusal is a toast');
 runMutationTest('Cancel presets a reason again', SRC('src/stores/workBlockStore.js'),
   (code) => code.replace("cancelForm.value = { reason: '', notes: '' };", "cancelForm.value = { reason: 'Internal Priority Shift', notes: '' };"), DR, 'starts with no reason');
 runMutationTest('Cancel offers a reason the server refuses', SRC('src/stores/workBlockStore.js'),

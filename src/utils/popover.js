@@ -78,6 +78,20 @@ const applyInputAttrs = (el, { value }) => {
 };
 export const vInputAttrs = { mounted: applyInputAttrs, updated: applyInputAttrs };
 
+// frappe-ui's MultiSelect puts focus in its search box on reka's openAutoFocus, which reka's
+// Combobox never sends: the list opened with focus still on its button, so typing went nowhere
+// and Enter shut the list again. For @update:open on a MultiSelect.
+export const focusListSearch = (open) => {
+  if (!open) return;
+  let tries = 10;
+  const look = () => {
+    const box = document.querySelector(`${POPUP} [data-slot="search"] input`);
+    if (box) box.focus();
+    else if (--tries) requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+};
+
 // The button a reka menu item belongs to. A pick opens things from the item, which goes when
 // the menu closes; its button stays, so that is what focus goes back to.
 export const menuTrigger = (el) => {

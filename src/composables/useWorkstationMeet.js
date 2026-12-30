@@ -1,4 +1,4 @@
-export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoomLoading, refreshVirtualRoom, fetchWorkstationData }) {
+export function createMeetActions({ postJSON, showToast, refused, virtualRoomError, virtualRoom, virtualRoomLoading, refreshVirtualRoom, fetchWorkstationData }) {
   const previewMeetLink = async (project = "", customUrl = "", customDialIn = "") => {
     try {
       const res = await postJSON("meet.preview_meet_link", {
@@ -15,6 +15,7 @@ export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoo
   };
 
   const savePersonalMeet = async (joinUrl = "", dialIn = "") => {
+    virtualRoomError.value = "";
     virtualRoomLoading.value = true;
     try {
       const res = await postJSON("meet.save_personal_meet_url", { join_url: joinUrl, dial_in: dialIn });
@@ -23,10 +24,10 @@ export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoo
         personal_meet_url: res?.personal_meet_url || "",
         personal_meet_dial_in: res?.personal_meet_dial_in || "",
       };
-      showToast?.("Personal Meet link saved", "success");
+      showToast?.("Your Meet link is saved", "success");
       return true;
     } catch (e) {
-      showToast?.(e?.message || "Could not save personal Meet link", "danger");
+      refused("Not saved.", e);
       return false;
     } finally {
       virtualRoomLoading.value = false;
@@ -34,6 +35,7 @@ export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoo
   };
 
   const scheduleMeet = async (payload) => {
+    virtualRoomError.value = "";
     virtualRoomLoading.value = true;
     try {
       const res = await postJSON("meet.schedule_meet", payload);
@@ -47,11 +49,11 @@ export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoo
           { duration: 9000 },
         );
       } else {
-        showToast?.(`Meet scheduled (${count} session${count > 1 ? "s" : ""})`, "success");
+        showToast?.(count > 1 ? `${count} Meets scheduled` : "Meet scheduled", "success");
       }
       return res;
     } catch (e) {
-      showToast?.(e?.message || "Could not schedule Meet", "danger");
+      refused("Not scheduled.", e);
       return null;
     } finally {
       virtualRoomLoading.value = false;
@@ -59,17 +61,19 @@ export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoo
   };
 
   const rsvpMeet = async (blockName, status, cancelReason = "") => {
+    virtualRoomError.value = "";
     try {
       await postJSON("meet.rsvp_meet", { block_name: blockName, status, cancel_reason: cancelReason || undefined });
       await refreshVirtualRoom();
       if (fetchWorkstationData) await fetchWorkstationData();
-      showToast?.(`RSVP updated: ${status}`, "success");
+      showToast?.(`Reply saved: ${status === "Tentative" ? "Maybe" : status}`, "success");
     } catch (e) {
-      showToast?.(e?.message || "Could not update RSVP", "danger");
+      refused("Your reply was not saved.", e);
     }
   };
 
   const crossFileMeetSession = async (blockName, fromTime, toTime, notes, targetUsers = null) => {
+    virtualRoomError.value = "";
     virtualRoomLoading.value = true;
     try {
       const res = await postJSON("meet.cross_file_meet_session", {
@@ -81,10 +85,10 @@ export function createMeetActions({ postJSON, showToast, virtualRoom, virtualRoo
       });
       if (fetchWorkstationData) await fetchWorkstationData();
       const count = (res?.updated_blocks || []).length;
-      showToast?.(`Cross-filed ${count} session${count === 1 ? "" : "s"} (Pending Approval)`, "success");
+      showToast?.(count ? "Time logged, waiting for approval" : "Nothing new to log", "success");
       return res;
     } catch (e) {
-      showToast?.(e?.message || "Could not cross-file work session", "danger");
+      refused("Not logged.", e);
       return null;
     } finally {
       virtualRoomLoading.value = false;

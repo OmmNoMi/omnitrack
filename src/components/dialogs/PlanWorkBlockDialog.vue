@@ -126,6 +126,7 @@
               :options="peopleOptions"
               placeholder="Search people"
               empty-text="No one matches"
+              @update:open="focusListSearch"
             >
               <!-- Own trigger: the built-in one shows the search box's placeholder when empty -->
               <template #trigger="{ open, selectedOptions }">
@@ -193,6 +194,7 @@ import DayTimeFields from "../common/DayTimeFields.vue";
 import { taskMeta, toneClass } from "../../utils/taskMeta.js";
 import { spanMins, whenLine } from "../../utils/clockTime.js";
 import { planRefusal } from "../../utils/planWindow.js";
+import { focusListSearch } from "../../utils/popover.js";
 
 let uid = 0;
 // A swipe is a mostly sideways move of at least this many pixels
@@ -328,6 +330,7 @@ export default {
     labelText() { return this.isDarkMode ? "text-gray-200" : "text-gray-800"; },
   },
   methods: {
+    focusListSearch,
     toneClass,
     fieldId(name) { return `${this.listId}-${name}`; },
     continueWithChecked() { this.commit(this.checked, ""); },

@@ -36,7 +36,7 @@
             <span v-if="virtualRoom.participants.length > 3"> +{{ virtualRoom.participants.length - 3 }} more</span>
           </template>
           <template v-else-if="virtualRoom.upcoming_meets && virtualRoom.upcoming_meets.length > 0">
-            Next: {{ virtualRoom.upcoming_meets[0].title || virtualRoom.upcoming_meets[0].work_item_label }} ({{ virtualRoom.upcoming_meets[0].work_date }} {{ (virtualRoom.upcoming_meets[0].start_time || '').slice(0, 5) }})
+            Next: {{ virtualRoom.upcoming_meets[0].title }}, {{ whenLine(virtualRoom.upcoming_meets[0].work_date, virtualRoom.upcoming_meets[0].start_time) }}
           </template>
           <template v-else>
             Schedule a Meet or hop in anytime for a quick huddle.
@@ -49,11 +49,9 @@
       <Button
         variant="subtle"
         size="sm"
-        label="Open Meet"
+        :label="virtualRoom.active_huddle ? 'Open huddle' : 'Schedule'"
         @click="showVirtualRoomModal = true"
-      >
-        Schedule / Meet
-      </Button>
+      />
       <Button
         v-if="virtualRoom.room_url"
         variant="solid"
@@ -72,6 +70,7 @@
 
 <script>
 import { useWorkstationContext } from "../../composables/useWorkstationContext.js";
+import { whenLine } from "../../utils/clockTime.js";
 
 export default {
   name: "DashboardVirtualRoomCard",
@@ -88,6 +87,7 @@ export default {
       "joinVirtualRoom",
     ]);
     return {
+      whenLine,
       isDarkMode,
       virtualRoom,
       showVirtualRoomModal,
