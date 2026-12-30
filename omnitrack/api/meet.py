@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime, get_system_timezone, getdate, now_datetime, nowdate
-from omnitrack.api.timesheet import append_session_rows, refresh_after_logging
+from omnitrack.api.meet_attendance import IN_PROGRESS, _lock_person, _timer_start, add_piece, free_pieces, slot_datetimes, waits_for_timer
+from omnitrack.api.timesheet import refresh_after_logging
 from omnitrack.notifications import dispatch_block_notification
 from omnitrack.permissions import (
 	can_access_user_data,
@@ -18,6 +19,7 @@ from omnitrack.permissions import (
 	check_timesheet_date_permission,
 	is_project_client,
 )
+from omnitrack.utils.clash_retry import retry_on_clash
 
 REMINDER_SENT_PREFIX = "omnitrack:meet_reminder_sent:"
 ALLOWED_RECURRENCE = ("None", "Daily", "Weekly", "Bi-Weekly")
@@ -480,6 +482,7 @@ def schedule_meet(
 
 
 @frappe.whitelist()
+@retry_on_clash
 def rsvp_meet(block_name, status="Accepted", cancel_reason=None):
 	user = _require_team_user()
 	if status not in ALLOWED_RSVP:
@@ -494,6 +497,15 @@ def rsvp_meet(block_name, status="Accepted", cancel_reason=None):
 	if status == "Declined" and doc.owner == user:
 		frappe.throw(_("The Meet organiser cannot decline their own Meet."), frappe.ValidationError)
 
+	own = [n for n in {doc.name, *(r.linked_block for r in doc.meet_participants or [] if r.user == user)} if n]
+	if status == "Declined" and any(
+		b.sessions or b.meet_attendance in IN_PROGRESS
+		for b in (frappe.get_doc("Planned Work Block", n) for n in own if frappe.db.exists("Planned Work Block", n))
+		if b.employee == user
+	):
+		# Declining cancels the block, and the time on it would no longer count
+		frappe.throw(_("You already joined this Meet, so it cannot be declined."), frappe.ValidationError)
+
 	raw_reason = (cancel_reason or "").strip()
 	safe_reason = raw_reason if raw_reason in ALLOWED_CANCEL_REASONS else "Meeting Cancelled"
 
@@ -502,10 +514,11 @@ def rsvp_meet(block_name, status="Accepted", cancel_reason=None):
 		if r.linked_block:
 			linked_names.add(r.linked_block)
 
-	for bname in linked_names:
+	# Always in the same order, so two people replying at once wait instead of deadlocking
+	for bname in sorted(linked_names):
 		if not frappe.db.exists("Planned Work Block", bname):
 			continue
-		b = frappe.get_doc("Planned Work Block", bname)
+		b = frappe.get_doc("Planned Work Block", bname, for_update=True)
 		changed = False
 		for row in b.meet_participants or []:
 			if row.user == user:
@@ -525,10 +538,72 @@ def rsvp_meet(block_name, status="Accepted", cancel_reason=None):
 	return {"ok": True, "block_name": block_name, "rsvp_status": status}
 
 
+@frappe.whitelist(methods=["POST"])
+@retry_on_clash
+def cancel_meet(block_name, following=False):
+	"""The organiser calls off a Meet for everyone, on this date or on this and all later dates.
+	A Meet that has started is left alone: people may have time on it."""
+	user = _require_team_user()
+	row = frappe.db.get_value(
+		"Planned Work Block", block_name, ["owner", "employee", "meet_series_id", "work_date", "start_time"], as_dict=True
+	)
+	if not row or not row.meet_series_id or user not in (row.owner, row.employee):
+		frappe.throw(_("Meet not found."), frappe.PermissionError)
+	if row.owner != user:
+		frappe.throw(_("Only the organiser can cancel this Meet. You can decline it instead."), frappe.PermissionError)
+	now_dt = now_datetime()
+	if slot_datetimes(row)[0] <= now_dt:
+		frappe.throw(_("This Meet has already started, so it cannot be cancelled."), frappe.ValidationError)
+
+	names = {block_name}
+	if str(following).lower() in ("1", "true", "yes"):
+		names.update(frappe.get_all(
+			"Planned Work Block",
+			filters={"meet_series_id": row.meet_series_id, "owner": user, "work_date": [">=", row.work_date]},
+			pluck="name",
+		))
+	names.update(filter(None, frappe.get_all(
+		"OmniTrack Meet Participant",
+		filters={"parent": ["in", list(names)], "parenttype": "Planned Work Block"},
+		pluck="linked_block",
+	)))
+
+	first_by_user, dates = {}, set()
+	for name in sorted(names):
+		if not frappe.db.exists("Planned Work Block", name):
+			continue
+		b = frappe.get_doc("Planned Work Block", name, for_update=True)
+		if b.meet_series_id != row.meet_series_id or b.status == "Cancelled" or b.sessions or b.meet_attendance:
+			continue
+		start_dt = slot_datetimes(b.as_dict())[0]
+		if start_dt <= now_dt:
+			continue
+		b.status = "Cancelled"
+		b.cancel_reason = "Meeting Cancelled"
+		b.save(ignore_permissions=True)
+		dates.add(b.work_date)
+		if b.employee != user and (b.employee not in first_by_user or start_dt < first_by_user[b.employee][0]):
+			first_by_user[b.employee] = (start_dt, b)
+
+	for person, (start_dt, b) in first_by_user.items():
+		dispatch_block_notification(
+			user=person,
+			title=f"Meet cancelled: {(b.work_item_label or '').replace('Meet: ', '', 1)}",
+			message=f"{start_dt.strftime('%d %b, %H:%M')}" + (" and later dates" if len(dates) > 1 else ""),
+			action_url="/omnitrack",
+			alert_type="meet_cancelled",
+			block_name=b.name,
+		)
+	return {"ok": True, "cancelled_dates": len(dates), "notified": sorted(first_by_user)}
+
+
 @frappe.whitelist()
 def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=None):
 	"""One write-up, multiple timesheets: copies the Meet write-up & session onto
-	other participants' linked blocks at approval_status='Pending Approval'."""
+	other participants' linked blocks at approval_status='Pending Approval'.
+
+	Only the minutes a teammate has not recorded yet are added; someone whose time is all
+	recorded already is left alone and named in `already_recorded`."""
 	caller = _require_team_user()
 	if not frappe.db.exists("Planned Work Block", block_name):
 		frappe.throw(_("Meet block not found."))
@@ -555,11 +630,10 @@ def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=
 	if et <= st:
 		et += timedelta(days=1)
 	hours = max(0.02, round((et - st).total_seconds() / 3600.0, 2))
-	overnight = et.date() > st.date()
 
 	requested = set(_parse_list(target_users))
-	filed = []
-	for row in source_block.meet_participants or []:
+	filed, already = [], []
+	for row in sorted(source_block.meet_participants or [], key=lambda r: r.user or ""):
 		if not row.user or row.user == caller or not row.linked_block:
 			continue
 		if requested and row.user not in requested:
@@ -567,22 +641,22 @@ def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=
 		if not can_access_user_data(row.user, caller):
 			frappe.throw(_("Not authorized to file time for {0}.").format(row.user), frappe.PermissionError)
 
-		t_block = frappe.get_doc("Planned Work Block", row.linked_block)
+		_lock_person(row.user)
+		t_block = frappe.get_doc("Planned Work Block", row.linked_block, for_update=True)
 		if t_block.status == "Cancelled":
 			frappe.throw(_("Cannot cross-file onto Declined/Cancelled block {0}.").format(t_block.name), frappe.ValidationError)
 		if t_block.approval_status == "Approved":
 			frappe.throw(_("Cannot cross-file onto already Approved block {0}.").format(t_block.name), frappe.ValidationError)
 		check_timesheet_date_permission(t_block.work_date, user=caller)
 
-		target_date_str = str(t_block.work_date)
-		dup = any(
-			str(s.session_date) == target_date_str and str(s.from_time).zfill(8)[:8] == f_time
-			# an overnight session is kept as one row per day, so its first row ends at midnight
-			and (overnight or str(s.to_time).zfill(8)[:8] == t_time)
-			for s in (t_block.sessions or [])
-		)
-		if dup:
-			frappe.throw(_("A session for {0}–{1} already exists on {2}.").format(f_time[:5], t_time[:5], t_block.name), frappe.ValidationError)
+		start = datetime.combine(getdate(t_block.work_date), st.time())
+		end = start + (et - st)
+		# A running stopwatch will record everything after its own start
+		timer = _timer_start(row.user)
+		pieces = free_pieces(row.user, start, min(end, timer) if timer else end)
+		if not pieces:
+			already.append(row.display_name or row.user)
+			continue
 
 		if not (t_block.deliverable_notes or "").strip() or (t_block.deliverable_notes or "").startswith("Scheduled Meet:"):
 			t_block.deliverable_notes = clean_notes
@@ -590,25 +664,20 @@ def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=
 			t_block.flags.ignore_past_block_lock = True
 		t_block.approval_status = "Pending Approval"
 		t_block.approved_by = None
-		append_session_rows(
-			t_block, target_date_str, f_time, t_time, hours=hours, notes=clean_notes, task_nature="Work"
-		)
+		for piece_start, piece_end in pieces:
+			add_piece(t_block, piece_start, piece_end, notes=clean_notes, task_nature="Work")
 		t_block.save(ignore_permissions=True)
 		filed.append(t_block)
 
+	if already and not filed:
+		frappe.throw(
+			_("Nothing to add: {0} already recorded this time, or their stopwatch is running.").format(", ".join(already)),
+			frappe.ValidationError,
+		)
 	for t_block in filed:
 		refresh_after_logging(t_block)
 
-	return {"ok": True, "updated_blocks": [b.name for b in filed], "hours": hours}
-
-
-def _slot_datetimes(row):
-	"""(start, end) of a block's slot, the end on the next day when it runs past midnight."""
-	start_dt = get_datetime(f"{row['work_date']} {row.get('start_time') or '00:00:00'}")
-	end_dt = get_datetime(f"{row['work_date']} {row.get('end_time') or '23:59:59'}")
-	if end_dt <= start_dt:
-		end_dt += timedelta(days=1)
-	return start_dt, end_dt
+	return {"ok": True, "updated_blocks": [b.name for b in filed], "already_recorded": already, "hours": hours}
 
 
 def get_meets_for_user(user):
@@ -644,15 +713,20 @@ def get_meets_for_user(user):
 			"meet_agenda",
 			"meet_timezone",
 			"billing_status",
+			"approval_status",
+			"meet_series_id",
+			"meet_attendance",
+			"meet_joined_at",
+			"actual_hours",
 		],
 		order_by="work_date asc, start_time asc",
 	)
 	# Limited only after the ended ones are gone, or a busy morning would hide the afternoon's Meets
 	upcoming, ended = [], []
 	for r in rows:
-		if _slot_datetimes(r)[1] <= now_dt:
+		if slot_datetimes(r)[1] <= now_dt:
 			ended.append(r)
-		elif r["status"] in ("Planned", "In Progress"):
+		elif r["status"] in ("Planned", "In Progress", "Missed") or r["meet_attendance"]:
 			upcoming.append(r)
 	upcoming = upcoming[:UPCOMING_LIMIT]
 	ended = ended[::-1][:UPCOMING_LIMIT]
@@ -660,6 +734,14 @@ def get_meets_for_user(user):
 	if not rows:
 		return {"upcoming_meets": [], "ended_meets": []}
 
+	# The last date of each series this person still has, for "this and later ones"
+	last_dates = dict(frappe.get_all(
+		"Planned Work Block",
+		filters={"employee": user, "meet_series_id": ["in", list({r["meet_series_id"] for r in rows})], "status": ["!=", "Cancelled"]},
+		fields=["meet_series_id", {"MAX": "work_date", "as": "last_date"}],
+		group_by="meet_series_id",
+		as_list=True,
+	))
 	block_names = [r["name"] for r in rows]
 	all_parts = frappe.get_all(
 		"OmniTrack Meet Participant",
@@ -673,7 +755,7 @@ def get_meets_for_user(user):
 
 	out = []
 	for r in rows:
-		start_dt, end_dt = _slot_datetimes(r)
+		start_dt, end_dt = slot_datetimes(r)
 
 		my_rsvp = "Accepted"
 		participants = []
@@ -704,8 +786,13 @@ def get_meets_for_user(user):
 			"billing_status": r["billing_status"] or "Non-Billable",
 			"my_rsvp": my_rsvp,
 			"is_organizer": r.get("owner") == user,
+			"has_later_dates": last_dates.get(r["meet_series_id"], r["work_date"]) > r["work_date"],
 			"has_started": start_dt <= now_dt,
 			"has_ended": end_dt <= now_dt,
+			"attendance": r["meet_attendance"] or "",
+			"joined_at": get_datetime(r["meet_joined_at"]).strftime("%H:%M") if r["meet_joined_at"] else "",
+			"recorded_hours": flt(r["actual_hours"], 2),
+			"waiting_for_timer": r["meet_attendance"] in IN_PROGRESS and waits_for_timer(user, end_dt),
 			"participants": participants,
 		})
 	return {"upcoming_meets": out[: len(upcoming)], "ended_meets": out[len(upcoming) :]}

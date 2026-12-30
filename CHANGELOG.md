@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Joining a Meet records your time**: Join starts it, Leave or the Meet's end saves it as a Work Session on your own block (`omnitrack/api/meet_attendance.py`). Only minutes not already recorded are added, so a stopwatch running over the Meet is never counted twice. Someone who does not join gets no time.
+- **A Meet can be cancelled** by its organiser, alone or with its later dates.
 - **Frappe Flow support** (`omnitrack/flow_tools.py`). On a site with Flow, OmniTrack adds four Flow Tools and an OmniTrack agent: `omnitrack_lookup` reads and runs without asking; `omnitrack_session`, `omnitrack_schedule` and `omnitrack_tasks` change data and show the person what will be saved, notes in full, before they run. They call the same functions as the FAC tools, so every rule holds. A refused write is rolled back to a savepoint, because Flow commits the request after a tool fails. Synced on install, migrate, when Flow is installed later and when its first model is enabled; removed on uninstall. Flow stays optional. FAC keeps working and will be retired later (docs/OMNITRACK_FLOW_INTEGRATION.md).
 - **`omnitrack/tests/test_flow_tools.py`** (24 tests, in `test:fixtures`), **`scripts/check_flow_tools.mjs`** (in `test:static`) and 13 mutants in `run_mutation_tests.cjs`.
 
@@ -15,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **Huddles stay alive and say what happened**: every poll restarted the heartbeat, so people dropped out of a huddle they were still in. The tab gets its own title back afterwards, and whoever invited hears when the invite is declined or runs out. A huddle past midnight is kept on both days.
+- **Joining a Meet from two tabs, or at the same moment as a colleague**, failed with a server error on MariaDB 11.6 and later. The request is now tried again (`utils/clash_retry.py`).
+- **Approving a day billed plans nobody worked**: a block without recorded time became an ERPNext Timesheet with its planned hours. Only worked blocks do now, and a Meet without recorded time never does.
+- **Colleagues' hours by name**: the heatmap, plan adherence, block status, block creation, offline sync and Timesheet creation took any person's name over HTTP. Each now asks `permissions.require_user_access`.
+- **Times at midnight**: a session starting at 00:00 was read as having no start (`utils/session_time.py`).
 - **Duplicate `OmniTrack` desktop tile**: the exported fixture still carried the pre-rename identity `OmniTrack Operations & Workforce Cockpit` while `install.py` ensured `OmniTrack`, so the site maintained one record and shipped the other. Fixture and `install.py` now agree on `OmniTrack`.
 
 ### Added

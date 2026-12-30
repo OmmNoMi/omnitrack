@@ -1360,7 +1360,7 @@ runMutationTest('A page load evicts an overnight session again', SRC('src/compos
 runMutationTest('A day-old session is silently ignored again', SRC('src/composables/useWorkstationSessionSync.js'),
   (code) => code.replace('    const elapsed = Math.max(0, Math.max(serverElapsed, localElapsed));\n', '    const elapsed = Math.max(0, Math.max(serverElapsed, localElapsed));\n    if (elapsed >= 86400) return false;\n'), SR, 'no age limit drops a session');
 runMutationTest('Reading the session deletes a day-old one again', SRC('omnitrack/api/stopwatch.py'),
-  (code) => code.replace('\tif not data or not isinstance(data, dict):\n\t\treturn None\n\n\t# A start more than', '\tif not data or not isinstance(data, dict):\n\t\treturn None\n\tfrappe.cache.hdel("omnitrack:active_session", target_user)\n\n\t# A start more than'), SR, 'reading the session never deletes it');
+  (code) => code.replace('\tif not data or not isinstance(data, dict):\n\t\treturn None\n\n\t# A start more than', '\tif not data or not isinstance(data, dict):\n\t\treturn None\n\tfrappe.cache.hdel("omnitrack:active_session", user)\n\n\t# A start more than'), SR, 'reading the session never deletes it');
 runMutationTest("The dialog's time hides that it was yesterday", SRC('src/utils/clockTime.js'),
   (code) => code.replace('if (daysAgo === 1) return at + " yesterday";', 'if (daysAgo === 1) return at;'), SR, 'a time from yesterday was yesterday');
 runMutationTest('The still-working dialog stops the session in one press', SRC('src/components/dialogs/InactivityGovernorModal.vue'),
@@ -1809,6 +1809,30 @@ runMutationTest('Two countdowns of one huddle on screen', SRC('src/App.vue'),
   (code) => code.replace('virtualRoom.active_huddle && !showVirtualRoomModal', 'virtualRoom.active_huddle'), DR, 'the floating countdown steps aside');
 runMutationTest('A refusal from the floating countdown is never said', ROOMJS,
   (code) => code.replace('if (showVirtualRoomModal.value) virtualRoomError.value = why;', 'virtualRoomError.value = why; if (true) return;'), 'node scripts/check_huddle_countdown.mjs', 'with the dialog closed a refusal is a toast');
+const HDC = 'node scripts/check_huddle_countdown.mjs';
+runMutationTest('Every poll puts the heartbeat off again', ROOMJS,
+  (code) => code.replace('heartbeatTimer ||= setInterval(', 'heartbeatTimer = setInterval('), HDC, 'must not restart the heartbeat');
+runMutationTest('Every poll starts another countdown', ROOMJS,
+  (code) => code.replace('countdownTimer ||= setInterval(', 'countdownTimer = setInterval('), HDC, 'must not restart the countdown');
+runMutationTest('The tab keeps the huddle title', ROOMJS,
+  (code) => code.replace('if (pageTitle) document.title = pageTitle;', ''), HDC, 'its own title back');
+runMutationTest('A declined invite is never said', ROOMJS,
+  (code) => code.replace('if (names.length) showToast', 'if (false) showToast'), HDC, 'a declined invite must be said');
+runMutationTest('An invite that ran out is never said', ROOMJS,
+  (code) => code.replace('showToast?.("Nobody answered, so the invite has ended", "info");', ''), HDC, 'an invite that ran out must be said');
+const MA = 'node scripts/check_meet_attendance.mjs';
+runMutationTest('A Meet the stopwatch is timing says it is recording too', SRC('src/utils/meetAttendance.js'),
+  (code) => code.replace('if (m.waiting_for_timer)', 'if (false)'), MA, 'the stopwatch keeps the time');
+runMutationTest('Joining from two tabs at once is a server error', SRC('omnitrack/api/meet_attendance.py'),
+  (code) => code.replace('@retry_on_clash\ndef join_meet', 'def join_meet'), MA, 'join_meet from two tabs at once');
+runMutationTest('Approving a plan nobody worked bills its planned hours', SRC('omnitrack/api/timesheet.py'),
+  (code) => code.replace('if worked and sync_mode', 'if sync_mode'), MA, 'approving a plan nobody worked makes no Timesheet');
+runMutationTest('A missed Meet says nothing', SRC('src/utils/meetAttendance.js'),
+  (code) => code.replace('"You did not join, so nothing was recorded."', '""'), MA, 'nobody joined');
+runMutationTest('Leaving within a minute claims the time is saved', SRC('src/utils/meetAttendance.js'),
+  (code) => code.replace('"Left. Less than a minute is not recorded."', '"Left. Your time is saved."'), MA, 'Leave with attendance ""');
+runMutationTest('Opening the link records nothing', SRC('src/composables/useWorkstationMeet.js'),
+  (code) => code.replace('meetAction("meet_attendance.join_meet"', 'meetAction("meet_attendance.nothing"'), MA, 'Join starts the recording');
 runMutationTest('Cancel presets a reason again', SRC('src/stores/workBlockStore.js'),
   (code) => code.replace("cancelForm.value = { reason: '', notes: '' };", "cancelForm.value = { reason: 'Internal Priority Shift', notes: '' };"), DR, 'starts with no reason');
 runMutationTest('Cancel offers a reason the server refuses', SRC('src/stores/workBlockStore.js'),

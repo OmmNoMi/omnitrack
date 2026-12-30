@@ -293,7 +293,7 @@ export function useWorkstationDashboard({
 
   const getMeetUrl = (b) => {
     if (!b) return null;
-    if (b.meet_url) return b.meet_url;
+    if (b.meet_join_url || b.meet_url) return b.meet_join_url || b.meet_url;
     const notes = b.deliverable_notes || '';
     const match = notes.match(/https:\/\/(meet\.google\.com|zoom\.us|teams\.microsoft\.com)\/[^\s"'>]+/i);
     return match ? match[0] : null;

@@ -9,15 +9,16 @@ from zoneinfo import ZoneInfo
 import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime, get_system_timezone, now_datetime, nowdate
-from omnitrack.api.timesheet import append_session_rows, refresh_after_logging
+from omnitrack.api.meet_attendance import SETTLED, record_attendance, slot_datetimes
 from omnitrack.permissions import can_access_user_data, check_timesheet_date_permission, is_project_client
 
 PRESENCE_HASH_KEY = "omnitrack:virtual_room:participants_hash"
 HUDDLE_KEY_PREFIX = "omnitrack:huddle:"
 USER_HUDDLE_PREFIX = "omnitrack:huddle_user:"
 INVITE_KEY_PREFIX = "omnitrack:huddle_invite:"
+SENT_KEY_PREFIX = "omnitrack:huddle_sent:"
 HUDDLE_LOCK_PREFIX = "omnitrack:huddle_lock:"
-PRESENCE_TTL_SECONDS = 600  # 10 minutes without heartbeat expires presence
+PRESENCE_TTL_SECONDS = 180  # three missed heartbeats: the tab was closed
 HUDDLE_TTL_SECONDS = 14400  # 4 hours max active huddle TTL
 INVITE_TTL_SECONDS = 120    # 2 minutes invite window
 ADMIN_ROLES = ("System Manager", "OmniTrack Admin", "OmniTrack Manager")
@@ -127,6 +128,14 @@ def _get_pending_invite_for_user(user):
 	return huddle
 
 
+def _get_sent_invite_for_user(user):
+	"""The invite this person sent, until someone accepts it, everyone declines or it runs out."""
+	huddle = _get_huddle(_decode(frappe.cache().get_value(f"{SENT_KEY_PREFIX}{user}")))
+	if not huddle or huddle.get("status") not in ("pending", "declined"):
+		return None
+	return huddle
+
+
 def get_virtual_room_payload(user=None):
 	user = user or frappe.session.user
 	if user == "Guest" or is_project_client(user):
@@ -145,6 +154,7 @@ def get_virtual_room_payload(user=None):
 		"is_in_room": user in participants,
 		"active_huddle": _get_active_huddle_for_user(user),
 		"pending_invite": _get_pending_invite_for_user(user),
+		"sent_invite": _get_sent_invite_for_user(user),
 		"preset_durations": cfg["preset_durations"],
 		"personal_meet_url": _safe_display_url(frappe.db.get_default("omnitrack_personal_meet_url", parent=user) or ""),
 		"personal_meet_dial_in": frappe.db.get_default("omnitrack_personal_meet_dial_in", parent=user) or "",
@@ -163,11 +173,11 @@ def get_virtual_room_status():
 @frappe.whitelist()
 def update_virtual_room_settings(room_name=None, room_url=None):
 	if not _can_edit_room(frappe.session.user):
-		frappe.throw(_("Only OmniTrack Managers or Admins can update the Virtual Room link."), frappe.PermissionError)
+		frappe.throw(_("Only OmniTrack Managers or Admins can update the room link."), frappe.PermissionError)
 
-	clean_url = (room_url or "").strip()
-	if clean_url and not (clean_url.startswith("https://") or clean_url.startswith("http://")):
-		frappe.throw(_("Google Meet URL must start with https:// or http://"))
+	from omnitrack.api.meet import _validate_url
+
+	clean_url = _validate_url(room_url)
 
 	clean_name = (room_name or "").strip() or DEFAULT_ROOM_NAME
 	frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", clean_name)
@@ -255,8 +265,11 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	if not targets:
 		frappe.throw(_("Select at least one teammate to invite."))
 	for u in targets:
-		if not frappe.db.exists("User", u):
+		found = frappe.db.get_value("User", u, ["enabled", "user_type"], as_dict=True)
+		if not found:
 			frappe.throw(_("Selected teammate {0} does not exist.").format(u))
+		if not found.enabled or found.user_type != "System User" or is_project_client(u):
+			frappe.throw(_("{0} is not an active teammate, so they cannot be invited.").format(u))
 		if not can_access_user_data(u, initiator):
 			frappe.throw(_("Not authorized to invite {0}.").format(u), frappe.PermissionError)
 
@@ -292,6 +305,8 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 		"target_users": targets,
 		"target_names": [p["full_name"] for p in target_profiles],
 		"accepted_users": [],
+		"declined_users": [],
+		"declined_names": [],
 		"participant_blocks": {},
 		"duration_mins": mins,
 		"topic": (topic or "").strip() or "Quick Huddle",
@@ -302,6 +317,7 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 		"created_at": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
 	}
 	_save_huddle(huddle)
+	frappe.cache().set_value(f"{SENT_KEY_PREFIX}{initiator}", huddle_id, expires_in_sec=INVITE_TTL_SECONDS)
 	for u in targets:
 		frappe.cache().set_value(
 			f"{INVITE_KEY_PREFIX}{u}", huddle_id, expires_in_sec=INVITE_TTL_SECONDS
@@ -331,6 +347,9 @@ def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt,
 		block.pairing_partner = partner
 	block.work_item_label = f"Huddle: {topic}"
 	block.deliverable_notes = f"Timed Huddle ({duration_mins}m): {topic}"
+	# Each person's time counts from when they came in, not from when the huddle began
+	block.meet_attendance = "Joined"
+	block.meet_joined_at = start_dt
 	block.insert(ignore_permissions=True)
 	return block
 
@@ -360,8 +379,11 @@ def respond_huddle_invite(huddle_id, accept=True):
 
 		if not accepted:
 			targets = huddle.get("target_users") or [huddle.get("target_user")]
-			if len(targets) <= 1 and huddle.get("status") == "pending":
-				huddle["status"] = "declined"
+			if huddle.get("status") == "pending":
+				huddle["declined_users"] = [*(huddle.get("declined_users") or []), user]
+				huddle["declined_names"] = [*(huddle.get("declined_names") or []), _user_profile(user)["full_name"]]
+				if set(targets) <= set(huddle["declined_users"]):
+					huddle["status"] = "declined"
 				_save_huddle(huddle)
 				try:
 					frappe.publish_realtime("omnitrack_huddle_declined", huddle, user=huddle["initiator"])
@@ -370,7 +392,11 @@ def respond_huddle_invite(huddle_id, accept=True):
 			return huddle
 
 		now_dt = now_datetime()
-		end_dt = now_dt + timedelta(minutes=int(huddle["duration_mins"]))
+		if huddle.get("status") == "active":
+			# Someone who comes in late shares the end everyone else sees
+			end_dt = max(get_datetime(huddle["ends_at"]), now_dt + timedelta(minutes=1))
+		else:
+			end_dt = now_dt + timedelta(minutes=int(huddle["duration_mins"]))
 		blocks = dict(huddle.get("participant_blocks") or {})
 		accepted_users = list(dict.fromkeys(huddle.get("accepted_users") or []))
 
@@ -444,6 +470,12 @@ def extend_huddle(huddle_id, extra_mins=10):
 		# The blocks move too: the cleanup reads their end time and would cancel a huddle still running
 		for block in _huddle_blocks(huddle):
 			block.end_time = new_end.strftime("%H:%M:%S")
+			if block.meet_attendance in SETTLED:
+				# Its time was recorded when the huddle ran out; the extra minutes are a new stretch
+				block.meet_attendance = "Joined"
+				block.meet_joined_at = now_datetime()
+				block.meet_left_at = None
+				block.status = "In Progress"
 			block.save(ignore_permissions=True)
 		_save_huddle(huddle)
 
@@ -486,44 +518,34 @@ def end_huddle(huddle_id, save_timesheet=True):
 		if should_save:
 			check_timesheet_date_permission(session_date, user=user)
 
-		logged_blocks = []
 		session_marker = f"[huddle:{huddle_id}]"
 		for block in _huddle_blocks(huddle):
 			if not should_save:
+				if block.sessions:
+					continue
 				block.status = "Cancelled"
 				block.save(ignore_permissions=True)
 				continue
 
-			if any(session_marker in (getattr(r, "notes", "") or "") for r in (block.sessions or [])):
+			# Already recorded: a retry after a failed save, or the minute job closed it
+			if block.meet_attendance in SETTLED or any(
+				session_marker in (getattr(r, "notes", "") or "") for r in (block.sessions or [])
+			):
 				continue
-
-			block.start_time = started_dt.strftime("%H:%M:%S")
-			block.end_time = now_dt.strftime("%H:%M:%S")
-			block.duration_hours = actual_hours
-			block.status = "Completed"
-			append_session_rows(
-				block,
-				session_date,
-				started_dt.strftime("%H:%M:%S"),
-				now_dt.strftime("%H:%M:%S"),
-				hours=actual_hours,
-				notes=f"Huddle ({huddle.get('topic', 'Team Huddle')}) {session_marker}",
-				logged_via="Stopwatch",
-				task_nature="Work",
-			)
+			block.meet_joined_at = block.meet_joined_at or started_dt
+			block.meet_left_at = now_dt
+			block.meet_attendance = "Left"
 			block.save(ignore_permissions=True)
-			logged_blocks.append(block)
+			# Waits, and is retried every minute, while this person's stopwatch covers the time
+			record_attendance(block.name)
 
 		# Ended only once every block is saved. A failed save rolls the database back but not Redis,
 		# so marking it first would turn the retry into "already closed" and lose everyone's time.
-		# The marker in the notes is what stops a retry from logging the same huddle twice.
+		# Each block's attendance is what stops a retry from logging the same huddle twice.
 		huddle["status"] = "ended"
 		huddle["ended_at"] = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 		huddle["actual_hours"] = actual_hours
 		_save_huddle(huddle)
-
-		for block in logged_blocks:
-			refresh_after_logging(block)
 
 		for participant in ({huddle["initiator"], *(huddle.get("accepted_users") or []), *(huddle.get("target_users") or [])}):
 			frappe.cache().delete_value(f"{USER_HUDDLE_PREFIX}{participant}")
@@ -545,18 +567,15 @@ def close_expired_huddle_blocks(now_dt=None):
 	open_blocks = frappe.get_all(
 		"Planned Work Block",
 		filters={"status": ["in", ["In Progress", "Planned"]], "work_item_label": ["like", "Huddle:%"]},
-		fields=["name", "work_date", "start_time", "end_time", "actual_hours"],
+		fields=["name", "work_date", "start_time", "end_time", "actual_hours", "meet_attendance"],
 		limit=200,
 	)
 	for row in open_blocks:
-		if flt(row.get("actual_hours")) > 0:
+		# One with attendance is recorded, not cancelled (meet_attendance.record_finished_attendance)
+		if flt(row.get("actual_hours")) > 0 or row.get("meet_attendance"):
 			continue
 		try:
-			end_dt = get_datetime(f"{row['work_date']} {row['end_time'] or '23:59:59'}")
-			if row.get("start_time") and row.get("end_time"):
-				start_dt = get_datetime(f"{row['work_date']} {row['start_time']}")
-				if end_dt < start_dt:
-					end_dt = end_dt + timedelta(days=1)
+			end_dt = slot_datetimes(row)[1]
 			if (now_dt - end_dt).total_seconds() >= grace_secs:
 				doc = frappe.get_doc("Planned Work Block", row["name"])
 				if not doc.sessions:

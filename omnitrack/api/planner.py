@@ -42,6 +42,8 @@ def toggle_work_block_status(block_name):
 	if not frappe.db.exists("Planned Work Block", block_name):
 		frappe.throw(_("Block not found"))
 	doc = frappe.get_doc("Planned Work Block", block_name)
+	from omnitrack.permissions import require_user_access
+	require_user_access(doc.employee)
 	doc.status = "Completed" if doc.status != "Completed" else "In Progress"
 	doc.flags.ignore_permissions = True
 	doc.save()
@@ -53,6 +55,8 @@ def create_planned_work_block(work_date=None, start_time="09:00:00", end_time="1
 	"""Creates a new Planned Work Block in Frappe DB."""
 	doc = frappe.new_doc("Planned Work Block")
 	assigned_emp = employee or frappe.session.user
+	from omnitrack.permissions import require_user_access
+	require_user_access(assigned_emp)
 	doc.employee = assigned_emp
 	if frappe.db.exists("User", assigned_emp):
 		doc.associate_name = frappe.db.get_value("User", assigned_emp, "full_name") or assigned_emp
@@ -184,6 +188,9 @@ def get_planner_data(employee=None, week_start=None, start_date=None, end_date=N
 			planner_filters["project"] = ["in", allowed_projects]
 		else:
 			planner_filters["project"] = ["is", "set"]
+		# Meets are only for the people in them
+		planner_filters["meet_series_id"] = ["is", "not set"]
+		planner_filters["meet_attendance"] = ["is", "not set"]
 	elif not is_all_requested:
 		planner_filters["employee"] = target
 
@@ -618,7 +625,8 @@ def update_work_block(block_name, work_date=None, start_time=None, end_time=None
 			if end_time and partner_doc.end_time != doc.end_time:
 				partner_doc.end_time = doc.end_time
 				synced = True
-			if status and partner_doc.status != doc.status:
+			# Time already on the partner's block stays: cancelling it would drop their hours
+			if status and partner_doc.status != doc.status and not (partner_doc.sessions or partner_doc.meet_attendance):
 				partner_doc.status = doc.status
 				synced = True
 			if work_item_label and partner_doc.work_item_label != doc.work_item_label:
@@ -761,6 +769,7 @@ def mark_past_unworked_blocks_missed():
 		WHERE work_date < %s
 		  AND (actual_hours IS NULL OR actual_hours = 0)
 		  AND status IN ('Planned', 'Draft', 'In Progress')
+		  AND IFNULL(meet_attendance, '') NOT IN ('Joined', 'Left', 'Covered')
 	""", (today,))
 	frappe.db.commit()
 

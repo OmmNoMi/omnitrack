@@ -1,4 +1,5 @@
 import { ref, computed, onUnmounted } from "vue";
+import { createHuddlePiP } from "./huddlePiP.js";
 import { createMeetActions } from "./useWorkstationMeet.js";
 
 /**
@@ -35,13 +36,14 @@ export function useWorkstationVirtualRoom(w) {
 
   const huddleRemainingSeconds = ref(0);
   const pendingSentHuddle = ref(null);
-  const pipWindowRef = ref(null);
 
   let heartbeatTimer = null;
   let countdownTimer = null;
   let pollTimer = null;
   let realtimeBound = false;
   let warnedTwoMin = false;
+  let pageTitle = ""; // what the tab was called before the countdown took it over
+  let sentAtMs = 0;
 
   const huddlePhase = computed(() => {
     if (!virtualRoom.value.active_huddle) return "idle";
@@ -64,121 +66,30 @@ export function useWorkstationVirtualRoom(w) {
     return Math.max(0, Math.floor((endMs - Date.now()) / 1000));
   };
 
-  const renderPiPContent = () => {
-    const win = pipWindowRef.value;
-    if (!win || win.closed) return;
-    const h = virtualRoom.value.active_huddle;
-    if (!h) {
-      try { win.close(); } catch (_) {}
-      pipWindowRef.value = null;
-      return;
-    }
-
-    const phase = huddlePhase.value;
-    const timeText = formatCountdown(huddleRemainingSeconds.value);
-    const root = win.document.getElementById("nomi-pip-root");
-    if (!root) return;
-
-    root.style.opacity = phase === "faded" ? "0.55" : "1";
-    root.style.borderColor =
-      phase === "expired" ? "#EA4335" : phase === "urgent" ? "#FBBC05" : "#4285F4";
-
-    const timerEl = win.document.getElementById("nomi-pip-time");
-    const statusEl = win.document.getElementById("nomi-pip-status");
-    const extendBtn = win.document.getElementById("nomi-pip-extend");
-    const saveBtn = win.document.getElementById("nomi-pip-save");
-
-    if (timerEl) timerEl.textContent = phase === "expired" ? "00:00" : timeText;
-    if (statusEl) {
-      statusEl.textContent =
-        phase === "expired"
-          ? "Time is up"
-          : phase === "urgent"
-          ? "Ending soon"
-          : h.topic || "Huddle";
-    }
-    if (extendBtn) {
-      extendBtn.style.display = phase === "urgent" ? "inline-flex" : "none";
-    }
-    if (saveBtn) {
-      saveBtn.style.display = phase === "expired" ? "inline-flex" : "none";
-    }
-  };
-
-  const closeHuddlePiP = () => {
-    if (pipWindowRef.value && !pipWindowRef.value.closed) {
-      try { pipWindowRef.value.close(); } catch (_) {}
-    }
-    pipWindowRef.value = null;
-    if (document.title.startsWith("Huddle ") || document.title.startsWith("Time up ")) {
-      document.title = "OmniTrack Workstation | OmmNoMi";
-    }
-  };
-
-  const openHuddlePiP = async () => {
-    if (typeof window === "undefined" || !("documentPictureInPicture" in window)) return;
-    if (pipWindowRef.value && !pipWindowRef.value.closed) {
-      renderPiPContent();
-      return;
-    }
-    try {
-      const pipWin = await window.documentPictureInPicture.requestWindow({
-        width: 248,
-        height: 108,
-      });
-      pipWindowRef.value = pipWin;
-      pipWin.document.body.style.cssText =
-        "margin:0;padding:6px;background:#121316;font-family:system-ui,-apple-system,sans-serif;color:#f3f4f6;";
-      pipWin.document.body.innerHTML = `
-        <div id="nomi-pip-root" style="border:1.5px solid #4285F4;border-radius:12px;padding:10px 12px;background:#1E1F22;transition:opacity .25s,border-color .25s;display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span id="nomi-pip-status" style="font-size:11px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px;">Huddle</span>
-            <span id="nomi-pip-time" style="font-family:ui-monospace,monospace;font-size:15px;font-weight:700;color:#fff;">00:00</span>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">
-            <button id="nomi-pip-extend" type="button" style="display:none;padding:4px 10px;border-radius:8px;border:none;background:#4285F4;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">Add 10 min</button>
-            <button id="nomi-pip-save" type="button" style="display:none;padding:4px 10px;border-radius:8px;border:none;background:#34A853;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">End and save</button>
-          </div>
-        </div>
-      `;
-      const root = pipWin.document.getElementById("nomi-pip-root");
-      if (root) {
-        root.addEventListener("mouseenter", () => { root.style.opacity = "1"; });
-        root.addEventListener("mouseleave", () => {
-          if (huddlePhase.value === "faded") root.style.opacity = "0.55";
-        });
-      }
-      pipWin.document.getElementById("nomi-pip-extend")?.addEventListener("click", () => {
-        extendHuddle(10);
-      });
-      pipWin.document.getElementById("nomi-pip-save")?.addEventListener("click", () => {
-        endHuddle(true);
-      });
-      pipWin.addEventListener("pagehide", () => {
-        pipWindowRef.value = null;
-      });
-      renderPiPContent();
-    } catch (_) {
-      // Browser may block PiP if not triggered by user gesture; in-app pill handles fallback
-    }
-  };
+  // extendHuddle and endHuddle are defined further down, so they are reached when pressed
+  const { renderPiPContent, openHuddlePiP, closeHuddlePiP } = createHuddlePiP({
+    virtualRoom, huddlePhase, huddleRemainingSeconds, formatCountdown,
+    onExtend: () => extendHuddle(10),
+    onEnd: () => endHuddle(true),
+  });
 
   const syncCountdown = () => {
-    if (countdownTimer) {
-      clearInterval(countdownTimer);
-      countdownTimer = null;
-    }
     const h = virtualRoom.value.active_huddle;
     if (!h) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
       huddleRemainingSeconds.value = 0;
       warnedTwoMin = false;
       closeHuddlePiP();
+      if (pageTitle) document.title = pageTitle;
+      pageTitle = "";
       return;
     }
     const tick = () => {
       const rem = computeRemaining(virtualRoom.value.active_huddle);
       huddleRemainingSeconds.value = rem;
       if (virtualRoom.value.active_huddle) {
+        pageTitle ||= document.title;
         document.title = rem > 0
           ? `Huddle ${formatCountdown(rem)} · OmniTrack`
           : `Time up · OmniTrack`;
@@ -196,17 +107,39 @@ export function useWorkstationVirtualRoom(w) {
       renderPiPContent();
     };
     tick();
-    countdownTimer = setInterval(tick, 1000);
+    countdownTimer ||= setInterval(tick, 1000);
   };
 
   const startHeartbeat = () => {
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
-    if (!virtualRoom.value.is_in_room) return;
-    heartbeatTimer = setInterval(async () => {
+    if (!virtualRoom.value.is_in_room) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+      return;
+    }
+    // Every poll lands here. Starting over each time would put the next beat off for ever,
+    // and drop someone from the room while they are still in it.
+    heartbeatTimer ||= setInterval(async () => {
       try {
         await postJSON("virtual_room.heartbeat_virtual_room", {});
       } catch (_) {}
     }, 60000);
+  };
+
+  // What became of the invite I sent: who said no, or that nobody answered before it ran out
+  const noteSentInvite = (h) => {
+    const sent = pendingSentHuddle.value;
+    if (!sent) return;
+    if (!h) {
+      // A poll that left before the invite was sent knows nothing of it yet
+      if (Date.now() - sentAtMs < 10000) return;
+      pendingSentHuddle.value = null;
+      showToast?.("Nobody answered, so the invite has ended", "info");
+      return;
+    }
+    if (h.huddle_id !== sent.huddle_id) return;
+    const names = (h.declined_names || []).slice((sent.declined_names || []).length);
+    if (names.length) showToast?.(`${names.join(" and ")} declined the huddle`, "info");
+    pendingSentHuddle.value = h.status === "declined" ? null : h;
   };
 
   const bindRealtime = () => {
@@ -222,6 +155,7 @@ export function useWorkstationVirtualRoom(w) {
     window.frappe.realtime.on("omnitrack_huddle_invite", (huddle) => {
       virtualRoom.value = { ...virtualRoom.value, pending_invite: huddle };
     });
+    window.frappe.realtime.on("omnitrack_huddle_declined", noteSentInvite);
     window.frappe.realtime.on("omnitrack_huddle_started", (huddle) => {
       warnedTwoMin = false;
       pendingSentHuddle.value = null;
@@ -264,6 +198,7 @@ export function useWorkstationVirtualRoom(w) {
     const now = virtualRoom.value.active_huddle;
     // The poll also has to do what the live events do, for when they don't arrive
     if (now) pendingSentHuddle.value = null;
+    else if ("sent_invite" in payload) noteSentInvite(payload.sent_invite);
     if (before && (before.huddle_id !== now?.huddle_id || before.ends_at_ms !== now?.ends_at_ms)) {
       fetchWorkstationData?.();
     }
@@ -298,7 +233,7 @@ export function useWorkstationVirtualRoom(w) {
         room_url: roomUrl,
       });
       if (payload) applyVirtualRoomPayload(payload);
-      showToast?.("Virtual Room link saved", "success");
+      showToast?.("Room link saved", "success");
       return true;
     } catch (e) {
       refused("Not saved.", e);
@@ -320,7 +255,7 @@ export function useWorkstationVirtualRoom(w) {
     try {
       const payload = await postJSON("virtual_room.join_virtual_room", {});
       if (payload) applyVirtualRoomPayload(payload);
-      showToast?.("Joined Virtual Room", "success");
+      showToast?.("Joined the room", "success");
     } catch (e) {
       refused("Not joined.", e);
     }
@@ -331,7 +266,7 @@ export function useWorkstationVirtualRoom(w) {
     try {
       const payload = await postJSON("virtual_room.leave_virtual_room", {});
       if (payload) applyVirtualRoomPayload(payload);
-      showToast?.("Left Virtual Room", "info");
+      showToast?.("Left the room", "info");
     } catch (e) {
       refused("You are still in the room.", e);
     }
@@ -351,6 +286,7 @@ export function useWorkstationVirtualRoom(w) {
         meet_url: meetUrl || null,
       });
       if (huddle) {
+        sentAtMs = Date.now();
         pendingSentHuddle.value = huddle;
         showToast?.("Invite sent", "success");
       }
@@ -428,7 +364,7 @@ export function useWorkstationVirtualRoom(w) {
     const h = virtualRoom.value.active_huddle;
     if (!h) return;
     try {
-      const ended = await postJSON("virtual_room.end_huddle", {
+      await postJSON("virtual_room.end_huddle", {
         huddle_id: h.huddle_id,
         save_timesheet: saveTimesheet,
       });
@@ -437,12 +373,8 @@ export function useWorkstationVirtualRoom(w) {
       closeHuddlePiP();
       try { window.focus(); } catch (_) {}
       if (fetchWorkstationData) await fetchWorkstationData();
-      const hrs = Number(ended?.actual_hours || 0);
-      const durLabel = hrs >= 1 ? `${hrs}h` : `${Math.max(1, Math.round(hrs * 60))}m`;
-      showToast?.(
-        saveTimesheet ? `Huddle saved (${durLabel} logged for all)` : "Huddle closed",
-        "success"
-      );
+      // Not one number: whoever came in late has less than the rest
+      showToast?.(saveTimesheet ? "Huddle ended. Everyone's own time is saved." : "Huddle closed", "success");
     } catch (e) {
       refused("Not saved, the huddle is still running.", e);
     }
@@ -453,6 +385,9 @@ export function useWorkstationVirtualRoom(w) {
     savePersonalMeet,
     scheduleMeet,
     rsvpMeet,
+    joinMeet,
+    leaveMeet,
+    cancelMeet,
     crossFileMeetSession,
   } = createMeetActions({
     postJSON,
@@ -478,5 +413,6 @@ export function useWorkstationVirtualRoom(w) {
     refreshVirtualRoom, saveVirtualRoomSettings, joinVirtualRoom, leaveVirtualRoom,
     sendHuddleInvite, respondHuddleInvite, extendHuddle, endHuddle, openHuddlePiP,
     previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, crossFileMeetSession,
+    joinMeet, leaveMeet, cancelMeet,
   });
 }

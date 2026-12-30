@@ -8,7 +8,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, get_datetime, get_time, getdate, now_datetime, nowdate
-from omnitrack.api import virtual_room
+from omnitrack.api import meet_attendance, virtual_room
 
 
 class TestVirtualRoom(FrappeTestCase):
@@ -36,6 +36,7 @@ class TestVirtualRoom(FrappeTestCase):
 		for u in ["Administrator", *self.created_users]:
 			frappe.cache().delete_value(f"{virtual_room.USER_HUDDLE_PREFIX}{u}")
 			frappe.cache().delete_value(f"{virtual_room.INVITE_KEY_PREFIX}{u}")
+			frappe.cache().delete_value(f"{virtual_room.SENT_KEY_PREFIX}{u}")
 
 		for bname in self.created_blocks:
 			if frappe.db.exists("Planned Work Block", bname):
@@ -65,6 +66,7 @@ class TestVirtualRoom(FrappeTestCase):
 				"first_name": first_name,
 				"last_name": last_name,
 				"send_welcome_email": 0,
+				"roles": [{"role": "OmniTrack User"}],
 			}).insert(ignore_permissions=True)
 		if email not in self.created_users:
 			self.created_users.append(email)
@@ -272,11 +274,75 @@ class TestVirtualRoom(FrappeTestCase):
 		self.created_blocks.extend(active["participant_blocks"].values())
 		return peer, active
 
+	def _invite(self, *people, **kw):
+		invite = virtual_room.send_huddle_invite(target_users=list(people), duration_mins=30, topic="Check", **kw)
+		self.created_huddle_ids.append(invite["huddle_id"])
+		return invite["huddle_id"]
+
+	def test_sender_learns_who_declined(self):
+		one = self._ensure_user("vr-decline-one@example.com", "One", "Person")
+		two = self._ensure_user("vr-decline-two@example.com", "Two", "Person")
+		hid = self._invite(one, two)
+		sent = virtual_room.get_virtual_room_payload("Administrator")["sent_invite"]
+		self.assertEqual((sent["status"], sent["declined_names"]), ("pending", []))
+
+		with patch.object(virtual_room.frappe, "publish_realtime") as live:
+			frappe.set_user(one)
+			virtual_room.respond_huddle_invite(hid, accept=False)
+		self.assertEqual([(c.args[0], c.kwargs["user"]) for c in live.call_args_list], [("omnitrack_huddle_declined", "Administrator")])
+		sent = virtual_room.get_virtual_room_payload("Administrator")["sent_invite"]
+		self.assertEqual((sent["status"], sent["declined_names"]), ("pending", ["One Person"]))
+		self.assertIsNone(virtual_room.get_virtual_room_payload(two)["sent_invite"])
+
+		frappe.set_user(two)
+		virtual_room.respond_huddle_invite(hid, accept=False)
+		self.assertEqual(virtual_room.get_virtual_room_payload("Administrator")["sent_invite"]["status"], "declined")
+
+	def test_only_active_teammates_can_be_invited(self):
+		gone = self._ensure_user("vr-disabled@example.com", "Gone", "Person")
+		frappe.db.set_value("User", gone, "enabled", 0)
+		portal = self._ensure_user("vr-portal@example.com", "Portal", "Person")
+		frappe.db.set_value("User", portal, "user_type", "Website User")
+		client = self._ensure_user("vr-client@example.com", "Client", "Person")
+		for person in (gone, portal):
+			with self.assertRaises(frappe.ValidationError):
+				self._invite(person)
+		with patch.object(virtual_room, "is_project_client", side_effect=lambda u=None: u == client), self.assertRaises(frappe.ValidationError):
+			self._invite(client)
+
+	def test_room_link_must_be_a_web_address(self):
+		for bad in ("https://", "http:///room", "javascript:alert(1)", "ftp://example.com/x"):
+			with self.assertRaises(frappe.ValidationError, msg=bad):
+				virtual_room.update_virtual_room_settings(room_url=bad)
+
+	def test_late_joiner_shares_the_end_and_gets_only_their_own_time(self):
+		one = self._ensure_user("vr-late-one@example.com", "Early", "Person")
+		two = self._ensure_user("vr-late-two@example.com", "Late", "Person")
+		noon = now_datetime().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+		hid = self._invite(one, two)
+		at = lambda mins: patch.object(virtual_room, "now_datetime", return_value=noon + timedelta(minutes=mins))
+		with patch.object(virtual_room, "nowdate", return_value=str(noon.date())), patch.object(virtual_room, "check_timesheet_date_permission"):
+			with at(0):
+				frappe.set_user(one)
+				first = virtual_room.respond_huddle_invite(hid)
+			with at(20):
+				frappe.set_user(two)
+				late = virtual_room.respond_huddle_invite(hid)
+			self.created_blocks.extend(late["participant_blocks"].values())
+			self.assertEqual(late["ends_at"], first["ends_at"])
+			self.assertEqual(str(frappe.db.get_value("Planned Work Block", late["participant_blocks"][two], "end_time")), "12:30:00")
+			with at(30):
+				virtual_room.end_huddle(hid)
+		hours = {u: sum(s.hours for s in frappe.get_doc("Planned Work Block", b).sessions) for u, b in late["participant_blocks"].items()}
+		self.assertAlmostEqual(hours["Administrator"], 0.5, places=1)
+		self.assertAlmostEqual(hours[one], 0.5, places=1)
+		self.assertAlmostEqual(hours[two], 10 / 60, delta=0.01)
+
 	def test_failed_save_keeps_the_huddle_open_for_a_retry(self):
 		_peer, active = self._start_huddle()
 		blocks = list(active["participant_blocks"].values())
 		self.assertEqual(len(blocks), 2)
-		real, calls = virtual_room.append_session_rows, []
+		real, calls = meet_attendance.append_session_rows, []
 
 		def fail_on_second(*args, **kwargs):
 			calls.append(1)
@@ -285,13 +351,13 @@ class TestVirtualRoom(FrappeTestCase):
 			return real(*args, **kwargs)
 
 		frappe.db.savepoint("huddle_end")
-		with patch.object(virtual_room, "append_session_rows", side_effect=fail_on_second):
+		with patch.object(meet_attendance, "append_session_rows", side_effect=fail_on_second):
 			with self.assertRaises(frappe.ValidationError):
 				virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
 		frappe.db.rollback(save_point="huddle_end")
 		self.assertEqual(virtual_room._get_huddle(active["huddle_id"])["status"], "active")
 
-		with patch.object(virtual_room, "refresh_after_logging") as refresh:
+		with patch.object(meet_attendance, "refresh_after_logging") as refresh:
 			ended = virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
 		self.assertFalse(ended.get("already_closed"))
 		for name in blocks:
@@ -330,7 +396,7 @@ class TestVirtualRoom(FrappeTestCase):
 		huddle["started_at"] = f"{yesterday} 23:50:00"
 		virtual_room._save_huddle(huddle)
 		for name in active["participant_blocks"].values():
-			frappe.db.set_value("Planned Work Block", name, {"work_date": yesterday, "start_time": "23:50:00"})
+			frappe.db.set_value("Planned Work Block", name, {"work_date": yesterday, "start_time": "23:50:00", "meet_joined_at": f"{yesterday} 23:50:00"})
 		with patch.object(virtual_room, "now_datetime", return_value=get_datetime(f"{today} 00:10:00")):
 			virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
 		for name in active["participant_blocks"].values():

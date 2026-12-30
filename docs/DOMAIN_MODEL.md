@@ -120,6 +120,9 @@ The physical reality of sitting at the desk with the stopwatch running.
 
 At no point in that sequence is a new Planned Work Block created.
 
+### Meets and huddles
+Each person in a Meet has their **own** Planned Work Block, and sees only the Meets they organise or are invited to. Joining starts their attendance; leaving, or the Meet's end, records it as a Work Session on that block. The same minute is recorded once: time a stopwatch or another block already holds is left out. A Meet nobody joined records nothing.
+
 ---
 
 ## 6. The Disconnect (The Defect This Document Resolves)

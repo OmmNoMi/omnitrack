@@ -1,3 +1,5 @@
+import { leftLine } from "../utils/meetAttendance.js";
+
 export function createMeetActions({ postJSON, showToast, refused, virtualRoomError, virtualRoom, virtualRoomLoading, refreshVirtualRoom, fetchWorkstationData }) {
   const previewMeetLink = async (project = "", customUrl = "", customDialIn = "") => {
     try {
@@ -72,6 +74,34 @@ export function createMeetActions({ postJSON, showToast, refused, virtualRoomErr
     }
   };
 
+  // Runs one Meet action and shows the result everywhere the Meet is listed
+  const meetAction = async (method, args, refusal, said) => {
+    virtualRoomError.value = "";
+    try {
+      const res = await postJSON(method, args);
+      await refreshVirtualRoom();
+      if (fetchWorkstationData) await fetchWorkstationData();
+      const line = said(res || {});
+      if (line) showToast?.(line, "success");
+      return res || {};
+    } catch (e) {
+      refused(refusal, e);
+      return null;
+    }
+  };
+
+  // The link itself opens from the click; this records the caller's own time from now on
+  const joinMeet = (blockName) => meetAction("meet_attendance.join_meet", { block_name: blockName }, "Your time is not being recorded.", (res) => {
+    if (res.too_early) return "It's early, so nothing is recorded yet. Press Join again when the Meet starts.";
+    if (res.attendance !== "Joined") return "";
+    return res.waiting_for_timer ? "Joined. Your stopwatch is keeping this time." : "Joined. Your time is being recorded.";
+  });
+
+  const leaveMeet = (blockName) => meetAction("meet_attendance.leave_meet", { block_name: blockName }, "Not saved.", leftLine);
+
+  const cancelMeet = (blockName, following = false) => meetAction("meet.cancel_meet", { block_name: blockName, following: following ? 1 : 0 }, "Not cancelled.", (res) =>
+    res.cancelled_dates > 1 ? `${res.cancelled_dates} Meets cancelled` : "Meet cancelled");
+
   const crossFileMeetSession = async (blockName, fromTime, toTime, notes, targetUsers = null) => {
     virtualRoomError.value = "";
     virtualRoomLoading.value = true;
@@ -95,5 +125,5 @@ export function createMeetActions({ postJSON, showToast, refused, virtualRoomErr
     }
   };
 
-  return { previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, crossFileMeetSession };
+  return { previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, joinMeet, leaveMeet, cancelMeet, crossFileMeetSession };
 }

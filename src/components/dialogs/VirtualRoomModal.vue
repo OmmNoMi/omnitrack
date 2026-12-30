@@ -41,6 +41,9 @@
       :preview-meet-link="previewMeetLink"
       :schedule="handleSchedule"
       :rsvp="rsvpMeet"
+      :join="joinMeet"
+      :leave="leaveMeet"
+      :cancel="cancelMeet"
       :cross-file="crossFileMeetSession"
     />
 
@@ -246,6 +249,9 @@ export default {
       previewMeetLink,
       scheduleMeet,
       rsvpMeet,
+      joinMeet,
+      leaveMeet,
+      cancelMeet,
       crossFileMeetSession,
     } = useWorkstationContext([
       "currentUser",
@@ -269,6 +275,9 @@ export default {
       "previewMeetLink",
       "scheduleMeet",
       "rsvpMeet",
+      "joinMeet",
+      "leaveMeet",
+      "cancelMeet",
       "crossFileMeetSession",
     ]);
 
@@ -419,7 +428,7 @@ export default {
     return {
       TAB, INDICATOR, COUNT, tabTone, countTone,
       activeMode, tablistRef, modeTabs, pickTab, onTabKeydown, hasFooter, payrollClosedThrough, handleSchedule,
-      isDarkMode, previewMeetLink, rsvpMeet, crossFileMeetSession,
+      isDarkMode, previewMeetLink, rsvpMeet, joinMeet, leaveMeet, cancelMeet, crossFileMeetSession,
       roomForm, refusalRef,
       DISABLED_SOLID,
       focusListSearch,

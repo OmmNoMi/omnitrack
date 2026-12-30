@@ -471,3 +471,12 @@ A toast sits behind an open frappe-ui Dialog and is gone before anyone reads it,
 - Flow builds the tool from the Flow Tool row (slug, description, `requires_confirmation`), not from the code. The sync sets those on every migrate. `FlowTool.validate` keeps `import_path` immutable, so an existing row takes `db.set_value`, as Flow's own builtins do. Leave the row's Enabled box alone; it is the admin's. Flow refuses to delete system rows through the document, so uninstall goes to the tables with `frappe.db.delete`.
 - Flow catches a tool's exception, hands its text to the model, and the request commits. A refusal halfway through a write would keep its first writes, so `_run_write` wraps each write in a savepoint. `frappe.db.commit()` and a full `rollback()` end the transaction and the savepoint with it (and clear the other's callbacks), so `_run_write` watches `before_commit` and `before_rollback` and rolls back to the savepoint only when neither ran. Several OmniTrack writes commit part-way, which this cannot undo (ROADMAP).
 `flow` is imported only in `flow_tools.py`, inside `try`; Flow is optional and never a required app. A new FAC action must go on exactly one Flow tool (`test_every_fac_action_is_on_exactly_one_flow_tool`). When a page rule changes, `fac.py`, both guides and the tool text change together.
+
+## Gotcha: a poll must not restart a timer
+`applyVirtualRoomPayload` runs on every poll. Clearing and setting an interval there puts its next tick off each time, so a 60 s heartbeat under a 15 s poll never fires. Keep a running one: `timer ||= setInterval(...)`. `scripts/check_huddle_countdown.mjs` checks it.
+
+## Gotcha: MariaDB 11.6+ refuses a locking read of a row that just changed
+With `innodb_snapshot_isolation` (on by default there), `for_update` on a row another request changed after this one's first read raises error 1020, a `QueryDeadlockError` and an HTTP 500. An endpoint two tabs or two people can press together carries `@retry_on_clash` (`utils/clash_retry.py`), under `@frappe.whitelist`, and must not commit. Do not put it on anything that may already have saved: the second try would save twice.
+
+## Gotcha: joining a Meet records time only through `record_attendance`
+`api/meet_attendance.py` is the one place a Meet becomes a Work Session. It holds the person's User row, reads their sessions with `for_update`, and adds only the minutes nothing else covers. While their stopwatch covers the Meet it waits, and fills in the rest after the stopwatch is saved. Never append a session to a Meet's block anywhere else.

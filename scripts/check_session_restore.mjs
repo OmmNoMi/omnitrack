@@ -21,8 +21,9 @@ need(!/elapsed\s*>=?\s*[\d(]/.test(restore), "restoreActiveSession: no age limit
 need(!/sessionStartDate !== todayStr/.test(restore), "restoreActiveSession: a session from yesterday is restored and asked about, not evicted");
 
 const api = read("omnitrack/api/stopwatch.py");
-const g = api.slice(api.indexOf("def get_active_session("), api.indexOf("def check_runaway_timer_guard"));
-need(g.length > 0, "stopwatch.py: get_active_session exists");
+const body = (name) => (api.match(new RegExp(`def ${name}\\([\\s\\S]*?(?=\\r?\\n(?:def |@)|$)`)) || [""])[0];
+need(body("get_active_session") && body("read_active_session"), "stopwatch.py: get_active_session and read_active_session exist");
+const g = body("get_active_session") + body("read_active_session");
 need(!/DELETE FROM|hdel\(|clear_default\(|set_default\(/.test(g), "stopwatch.py get_active_session: reading the session never deletes it");
 
 const clock = read("src/composables/useWorkstationSessionClock.js");

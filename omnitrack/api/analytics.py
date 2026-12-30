@@ -102,7 +102,14 @@ def calculate_plan_adherence_index(employee=None, from_date=None, to_date=None):
 	"""
 	Calculates the Plan Adherence Index (PAI).
 	PAI (%) = (Total Planned Hours / Total Executed Hours) * 100
+
+	With no employee it covers everyone for a manager, and only the caller for anybody else.
 	"""
+	from omnitrack.permissions import is_omnitrack_manager, require_user_access
+	if employee:
+		require_user_access(employee)
+	elif not is_omnitrack_manager():
+		employee = frappe.session.user
 	filters = {}
 	if employee:
 		filters["employee"] = employee
@@ -177,6 +184,8 @@ def get_user_heatmap_data(user=None, days=30):
 	"""
 	if not user:
 		user = frappe.session.user
+	from omnitrack.permissions import require_user_access
+	require_user_access(user)
 	days = int(days)
 	end_dt = getdate(nowdate())
 	start_dt = end_dt - timedelta(days=days - 1)
@@ -265,9 +274,11 @@ def get_user_heatmap_data(user=None, days=30):
 
 @frappe.whitelist()
 def get_team_heatmap_data(days=14):
-	"""Returns side-by-side attendance heatmap matrix for the active team."""
+	"""Side-by-side attendance heatmaps of the active people the caller may see."""
+	from omnitrack.permissions import can_access_user_data
 	days = int(days)
-	users = frappe.get_all("User", filters={"enabled": 1, "user_type": "System User"}, fields=["name", "full_name", "user_image"], limit=15)
+	users = frappe.get_all("User", filters={"enabled": 1, "user_type": "System User"}, fields=["name", "full_name", "user_image"])
+	users = [u for u in users if can_access_user_data(u.name)][:15]
 	team_data = []
 	for u in users:
 		u_heat = get_user_heatmap_data(user=u.name, days=days)

@@ -155,11 +155,15 @@
                 :href="m.meet_join_url"
                 target="_blank"
                 rel="noopener noreferrer"
-                :aria-label="`Join ${m.title || 'Team Meet'}`"
+                :aria-label="`${joinLabel(m)} ${m.title || 'Team Meet'}`"
                 class="shrink-0 inline-flex items-center gap-1.5 h-7 px-2 rounded text-base text-ink-gray-8 bg-surface-gray-2 hover:bg-surface-gray-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                @click="joinMeet(m)"
+                @auxclick.middle="joinMeet(m)"
               >
-                <FeatherIcon name="video" class="w-4 h-4" aria-hidden="true" />Join
+                <FeatherIcon name="video" class="w-4 h-4" aria-hidden="true" />{{ joinLabel(m) }}
               </a>
+              <!-- No link: people meet in one place or dial in, and their time still counts -->
+              <Button v-else-if="!m.has_ended && m.attendance !== 'Joined'" class="shrink-0" variant="subtle" icon-left="video" :label="`Join ${m.title || 'Team Meet'}`" @click="joinMeet(m)">Join</Button>
               <Button
                 v-else-if="m.has_ended && fileableFor(m).length && crossFileBlock !== m.name"
                 :id="`cf-open-${m.name}`"
@@ -170,7 +174,7 @@
               />
             </div>
 
-            <div v-if="!m.is_organizer && !m.has_ended" class="flex flex-wrap items-center gap-1.5" role="group" :aria-label="`Your reply to ${m.title || 'Team Meet'}`">
+            <div v-if="!m.is_organizer && !m.has_ended && !m.attendance" class="flex flex-wrap items-center gap-1.5" role="group" :aria-label="`Your reply to ${m.title || 'Team Meet'}`">
               <Button
                 v-for="r in replies"
                 :key="r.value"
@@ -182,6 +186,8 @@
                 @click="reply(m, r.value)"
               />
             </div>
+
+            <MeetRowActions :meet="m" :leave="leave" :cancel="cancel" />
 
             <form v-if="crossFileBlock === m.name" novalidate class="pt-1 space-y-3" :aria-label="`Log ${m.title || 'Team Meet'} for a teammate`" @submit.prevent="submitCrossFile(m)">
               <div>
@@ -215,6 +221,7 @@
 <script>
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
 import DayTimeFields from "../common/DayTimeFields.vue";
+import MeetRowActions from "./MeetRowActions.vue";
 import { localISO, spanMins, toHHMM, whenLine } from "../../utils/clockTime.js";
 import { planRefusal } from "../../utils/planWindow.js";
 import { focusListSearch, vInputAttrs } from "../../utils/popover.js";
@@ -224,7 +231,7 @@ const NO_LINK = { url: "", dial_in: "", source_label: "", provider: "" };
 
 export default {
   name: "ScheduledMeetSection",
-  components: { DayTimeFields },
+  components: { DayTimeFields, MeetRowActions },
   directives: { inputAttrs: vInputAttrs },
   props: {
     // "schedule", "upcoming", or anything else for neither (what was typed stays)
@@ -242,6 +249,9 @@ export default {
     // Each answers whether it went through, so a refused form keeps what was typed
     schedule: { type: Function, required: true },
     rsvp: { type: Function, required: true },
+    join: { type: Function, required: true },
+    leave: { type: Function, required: true },
+    cancel: { type: Function, required: true },
     crossFile: { type: Function, required: true },
   },
   setup(props) {
@@ -375,6 +385,12 @@ export default {
       if (m.my_rsvp !== status) props.rsvp(m.name, status);
     };
 
+    // The link stays after joining, to get back in after a dropped call
+    const joinLabel = (m) => (m.attendance === "Joined" ? "Open link" : "Join");
+    const joinMeet = (m) => {
+      if (m.attendance !== "Joined") props.join(m.name);
+    };
+
     // Only someone who was in the Meet has a block to log it on
     const fileableFor = (m) => {
       const inIt = (m.participants || []).filter((p) => p.user && p.rsvp_status !== "Declined").map((p) => p.user);
@@ -409,7 +425,7 @@ export default {
       focusListSearch, whenLine, durations, form, showMore, linkLine, scheduleRefusal, repeatRefusal, crossFileRefusal,
       projectOptions, taskOptions, teammateOptions, pickedPeople, timezoneOptions, recurrenceOptions,
       onSelectProject, onSelectTask, onSelectTimezone, onSelectRecurrence, submitSchedule,
-      groups, replies, peopleLine, reply, fileableFor,
+      groups, replies, peopleLine, reply, joinLabel, joinMeet, fileableFor,
       crossFileBlock, crossFileUser, crossFileNotes, onSelectCrossUser, openCrossFile, closeCrossFile, submitCrossFile,
     };
   },

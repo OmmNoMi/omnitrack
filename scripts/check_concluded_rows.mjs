@@ -22,6 +22,7 @@ eq(concludedRowStatus({ status: "Rescheduled", actual_hours: 0 }), { label: "Res
 
 eq(concludedRowHours(onPlan), "1.5h", "hours logged");
 eq(concludedRowHours({ actual_hours: 0 }), "", "no hours when nothing was logged");
+eq(concludedRowHours({ ...onPlan, actual_hours: 0.05, sessions: [] }), "3m", "a few minutes are not 0.0h");
 
 eq(concludedRowNote({ task_subject: "Ship it", deliverable_notes: "Ship it", sessions: [{ notes: "Ship it" }] }), "", "notes never repeat the title");
 eq(concludedRowNote({ task_subject: "Ship it", deliverable_notes: "", sessions: [{ notes: "a" }, { notes: "b\nmore" }] }), "b", "the latest session note, first line");

@@ -361,6 +361,29 @@
       "fieldtype": "Table",
       "label": "Meet Participants",
       "options": "OmniTrack Meet Participant"
+    },
+    {
+      "fieldname": "meet_attendance",
+      "fieldtype": "Select",
+      "options": "\nJoined\nLeft\nRecorded\nCovered",
+      "label": "Meet Attendance",
+      "read_only": 1,
+      "no_copy": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "meet_joined_at",
+      "fieldtype": "Datetime",
+      "label": "Joined At",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "meet_left_at",
+      "fieldtype": "Datetime",
+      "label": "Left At",
+      "read_only": 1,
+      "no_copy": 1
     }
   ],
   "permissions": [

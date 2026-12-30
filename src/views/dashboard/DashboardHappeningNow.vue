@@ -6,9 +6,9 @@
     :aria-label="(recording ? 'Recording: ' : 'Happening now: ') + title">
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
       <div class="min-w-0 flex-1" :title="details">
-        <p class="flex items-center gap-2 text-xs font-medium" :class="recording ? 'text-red-600' : 'text-blue-600'">
-          <span class="w-2 h-2 rounded-full" :class="recording ? 'bg-red-500 pulse-record' : 'bg-blue-600'" aria-hidden="true"></span>
-          <span>{{ recording ? 'Recording' : 'Now' }}</span>
+        <p class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium" :class="recording || inMeet ? (isDarkMode ? 'text-red-400' : 'text-red-700') : (isDarkMode ? 'text-blue-400' : 'text-blue-700')">
+          <span class="w-2 h-2 shrink-0 rounded-full" :class="recording || inMeet ? 'bg-red-500 pulse-record' : 'bg-blue-600'" aria-hidden="true"></span>
+          <span class="whitespace-nowrap">{{ recording ? 'Recording' : (inMeet ? 'Recording your time' : 'Now') }}</span>
           <span :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">· {{ formatBlockRange(block) }}<template v-if="project"> · {{ project }}</template></span>
         </p>
         <!-- The title is the way into the block: details, tasks, Reschedule and More live in the drawer -->
@@ -41,6 +41,12 @@
             {{ stopConfirm ? 'Stop anyway' : 'Stop & save' }}
           </Button>
         </template>
+        <!-- A Meet keeps its own time once joined, so it offers that and not a second clock -->
+        <template v-else-if="inMeet">
+          <a v-if="getMeetUrl(block)" :href="getMeetUrl(block)" target="_blank" rel="noopener noreferrer" :aria-label="'Open the link of ' + title" class="inline-flex items-center h-7 px-2 rounded text-base text-ink-gray-8 hover:bg-surface-gray-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" @click.stop>Open link</a>
+          <Button v-if="block.meet_series_id" variant="subtle" :label="'Leave ' + title" @click.stop="leaveMeet(block.name)">Leave</Button>
+        </template>
+        <Button v-else-if="block.meet_series_id" variant="solid" theme="blue" class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white" icon-left="video" :label="'Join ' + title" @click.stop="joinNow">Join</Button>
         <template v-else>
           <Button variant="solid" theme="blue" icon-left="play" label="Start session" :title="'Start a session on ' + title" @click.stop="startFocusBlock(block)" />
         </template>
@@ -66,6 +72,7 @@ export default {
   },
   computed: {
     recording() { return this.isTracking && this.trackerBlockName === this.block.name; },
+    inMeet() { return !this.recording && this.block.meet_attendance === 'Joined'; },
     stopConfirm() { return this.stopConfirmName === this.block.name; },
     title() { return blockTitle(this.block, 'Focus block'); },
     project() { return this.block.project_name || this.block.project || ''; },
@@ -80,6 +87,13 @@ export default {
       ].filter(Boolean).join(' · ');
     },
   },
+  methods: {
+    joinNow() {
+      const url = this.getMeetUrl(this.block);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      this.joinMeet(this.block.name);
+    },
+  },
   setup() {
     return useWorkstationContext([
       'discardConfirm',
@@ -87,9 +101,12 @@ export default {
       'focusSessionPointInput',
       'formatBlockRange',
       'formattedTime',
+      'getMeetUrl',
       'getNatureBadge',
       'isDarkMode',
       'isTracking',
+      'joinMeet',
+      'leaveMeet',
       'openAdjustModal',
       'openBlockDrawer',
       'openSwitchPicker',

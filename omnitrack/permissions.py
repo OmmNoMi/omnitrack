@@ -89,6 +89,12 @@ def can_access_user_data(target_user, session_user=None):
 	return False
 
 
+def require_user_access(target_user):
+	"""Refuses, unless the session user may see and manage this person's OmniTrack data."""
+	if not can_access_user_data(target_user):
+		frappe.throw(_("You can only do this with your own work blocks."), frappe.PermissionError)
+
+
 # How far back an employee may log time, today counted as day 1. 15 days lets people catch up on
 # a fortnight; a manager may log any day payroll has not closed.
 DEFAULT_LOG_DAYS_BACK = 15
@@ -436,6 +442,19 @@ def _shared_tasks_sql():
 	return None
 
 
+# A Meet or huddle is for the people in it. Its title, link and agenda stay hidden from the rest of the
+# project, who see the project's other blocks; managers and auditors still see everything.
+NOT_A_MEET_SQL = (
+	"(IFNULL(`tabPlanned Work Block`.`meet_series_id`, '') = ''"
+	" AND IFNULL(`tabPlanned Work Block`.`meet_attendance`, '') = '')"
+)
+
+
+def _is_meet(doc):
+	"""The same rule as NOT_A_MEET_SQL, for one block. Only Meets and huddles carry attendance."""
+	return bool(doc.get("meet_series_id") or doc.get("meet_attendance"))
+
+
 def client_block_condition(user):
 	"""What a client sees of a project's plan, as SQL on `tabPlanned Work Block`.
 
@@ -451,11 +470,13 @@ def client_block_condition(user):
 	persons = ", ".join(frappe.db.escape(p) for p in sorted(people))
 	shared = _shared_tasks_sql()
 	task_ok = f"IFNULL({t}.`task`, '') = ''" + (f" OR {t}.`task` IN ({shared})" if shared else "")
-	return f"({t}.`project` IN ({listed}) AND {t}.`employee` IN ({persons}) AND ({task_ok}))"  # nosec B608
+	return f"({t}.`project` IN ({listed}) AND {t}.`employee` IN ({persons}) AND ({task_ok}) AND {NOT_A_MEET_SQL})"  # nosec B608
 
 
 def client_may_see_block(doc, user):
 	"""The same rule as client_block_condition, for one block."""
+	if _is_meet(doc):
+		return False
 	if not doc.get("project") or doc.get("project") not in (projects_for(user, include_assigned=False) or []):
 		return False
 	if doc.get("employee") not in client_visible_people():
@@ -518,7 +539,7 @@ def get_work_block_permission_query_conditions(user=None):
 	projects = projects_for(user, include_assigned=False)
 	if projects:
 		listed = ", ".join(frappe.db.escape(p) for p in projects)
-		conditions.append(f"`tabPlanned Work Block`.`project` IN ({listed})")  # nosec B608
+		conditions.append(f"(`tabPlanned Work Block`.`project` IN ({listed}) AND {NOT_A_MEET_SQL})")  # nosec B608
 
 	return " OR ".join(conditions)
 
@@ -535,4 +556,6 @@ def has_work_block_permission(doc, ptype="read", user=None):
 	# Same rule as the list query
 	if is_project_client(user):
 		return client_may_see_block(doc, user)
+	if _is_meet(doc):
+		return False
 	return bool(doc.project) and doc.project in (projects_for(user, include_assigned=False) or [])

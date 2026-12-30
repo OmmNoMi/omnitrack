@@ -54,8 +54,10 @@ export default {
   },
   methods: {
     openMeet() {
-      const url = this.getMeetUrl(this.upNextBlock);
+      const b = this.upNextBlock;
+      const url = this.getMeetUrl(b);
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      if (b?.meet_series_id && b.meet_attendance !== 'Joined') this.joinMeet(b.name);
     },
   },
   setup() {
@@ -66,6 +68,7 @@ export default {
       'getStartsInText',
       'isBlockInNow',
       'isDarkMode',
+      'joinMeet',
       'openBlockDrawer',
       'startFocusBlock',
       'untrackedCurrentBlocks',
