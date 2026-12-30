@@ -1,5 +1,6 @@
 import { ref, computed, onUnmounted } from "vue";
 import { createHuddlePiP } from "./huddlePiP.js";
+import { createMeetActions } from "./useWorkstationMeet.js";
 
 /**
  * Virtual Co-Working Room (Discord-style Google Meet) + Timed Shared Huddle
@@ -18,13 +19,19 @@ export function useWorkstationVirtualRoom(w) {
     else showToast?.(why, "danger");
   };
   const virtualRoom = ref({
-    room_name: "Co-Work Room",
+    room_name: "Team Meet",
     room_url: "",
+    room_provider: "",
     can_edit: false,
     participants: [],
     is_in_room: false,
     active_huddle: null,
     pending_invite: null,
+    preset_durations: [15, 30, 45],
+    personal_meet_url: "",
+    personal_meet_dial_in: "",
+    upcoming_meets: [],
+    ended_meets: [],
   });
 
   const huddleRemainingSeconds = ref(0);
@@ -208,13 +215,21 @@ export function useWorkstationVirtualRoom(w) {
     if (!payload) return;
     const before = virtualRoom.value.active_huddle;
     virtualRoom.value = {
-      room_name: payload.room_name || "Co-Work Room",
+      room_name: payload.room_name || "Team Meet",
       room_url: payload.room_url || "",
+      room_provider: payload.room_provider || "",
       can_edit: !!payload.can_edit,
       participants: payload.participants || [],
       is_in_room: !!payload.is_in_room,
       active_huddle: payload.active_huddle || null,
       pending_invite: payload.pending_invite || null,
+      preset_durations: Array.isArray(payload.preset_durations) && payload.preset_durations.length
+        ? payload.preset_durations
+        : [15, 30, 45],
+      personal_meet_url: payload.personal_meet_url || "",
+      personal_meet_dial_in: payload.personal_meet_dial_in || "",
+      upcoming_meets: Array.isArray(payload.upcoming_meets) ? payload.upcoming_meets : [],
+      ended_meets: Array.isArray(payload.ended_meets) ? payload.ended_meets : [],
     };
     const now = virtualRoom.value.active_huddle;
     // The poll also has to do what the live events do, for when they don't arrive
@@ -265,6 +280,10 @@ export function useWorkstationVirtualRoom(w) {
 
   const joinVirtualRoom = async (openMeetTab = true) => {
     virtualRoomError.value = "";
+    if (openMeetTab && !virtualRoom.value.room_url) {
+      showToast?.("No Meet link configured yet. Set a project, client, personal, or team link first.", "warning");
+      return;
+    }
     if (openMeetTab && virtualRoom.value.room_url) {
       window.open(virtualRoom.value.room_url, "_blank", "noopener");
     }
@@ -397,6 +416,27 @@ export function useWorkstationVirtualRoom(w) {
     }
   };
 
+  const {
+    previewMeetLink,
+    savePersonalMeet,
+    scheduleMeet,
+    rsvpMeet,
+    joinMeet,
+    leaveMeet,
+    cancelMeet,
+    updateMeet,
+    crossFileMeetSession,
+  } = createMeetActions({
+    postJSON,
+    showToast,
+    refused,
+    virtualRoomError,
+    virtualRoom,
+    virtualRoomLoading,
+    refreshVirtualRoom,
+    fetchWorkstationData,
+  });
+
   onUnmounted(() => {
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
     if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
@@ -407,24 +447,11 @@ export function useWorkstationVirtualRoom(w) {
   });
 
   Object.assign(w, {
-    showVirtualRoomModal,
-    virtualRoomLoading,
-    virtualRoomError,
-    virtualRoom,
-    pendingSentHuddle,
-    huddleRemainingSeconds,
-    huddlePhase,
-    formatCountdown,
-    applyVirtualRoomPayload,
-    bindVirtualRoomLive,
-    refreshVirtualRoom,
-    saveVirtualRoomSettings,
-    joinVirtualRoom,
-    leaveVirtualRoom,
-    sendHuddleInvite,
-    respondHuddleInvite,
-    extendHuddle,
-    endHuddle,
-    openHuddlePiP,
+    showVirtualRoomModal, virtualRoomLoading, virtualRoomError, virtualRoom, pendingSentHuddle,
+    huddleRemainingSeconds, huddlePhase, formatCountdown, applyVirtualRoomPayload, bindVirtualRoomLive,
+    refreshVirtualRoom, saveVirtualRoomSettings, joinVirtualRoom, leaveVirtualRoom,
+    sendHuddleInvite, respondHuddleInvite, extendHuddle, endHuddle, openHuddlePiP,
+    previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, crossFileMeetSession,
+    joinMeet, leaveMeet, cancelMeet, updateMeet,
   });
 }

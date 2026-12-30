@@ -44,6 +44,7 @@ def process_daily_attendance_synthesis():
 @frappe.whitelist()
 def process_offline_sync(data=None):
 	"""Processes queued offline mutations sent from client desk / mobile sessions."""
+	from omnitrack.permissions import require_user_access
 	if isinstance(data, str):
 		data = json.loads(data)
 	synced = []
@@ -55,6 +56,8 @@ def process_offline_sync(data=None):
 		if doctype == "Planned Work Block" and doc_data:
 			doc = frappe.new_doc(doctype)
 			doc.update(doc_data)
+			doc.employee = doc.employee or frappe.session.user
+			require_user_access(doc.employee)
 			doc.insert(ignore_permissions=True)
 			synced.append(doc.name)
 	return {"status": "success", "synced_records": synced}

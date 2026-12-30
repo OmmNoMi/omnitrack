@@ -120,6 +120,11 @@ The physical reality of sitting at the desk with the stopwatch running.
 
 At no point in that sequence is a new Planned Work Block created.
 
+### Meets and huddles
+Each person in a Meet has their **own** Planned Work Block, and sees only the Meets they organise or are invited to. Joining starts their attendance; leaving, or the Meet's end, records it as a Work Session on that block. The same minute is recorded once: time a stopwatch or another block already holds is left out. A Meet nobody joined records nothing.
+
+The organiser can change or cancel a Meet until it starts, for one date or for it and the later ones. A change is made on **every** person's block; moving the time sets each reply back to Pending, any other change keeps them. The organiser edits the time on the clock of the Meet's own time zone.
+
 ---
 
 ## 6. The Disconnect (The Defect This Document Resolves)

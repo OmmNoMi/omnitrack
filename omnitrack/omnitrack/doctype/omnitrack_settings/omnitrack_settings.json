@@ -344,24 +344,48 @@
     {
       "fieldname": "sb_virtual_room",
       "fieldtype": "Section Break",
-      "label": "Virtual Co-Working Room"
+      "label": "Team Meet & Scheduling"
     },
     {
       "fieldname": "virtual_room_name",
       "fieldtype": "Data",
-      "label": "Virtual Room Name",
-      "default": "Co-Work Room"
+      "label": "Default Meet Name",
+      "default": "Team Meet"
     },
     {
       "fieldname": "virtual_room_url",
       "fieldtype": "Data",
-      "label": "Google Meet URL"
+      "label": "Default Meet Join URL"
     },
     {
       "fieldname": "virtual_room_link_hosts",
       "fieldtype": "Small Text",
       "label": "Other Meeting Sites Allowed",
-      "description": "Room and huddle links must be on meet.google.com. To allow another site, write its name here, such as zoom.us, one per line. Its subdomains are allowed too."
+      "description": "Room, huddle, Meet, project and client links must be on meet.google.com. To allow another site, write its name here, such as zoom.us, one per line. Its subdomains are allowed too."
+    },
+    {
+      "fieldname": "meet_preset_durations",
+      "fieldtype": "Data",
+      "label": "Meet Preset Durations (minutes)",
+      "default": "15, 30, 45"
+    },
+    {
+      "fieldname": "meet_auto_close_grace_secs",
+      "fieldtype": "Int",
+      "label": "Meet Auto-Close Grace (seconds)",
+      "default": 1800
+    },
+    {
+      "fieldname": "meet_reminder_lead_mins",
+      "fieldtype": "Int",
+      "label": "Meet Reminder Lead Time (minutes)",
+      "default": 10
+    },
+    {
+      "fieldname": "meet_default_billable_clients",
+      "fieldtype": "Check",
+      "label": "Client Meets Billable by Default",
+      "default": 1
     }
   ],
   "permissions": [

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, get_datetime, get_time, getdate, now_datetime, nowdate
-from omnitrack.api import virtual_room
+from omnitrack.api import meet_attendance, virtual_room
 
 
 class TestVirtualRoom(FrappeTestCase):
@@ -25,9 +25,14 @@ class TestVirtualRoom(FrappeTestCase):
 		self.orig_link_hosts = settings.virtual_room_link_hosts
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", "")
 		frappe.cache().delete_value(virtual_room.PRESENCE_HASH_KEY)
+		# A stopwatch left running on this site makes huddle time wait for it
+		self.orig_timer = frappe.db.get_default("omnitrack_active_session", "Administrator")
+		frappe.defaults.clear_default("omnitrack_active_session", parent="Administrator")
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+		if self.orig_timer:
+			frappe.db.set_default("omnitrack_active_session", self.orig_timer, parent="Administrator")
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", self.orig_room_name)
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", self.orig_room_url)
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", self.orig_link_hosts)
@@ -471,7 +476,7 @@ class TestVirtualRoom(FrappeTestCase):
 		_peer, active = self._start_huddle()
 		blocks = list(active["participant_blocks"].values())
 		self.assertEqual(len(blocks), 2)
-		real, calls = virtual_room.append_session_rows, []
+		real, calls = meet_attendance.append_session_rows, []
 
 		def fail_on_second(*args, **kwargs):
 			calls.append(1)
@@ -480,13 +485,13 @@ class TestVirtualRoom(FrappeTestCase):
 			return real(*args, **kwargs)
 
 		frappe.db.savepoint("huddle_end")
-		with patch.object(virtual_room, "append_session_rows", side_effect=fail_on_second):
+		with patch.object(meet_attendance, "append_session_rows", side_effect=fail_on_second):
 			with self.assertRaises(frappe.ValidationError):
 				virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
 		frappe.db.rollback(save_point="huddle_end")
 		self.assertEqual(virtual_room._get_huddle(active["huddle_id"])["status"], "active")
 
-		with patch.object(virtual_room, "refresh_after_logging") as refresh:
+		with patch.object(meet_attendance, "refresh_after_logging") as refresh:
 			ended = virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
 		self.assertFalse(ended.get("already_closed"))
 		for name in blocks:
@@ -523,10 +528,9 @@ class TestVirtualRoom(FrappeTestCase):
 		yesterday = add_days(today, -1)
 		huddle = virtual_room._get_huddle(active["huddle_id"])
 		huddle["started_at"] = f"{yesterday} 23:50:00"
-		huddle["joined_at"] = dict.fromkeys(huddle["joined_at"], f"{yesterday} 23:50:00")
 		virtual_room._save_huddle(huddle)
 		for name in active["participant_blocks"].values():
-			frappe.db.set_value("Planned Work Block", name, {"work_date": yesterday, "start_time": "23:50:00"})
+			frappe.db.set_value("Planned Work Block", name, {"work_date": yesterday, "start_time": "23:50:00", "meet_joined_at": f"{yesterday} 23:50:00"})
 		with patch.object(virtual_room, "now_datetime", return_value=get_datetime(f"{today} 00:10:00")):
 			virtual_room.end_huddle(active["huddle_id"], save_timesheet=True)
 		for name in active["participant_blocks"].values():

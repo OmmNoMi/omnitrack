@@ -212,8 +212,8 @@ for (const f of vueFiles) {
   for (const m of src.matchAll(/<Combobox\b([^>]*)>/g)) {
     comboboxCount++;
     // Named by aria-label, or by a <label for> its id (frappe-ui puts the id on the input)
-    const id = (m[1].match(/\sid="([^"]+)"/) || [])[1];
-    assert.ok(/aria-label=/.test(m[1]) || (id && src.includes(`<label for="${id}"`)), `FAIL: <Combobox> in ${path.basename(f)} needs an aria-label or a <label for> its id`);
+    const [, bound = '', id] = m[1].match(/\s(:?)id="([^"]+)"/) || [];
+    assert.ok(/aria-label=/.test(m[1]) || (id && src.includes(`<label ${bound}for="${id}"`)), `FAIL: <Combobox> in ${path.basename(f)} needs an aria-label or a <label for> its id`);
     assert.ok(/v-model=/.test(m[1]) || (/:model-value=/.test(m[1]) && /@update:model-value=/.test(m[1])), `FAIL: <Combobox> in ${path.basename(f)} needs a v-model (or :model-value with @update:model-value)`);
   }
 }

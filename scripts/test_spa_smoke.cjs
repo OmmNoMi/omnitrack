@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const { build: buildFixtures } = require('./fixtures/spa_smoke_data.cjs');
+const { smokeMeetDialog } = require('./smoke_meet_dialog.cjs');
 const fx = buildFixtures();
 
 const root = path.resolve(__dirname, '..');
@@ -38,6 +39,9 @@ const html = rawHtml
 
 const problems = [];
 const apiCalls = new Set();
+// What a test makes the server answer, by method, and what the app has posted
+const replies = {};
+const posts = [];
 const note = (kind, msg) => problems.push(`${kind}: ${String(msg).split('\n')[0].slice(0, 300)}`);
 
 const vc = new VirtualConsole();
@@ -76,15 +80,21 @@ w.omnitrack_boot = true;
 // No real network: socket.io's polling transport would otherwise dial localhost.
 w.XMLHttpRequest = class { open() {} send() {} setRequestHeader() {} abort() {} addEventListener() {} };
 w.WebSocket = class { constructor() { setTimeout(() => this.onerror && this.onerror(new Error('offline')), 0); } send() {} close() {} };
-w.fetch = async (url) => {
+w.fetch = async (url, options = {}) => {
   const m = String(url).split('/api/method/')[1] || String(url);
   const method = m.split('?')[0].replace('omnitrack.api.', '');
   apiCalls.add(method);
+  if (options.method === 'POST') posts.push({ method, body: JSON.parse(options.body || '{}') });
+  if (replies[method] && replies[method].__refused) {
+    const _server_messages = JSON.stringify([JSON.stringify({ message: replies[method].__refused })]);
+    return { ok: false, status: 417, json: async () => ({ _server_messages }), text: async () => '' };
+  }
   const bodies = {
     get_workstation_data: fx.workstation,
     get_planner_data: fx.planner,
     get_pending_team_approvals: fx.approvals,
-    get_active_session: null
+    get_active_session: null,
+    ...replies
   };
   const message = method in bodies ? bodies[method] : null;
   return { ok: true, status: 200, json: async () => ({ message }), text: async () => '' };
@@ -172,6 +182,9 @@ function unresolvedComponents() {
     state[flag] = false;
     await tick(60);
   }
+  // 3. The Meet dialog in use, not only open.
+  await smokeMeetDialog({ w, state, check, tick, replies, posts, room: fx.room });
+
   check('all dialogs closed afterwards', w.document.querySelectorAll('[role="dialog"]').length === 0);
   check('page scroll lock released', !w.document.documentElement.style.overflow);
 

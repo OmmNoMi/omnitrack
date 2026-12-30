@@ -475,6 +475,12 @@ A toast sits behind an open frappe-ui Dialog and is gone before anyone reads it,
 ## Gotcha: a poll must not restart a timer
 `applyVirtualRoomPayload` runs on every poll. Clearing and setting an interval there puts its next tick off each time, so a 60 s heartbeat under a poll as frequent never fires. Keep a running one: `timer ||= setInterval(...)`. `scripts/check_huddle_countdown.mjs` checks it.
 
+## Gotcha: MariaDB 11.6+ refuses a locking read of a row that just changed
+With `innodb_snapshot_isolation` (on by default there), `for_update` on a row another request changed after this one's first read raises error 1020, a `QueryDeadlockError` and an HTTP 500. An endpoint two tabs or two people can press together carries `@retry_on_clash` (`utils/clash_retry.py`), under `@frappe.whitelist`, and must not commit. Do not put it on anything that may already have saved: the second try would save twice.
+
+## Gotcha: joining a Meet records time only through `record_attendance`
+`api/meet_attendance.py` is the one place a Meet becomes a Work Session. It holds the person's User row, reads their sessions with `for_update`, and adds only the minutes nothing else covers. While their stopwatch covers the Meet it waits, and fills in the rest after the stopwatch is saved. Never append a session to a Meet's block anywhere else.
+
 ## Gotcha: the workstation page has no `frappe.realtime`
 `/omnitrack` is a www page, not Desk, so `window.frappe` is undefined there. A listener on `window.frappe.realtime` never runs and nothing complains; the smoke test stubs it, which hides that. Listen on the socket `useWorkstationEod.js` opens (`bindVirtualRoomLive(socket)` for the room).
 

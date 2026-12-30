@@ -22,6 +22,8 @@ export function concludedRowStatus(b, now) {
 // Hours logged, shown at the row's end. Nothing when nothing was logged: the chip says so.
 export function concludedRowHours(b, now) {
   const act = countedHours(b, now);
+  // Three minutes in a Meet would read "0.0h"
+  if (act > 0 && act < 0.1) return Math.max(1, Math.round(act * 60)) + 'm';
   return act > 0 ? hrs(act) : '';
 }
 

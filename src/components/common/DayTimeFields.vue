@@ -28,9 +28,9 @@
         <!-- As in Google Calendar: the end list starts after the start and names each length.
              Both accept typing ("2pm", "14:30"); the list is every 15 minutes. -->
         <div class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 [&_input]:h-9 [&_input]:text-base" @pointerdown.capture="noteTimeTap" @click.capture="keepTapCaret">
-          <TimePicker variant="outline" :model-value="start" placeholder="Start" :interval="15" @update:model-value="setStart" />
+          <div v-input-attrs="{ 'aria-label': 'Start' }"><TimePicker variant="outline" :model-value="start" placeholder="Start" :interval="15" @update:model-value="setStart" /></div>
           <span :class="mutedText" aria-hidden="true">–</span>
-          <TimePicker variant="outline" :model-value="end" placeholder="End" :options="endOptions" placement="bottom-end" @update:model-value="$emit('update:end', $event)" />
+          <div v-input-attrs="{ 'aria-label': 'End' }"><TimePicker variant="outline" :model-value="end" placeholder="End" :options="endOptions" placement="bottom-end" @update:model-value="$emit('update:end', $event)" /></div>
         </div>
         <!-- A session's quick fixes: when it really started, and when it ended -->
         <div v-if="quickAdjust" class="flex flex-col gap-1.5 pt-0.5">

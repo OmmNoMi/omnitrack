@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime, get_system_timezone, now_datetime, nowdate
-from omnitrack.api.timesheet import append_session_rows, refresh_after_logging
+from omnitrack.api.meet_attendance import SETTLED, record_attendance, slot_datetimes
 from omnitrack.permissions import can_access_user_data, check_timesheet_date_permission, is_project_client
 
 PRESENCE_HASH_KEY = "omnitrack:virtual_room:participants_hash"
@@ -25,7 +25,7 @@ TAB_CLOSED_TTL_SECONDS = 30  # time for a reload; opening the page later is not 
 HUDDLE_TTL_SECONDS = 14400  # 4 hours max active huddle TTL
 INVITE_TTL_SECONDS = 120    # 2 minutes invite window
 ADMIN_ROLES = ("System Manager", "OmniTrack Admin", "OmniTrack Manager")
-DEFAULT_ROOM_NAME = "Co-Work Room"
+DEFAULT_ROOM_NAME = "Team Meet"
 MEET_HOST = "meet.google.com"
 HOST_NAME = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 
@@ -126,21 +126,33 @@ def _is_meeting_link(url, hosts):
 	return host == MEET_HOST or any(host == h or host.endswith(f".{h}") for h in hosts)
 
 
-def clean_link(url, hosts=None):
+def clean_link(url, hosts=None, title=None):
 	"""A link people will be sent to: on Google Meet or a site an admin allowed, or nothing."""
 	clean = (url or "").strip()
 	if not clean:
 		return ""
 	hosts = link_hosts() if hosts is None else hosts
 	if not _is_meeting_link(clean, hosts):
-		frappe.throw(_("The link must start with https:// and be on one of these sites: {0}").format(", ".join([MEET_HOST, *hosts])))
+		frappe.throw(
+			_("The link must start with https:// and be on one of these sites: {0}").format(", ".join([MEET_HOST, *hosts])),
+			title=title,
+		)
 	return clean
 
 
-def _room_link():
-	"""The room's saved link. One saved before the rule, or on a site no longer allowed, is not offered."""
-	url = (frappe.db.get_single_value("OmniTrack Settings", "virtual_room_url") or "").strip()
-	return url if url and _is_meeting_link(url, link_hosts()) else ""
+def shown_link(url):
+	"""A saved link. One saved before the rule, or on a site no longer allowed, is not offered."""
+	clean = (url or "").strip()
+	return clean if clean and _is_meeting_link(clean, link_hosts()) else ""
+
+
+def clean_link_rows(doc, table, field, hosts=None):
+	"""Refuse a bad link where it is typed. Rows as they were pass, unless the allowed sites change too."""
+	before = doc.get_doc_before_save()
+	kept = {row.get(field) for row in before.get(table)} if before and hosts is None else set()
+	for row in doc.get(table) or []:
+		if row.get(field) not in kept:
+			row.set(field, clean_link(row.get(field), hosts, title=_("Row {0}: {1}").format(row.idx, _(row.meta.get_label(field)))))
 
 
 def _site_epoch_ms(site_dt):
@@ -186,12 +198,16 @@ def get_virtual_room_payload(user=None):
 	user = user or frappe.session.user
 	if user == "Guest" or is_project_client(user):
 		return None
-	settings = frappe.get_cached_doc("OmniTrack Settings")
+	from omnitrack.api.meet import detect_meet_provider, get_meet_settings, get_meets_for_user
+
+	cfg = get_meet_settings()
 	presence = _load_presence()
 	participants = {uid: info for uid, info in presence.items() if not info.get("tab_closed")}
+	room_url = cfg["default_url"]
 	return {
-		"room_name": getattr(settings, "virtual_room_name", None) or DEFAULT_ROOM_NAME,
-		"room_url": _room_link(),
+		"room_name": cfg["default_name"] or DEFAULT_ROOM_NAME,
+		"room_url": room_url,
+		"room_provider": detect_meet_provider(room_url),
 		"can_edit": _can_edit_room(user),
 		"participants": list(participants.values()),
 		# Still true just after a reload: the page then sends a heartbeat, which brings them back
@@ -199,6 +215,10 @@ def get_virtual_room_payload(user=None):
 		"active_huddle": _get_active_huddle_for_user(user),
 		"pending_invite": _get_pending_invite_for_user(user),
 		"sent_invite": _get_sent_invite_for_user(user),
+		"preset_durations": cfg["preset_durations"],
+		"personal_meet_url": shown_link(frappe.db.get_default("omnitrack_personal_meet_url", parent=user) or ""),
+		"personal_meet_dial_in": frappe.db.get_default("omnitrack_personal_meet_dial_in", parent=user) or "",
+		**get_meets_for_user(user),
 	}
 
 
@@ -340,7 +360,10 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	init_profile = _user_profile(initiator)
 	target_profiles = [_user_profile(u) for u in targets]
 
-	resolved_meet_url = clean_link(meet_url) or _room_link()
+	from omnitrack.api.meet import resolve_meet_link
+
+	link_info = resolve_meet_link(project=clean_project, organizer=initiator, custom_url=meet_url)
+	resolved_meet_url = link_info["url"]
 
 	huddle = {
 		"huddle_id": huddle_id,
@@ -393,6 +416,9 @@ def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt,
 		block.pairing_partner = partner
 	block.work_item_label = f"Huddle: {topic}"
 	block.deliverable_notes = f"Timed Huddle ({duration_mins}m): {topic}"
+	# Each person's time counts from when they came in, not from when the huddle began
+	block.meet_attendance = "Joined"
+	block.meet_joined_at = start_dt
 	block.insert(ignore_permissions=True)
 	return block
 
@@ -470,9 +496,6 @@ def respond_huddle_invite(huddle_id, accept=True):
 		if user not in accepted_users:
 			accepted_users.append(user)
 
-		# Each person's time counts from when they came in
-		huddle["joined_at"] = {huddle["initiator"]: huddle["started_at"], **(huddle.get("joined_at") or {})}
-		huddle["joined_at"].setdefault(user, now_dt.strftime("%Y-%m-%d %H:%M:%S"))
 		huddle["participant_blocks"] = blocks
 		huddle["accepted_users"] = accepted_users
 		_save_huddle(huddle)
@@ -487,15 +510,6 @@ def respond_huddle_invite(huddle_id, accept=True):
 				pass
 
 		return huddle
-
-
-def _logged_span(from_dt, to_dt):
-	"""At least a minute, and never reaching back past midnight to get it."""
-	if (to_dt - from_dt).total_seconds() < 60:
-		from_dt = max(to_dt - timedelta(minutes=1), to_dt.replace(hour=0, minute=0, second=0, microsecond=0))
-		if to_dt <= from_dt:
-			to_dt = from_dt + timedelta(minutes=1)
-	return from_dt, to_dt, round((to_dt - from_dt).total_seconds() / 3600.0, 2) or 0.02
 
 
 def _huddle_blocks(huddle):
@@ -525,6 +539,12 @@ def extend_huddle(huddle_id, extra_mins=10):
 		# The blocks move too: the cleanup reads their end time and would cancel a huddle still running
 		for block in _huddle_blocks(huddle):
 			block.end_time = new_end.strftime("%H:%M:%S")
+			if block.meet_attendance in SETTLED:
+				# Its time was recorded when the huddle ran out; the extra minutes are a new stretch
+				block.meet_attendance = "Joined"
+				block.meet_joined_at = now_datetime()
+				block.meet_left_at = None
+				block.status = "In Progress"
 			block.save(ignore_permissions=True)
 		_save_huddle(huddle)
 
@@ -551,55 +571,50 @@ def end_huddle(huddle_id, save_timesheet=True):
 			return {"ok": True, "already_closed": True}
 
 		now_dt = now_datetime()
-		started_dt, _end, actual_hours = _logged_span(get_datetime(huddle.get("started_at") or now_dt), now_dt)
+		started_dt = get_datetime(huddle.get("started_at") or now_dt)
+		if (now_dt - started_dt).total_seconds() < 60:
+			day_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+			started_dt = max(now_dt - timedelta(minutes=1), day_start)
+			if now_dt <= started_dt:
+				now_dt = started_dt + timedelta(minutes=1)
+		elapsed_secs = max(60, int((now_dt - started_dt).total_seconds()))
+		actual_hours = round(elapsed_secs / 3600.0, 2)
+		if actual_hours <= 0:
+			actual_hours = 0.02
 
 		should_save = str(save_timesheet).lower() in ("1", "true", "yes") if not isinstance(save_timesheet, bool) else save_timesheet
+		session_date = started_dt.strftime("%Y-%m-%d")
 		if should_save:
-			check_timesheet_date_permission(started_dt.strftime("%Y-%m-%d"), user=user)
+			check_timesheet_date_permission(session_date, user=user)
 
-		logged_blocks = []
 		session_marker = f"[huddle:{huddle_id}]"
-		person_of = {name: person for person, name in (huddle.get("participant_blocks") or {}).items()}
-		joined_at = huddle.get("joined_at") or {}
 		for block in _huddle_blocks(huddle):
 			if not should_save:
+				if block.sessions:
+					continue
 				block.status = "Cancelled"
 				block.save(ignore_permissions=True)
 				continue
 
-			if any(session_marker in (getattr(r, "notes", "") or "") for r in (block.sessions or [])):
+			# Already recorded: a retry after a failed save, or the minute job closed it
+			if block.meet_attendance in SETTLED or any(
+				session_marker in (getattr(r, "notes", "") or "") for r in (block.sessions or [])
+			):
 				continue
-
-			own_start, own_end, own_hours = _logged_span(
-				get_datetime(joined_at.get(person_of.get(block.name)) or started_dt), now_dt
-			)
-			block.start_time = own_start.strftime("%H:%M:%S")
-			block.end_time = own_end.strftime("%H:%M:%S")
-			block.duration_hours = own_hours
-			block.status = "Completed"
-			append_session_rows(
-				block,
-				own_start.strftime("%Y-%m-%d"),
-				own_start.strftime("%H:%M:%S"),
-				own_end.strftime("%H:%M:%S"),
-				hours=own_hours,
-				notes=f"Huddle ({huddle.get('topic', 'Team Huddle')}) {session_marker}",
-				logged_via="Stopwatch",
-				task_nature="Work",
-			)
+			block.meet_joined_at = block.meet_joined_at or started_dt
+			block.meet_left_at = now_dt
+			block.meet_attendance = "Left"
 			block.save(ignore_permissions=True)
-			logged_blocks.append(block)
+			# Waits, and is retried every minute, while this person's stopwatch covers the time
+			record_attendance(block.name)
 
 		# Ended only once every block is saved. A failed save rolls the database back but not Redis,
 		# so marking it first would turn the retry into "already closed" and lose everyone's time.
-		# The marker in the notes is what stops a retry from logging the same huddle twice.
+		# Each block's attendance is what stops a retry from logging the same huddle twice.
 		huddle["status"] = "ended"
 		huddle["ended_at"] = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 		huddle["actual_hours"] = actual_hours
 		_save_huddle(huddle)
-
-		for block in logged_blocks:
-			refresh_after_logging(block)
 
 		for participant in ({huddle["initiator"], *(huddle.get("accepted_users") or []), *(huddle.get("target_users") or [])}):
 			frappe.cache().delete_value(f"{USER_HUDDLE_PREFIX}{participant}")
@@ -613,7 +628,10 @@ def end_huddle(huddle_id, save_timesheet=True):
 
 def close_expired_huddle_blocks(now_dt=None):
 	"""Scheduled cleanup: cancels any In Progress huddle blocks whose end time passed
-	at least 30 minutes ago and that have no logged sessions."""
+	at least the configured grace period ago and that have no logged sessions."""
+	from omnitrack.api.meet import get_meet_settings
+
+	grace_secs = get_meet_settings()["auto_close_grace_secs"]
 	now_dt = now_dt or now_datetime()
 	open_blocks = frappe.get_all(
 		"Planned Work Block",
@@ -624,19 +642,16 @@ def close_expired_huddle_blocks(now_dt=None):
 			"unplanned": 1,
 			"deliverable_notes": ["like", "Timed Huddle (%"],
 		},
-		fields=["name", "work_date", "start_time", "end_time", "actual_hours"],
+		fields=["name", "work_date", "start_time", "end_time", "actual_hours", "meet_attendance"],
 		limit=200,
 	)
 	for row in open_blocks:
-		if flt(row.get("actual_hours")) > 0:
+		# One with attendance is recorded, not cancelled (meet_attendance.record_finished_attendance)
+		if flt(row.get("actual_hours")) > 0 or row.get("meet_attendance"):
 			continue
 		try:
-			end_dt = get_datetime(f"{row['work_date']} {row['end_time'] or '23:59:59'}")
-			if row.get("start_time") and row.get("end_time"):
-				start_dt = get_datetime(f"{row['work_date']} {row['start_time']}")
-				if end_dt < start_dt:
-					end_dt = end_dt + timedelta(days=1)
-			if (now_dt - end_dt).total_seconds() >= 1800:
+			end_dt = slot_datetimes(row)[1]
+			if (now_dt - end_dt).total_seconds() >= grace_secs:
 				doc = frappe.get_doc("Planned Work Block", row["name"])
 				if not doc.sessions:
 					doc.status = "Cancelled"

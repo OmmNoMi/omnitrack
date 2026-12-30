@@ -327,7 +327,13 @@ class PlannedWorkBlock(OptionalLinks, Document):
 			today = frappe.utils.getdate(frappe.utils.nowdate())
 			block_date = frappe.utils.getdate(self.work_date) if self.work_date else today
 
-			if actual <= 0:
+			if actual <= 0 and self.meet_attendance in ("Joined", "Left"):
+				# In the Meet, or its time waits for the stopwatch (api/meet_attendance.py)
+				self.status = "In Progress"
+			elif actual <= 0 and self.meet_attendance == "Covered":
+				# Attended, with the time already on another block
+				self.status = "Completed"
+			elif actual <= 0:
 				if block_date < today:
 					self.status = "Missed"
 				elif self.status in (None, "", "Draft", "In Progress", "Completed", "Logged (Full)", "Logged (Partial)", "Logged (Over)"):

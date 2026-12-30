@@ -40,6 +40,17 @@
       "label": "Project Variance Alert Threshold (Hours)",
       "default": 1.0,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "meeting_url",
+      "fieldtype": "Data",
+      "label": "Project Meet Join URL",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "meeting_dial_in",
+      "fieldtype": "Data",
+      "label": "Project Meet Dial-In"
     }
   ],
   "permissions": [],

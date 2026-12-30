@@ -545,6 +545,7 @@ def run_migration_from_site_files(dry_run=False):
 @frappe.whitelist()
 def remap_work_block_users(custom_map=None):
 	"""Remap employee and owner on Planned Work Blocks based on confirmed user accounts."""
+	frappe.only_for("System Manager")
 	if custom_map and isinstance(custom_map, str):
 		import json
 		custom_map = json.loads(custom_map)

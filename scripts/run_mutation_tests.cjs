@@ -1360,7 +1360,7 @@ runMutationTest('A page load evicts an overnight session again', SRC('src/compos
 runMutationTest('A day-old session is silently ignored again', SRC('src/composables/useWorkstationSessionSync.js'),
   (code) => code.replace('    const elapsed = Math.max(0, Math.max(serverElapsed, localElapsed));\n', '    const elapsed = Math.max(0, Math.max(serverElapsed, localElapsed));\n    if (elapsed >= 86400) return false;\n'), SR, 'no age limit drops a session');
 runMutationTest('Reading the session deletes a day-old one again', SRC('omnitrack/api/stopwatch.py'),
-  (code) => code.replace('\tif not data or not isinstance(data, dict):\n\t\treturn None\n\n\t# A start more than', '\tif not data or not isinstance(data, dict):\n\t\treturn None\n\tfrappe.cache.hdel("omnitrack:active_session", target_user)\n\n\t# A start more than'), SR, 'reading the session never deletes it');
+  (code) => code.replace('\tif not data or not isinstance(data, dict):\n\t\treturn None\n\n\t# A start more than', '\tif not data or not isinstance(data, dict):\n\t\treturn None\n\tfrappe.cache.hdel("omnitrack:active_session", user)\n\n\t# A start more than'), SR, 'reading the session never deletes it');
 runMutationTest("The dialog's time hides that it was yesterday", SRC('src/utils/clockTime.js'),
   (code) => code.replace('if (daysAgo === 1) return at + " yesterday";', 'if (daysAgo === 1) return at;'), SR, 'a time from yesterday was yesterday');
 runMutationTest('The still-working dialog stops the session in one press', SRC('src/components/dialogs/InactivityGovernorModal.vue'),
@@ -1465,6 +1465,10 @@ runMutationTest('The list search helper focuses nothing', SRC('src/utils/popover
   (code) => code.replace('if (box) box.focus();', 'if (box) return;'), FF, 'focusListSearch focuses the search box');
 runMutationTest('A dialog opens its date picker on open again', SRC('src/components/common/FDialog.vue'),
   (code) => code.replace(' && !opensOnFocus(el))', ')'), FF, 'skips a field that opens a popup');
+runMutationTest('A long form scrolls its own buttons out of sight again', SRC('src/components/common/FDialog.vue'),
+  (code) => code.replace('class="sticky z-10 ', 'class="'), FF, 'stay in sight while a long form scrolls');
+runMutationTest('The pinned buttons cover the focused field', SRC('src/components/common/FDialog.vue'),
+  (code) => code.replace(' scroll-pb-20', ''), FF, 'never cover the focused field');
 runMutationTest('The Due picker loses its name', SRC('src/components/dialogs/TaskFormDialog.vue'),
   (code) => code.replace("{ 'aria-label': 'Due', 'aria-haspopup': 'dialog' }", "{ 'aria-haspopup': 'dialog' }"), FF, 'has no aria-label');
 runMutationTest('The day field\'s name goes back on the DatePicker, which drops it', SRC('src/components/common/DayTimeFields.vue'),
@@ -1795,6 +1799,24 @@ runMutationTest('A refused huddle invite is a toast behind the dialog', ROOMJS,
   (code) => code.replace('refused("Not sent.", e)', 'showToast?.(e?.message, "danger")'), DR, 'Send invite says why in the dialog');
 runMutationTest('A refused huddle invite empties the form', ROOMDLG,
   (code) => code.replace('if (!sent) return;', ''), DR, 'a refused invite keeps the form');
+runMutationTest('A refused Meet is a toast behind the dialog', SRC('src/composables/useWorkstationMeet.js'),
+  (code) => code.replace('refused("Not scheduled.", e)', 'showToast?.(e?.message, "danger")'), DR, 'Schedule Meet says why in the dialog');
+runMutationTest('A refused Meet empties the form', SRC('src/components/dialogs/MeetForm.vue'),
+  (code) => code.replace('if (!done) return;', ''), DR, 'a refused Meet keeps the form');
+runMutationTest('A refused change of a Meet closes its form', SRC('src/composables/useMeetEdit.js'),
+  (code) => code.replace('if (!done) return false;', ''), DR, 'a refused change stays on its form');
+runMutationTest('Changing a Meet reaches nothing', SRC('src/composables/useWorkstationMeet.js'),
+  (code) => code.replace('meetAction("meet.update_meet"', 'meetAction("meet.nothing"'), DR, 'Save changes says why in the dialog');
+runMutationTest('Changing a Meet during a reply is a server error', SRC('omnitrack/api/meet.py'),
+  (code) => code.replace('@retry_on_clash\ndef update_meet', 'def update_meet'), 'node scripts/check_meet_attendance.mjs', 'changing a Meet while someone replies');
+runMutationTest('A Meet saves on the reader\'s clock', SRC('src/components/dialogs/MeetForm.vue'),
+  (code) => code.replace('start_time: m.own_start_time', 'start_time: m.start_time'), 'node scripts/check_meet_attendance.mjs', 'its own clock');
+runMutationTest('Anyone gets the Edit button', SRC('src/components/dialogs/MeetRowActions.vue'),
+  (code) => code.replace('props.meet.is_organizer && ', ''), 'node scripts/check_meet_attendance.mjs', 'only its organiser');
+runMutationTest('A refused Meet leaves its form', ROOMDLG,
+  (code) => code.replace('if (!done) return false;', ''), DR, 'a refused Meet stays on its form');
+runMutationTest('A refusal stays below the fold', ROOMDLG,
+  (code) => code.replace('refusalRef.value?.scrollIntoView', 'refusalRef.value?.toString'), DR, 'a refusal below the fold is scrolled into view');
 runMutationTest('The Co-Work Room hides why it was refused', ROOMDLG,
   (code) => code.replace('<p v-if="virtualRoomError" role="alert"', '<p v-if="false"'), DR, 'Co-Work Room: the refusal shows');
 runMutationTest('Two countdowns of one huddle on screen', SRC('src/App.vue'),
@@ -1812,6 +1834,19 @@ runMutationTest('A declined invite is never said', ROOMJS,
   (code) => code.replace('if (names.length) showToast', 'if (false) showToast'), HDC, 'a declined invite must be said');
 runMutationTest('An invite that ran out is never said', ROOMJS,
   (code) => code.replace('showToast?.("Nobody answered, so the invite has ended", "info");', ''), HDC, 'an invite that ran out must be said');
+const MA = 'node scripts/check_meet_attendance.mjs';
+runMutationTest('A Meet the stopwatch is timing says it is recording too', SRC('src/utils/meetAttendance.js'),
+  (code) => code.replace('if (m.waiting_for_timer)', 'if (false)'), MA, 'the stopwatch keeps the time');
+runMutationTest('Joining from two tabs at once is a server error', SRC('omnitrack/api/meet_attendance.py'),
+  (code) => code.replace('@retry_on_clash\ndef join_meet', 'def join_meet'), MA, 'join_meet from two tabs at once');
+runMutationTest('Approving a plan nobody worked bills its planned hours', SRC('omnitrack/api/timesheet.py'),
+  (code) => code.replace('if worked and sync_mode', 'if sync_mode'), MA, 'approving a plan nobody worked makes no Timesheet');
+runMutationTest('A missed Meet says nothing', SRC('src/utils/meetAttendance.js'),
+  (code) => code.replace('"You did not join, so nothing was recorded."', '""'), MA, 'nobody joined');
+runMutationTest('Leaving within a minute claims the time is saved', SRC('src/utils/meetAttendance.js'),
+  (code) => code.replace('"Left. Less than a minute is not recorded."', '"Left. Your time is saved."'), MA, 'Leave with attendance ""');
+runMutationTest('Opening the link records nothing', SRC('src/composables/useWorkstationMeet.js'),
+  (code) => code.replace('meetAction("meet_attendance.join_meet"', 'meetAction("meet_attendance.nothing"'), MA, 'Join starts the recording');
 runMutationTest('The room polls every 15 seconds again', ROOMJS,
   (code) => code.replace('}, 60000); // live', '}, 15000); // live'), HDC, 'both run every 60 s');
 runMutationTest('The room never gets the socket', SRC('src/composables/useWorkstationEod.js'),

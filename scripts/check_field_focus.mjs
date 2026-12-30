@@ -71,6 +71,7 @@ if (!/\}, true\);\s*\};\s*\n\/\/ frappe-ui's DatePicker/.test(pop)) problems.pus
 if (!/\nquietReopenOnEscape\(\);\n/.test(read("src/main.js"))) problems.push("src/main.js: quietReopenOnEscape is installed when the app loads");
 if (!/import \{ popoverOpen, markDialogEscape, focusBack, opensOnFocus \} from '\.\.\/\.\.\/utils\/popover\.js';/.test(dialog)) problems.push("src/components/common/FDialog.vue: opensOnFocus and focusBack come from utils/popover.js");
 if (!/items\.find\(\(el\) => !isClose\(el\) && !isDestructive\(el\) && !opensOnFocus\(el\)\)/.test(dialog)) problems.push("src/components/common/FDialog.vue focusSafe: the first focus skips a field that opens a popup");
+if (!/overflow-y-auto scroll-pb-20 [^"]*"/.test(dialog) || !/<div v-if="\$slots\.actions \|\| \$slots\.footer" class="sticky z-10 -bottom-5 [^"]*bg-surface-modal">/.test(dialog)) problems.push("src/components/common/FDialog.vue: the buttons stay in sight while a long form scrolls, and never cover the focused field");
 
 if (!/export const focusListSearch = \(open\) => \{\s*if \(!open\) return;[\s\S]*?\[data-slot="search"\] input`\);\s*if \(box\) box\.focus\(\);/.test(pop)) problems.push("src/utils/popover.js: focusListSearch focuses the search box of the list that opened");
 if (!lists) problems.push("no <MultiSelect> found: this check reads nothing");

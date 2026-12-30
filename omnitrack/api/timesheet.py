@@ -84,6 +84,8 @@ def create_timesheet_from_work_block(block_name, force=False):
 		frappe.throw(_("Planned Work Block DocType is not available."))
 
 	block = frappe.get_doc("Planned Work Block", block_name)
+	from omnitrack.api.stopwatch import _caller_may_act_for
+	_caller_may_act_for(block.employee, "create_timesheet_from_work_block")
 	if not frappe.db.exists("DocType", "Timesheet"):
 		return None
 
@@ -94,6 +96,10 @@ def create_timesheet_from_work_block(block_name, force=False):
 			return None
 		elif sync_mode == "On Approval" and getattr(block, "approval_status", None) != "Approved":
 			return None
+
+	# Nothing recorded on a Meet means nobody joined it, or its time is already on another block
+	if block.meet_series_id and not block.sessions and flt(block.actual_hours) <= 0:
+		return None
 
 	# Resolve project and task from block
 	project = block.project
@@ -846,7 +852,9 @@ def approve_work_blocks(block_names=None, employee=None, work_date=None, comment
 		b_doc.save()
 
 		ts_name = None
-		if sync_mode in ("On Approval", "Immediate") and frappe.db.exists("DocType", "Timesheet"):
+		# Only worked time becomes a Timesheet: a plan nobody worked would be billed as its planned hours
+		worked = b_doc.sessions or flt(b_doc.actual_hours) > 0
+		if worked and sync_mode in ("On Approval", "Immediate") and frappe.db.exists("DocType", "Timesheet"):
 			try:
 				ts_name = create_timesheet_from_work_block(b_doc.name, force=True)
 			except Exception as te:

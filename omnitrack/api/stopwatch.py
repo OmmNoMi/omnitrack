@@ -279,6 +279,8 @@ def sync_active_session(session_data=None, user=None):
 		prev = frappe.cache.hget("omnitrack:active_session", target_user)
 		cleared_start = int(flt(prev.get("startTime") or 0)) if isinstance(prev, dict) else 0
 		frappe.cache.hdel("omnitrack:active_session", target_user)
+		if cleared_start:
+			frappe.cache.hset(TIMER_CLEARED_KEY, target_user, datetime.now().timestamp())
 		frappe.defaults.clear_default("omnitrack_active_session", parent=target_user)
 		frappe.db.set_default("omnitrack_active_session", None, parent=target_user)
 		frappe.db.sql(
@@ -559,6 +561,34 @@ def log_catch_up_session(work_date=None, from_time=None, to_time=None, duration_
 		return {"status": "success", "mode": "new_completed_block", "punch": res}
 
 
+# When a person last cleared a stopwatch, epoch seconds: its session is saved a moment later
+TIMER_CLEARED_KEY = "omnitrack:timer_cleared"
+
+
+def read_active_session(user):
+	"""The stopwatch `user` has running, or None. For server code: it checks no permission."""
+	data = frappe.cache.hget("omnitrack:active_session", user)
+	if not data:
+		raw_db = frappe.db.get_default("omnitrack_active_session", user)
+		if raw_db:
+			try:
+				data = json.loads(raw_db) if isinstance(raw_db, str) else raw_db
+				if isinstance(data, dict):
+					frappe.cache.hset("omnitrack:active_session", user, data)
+			except Exception:
+				data = None
+
+	if not data or not isinstance(data, dict):
+		return None
+
+	# A start more than 12 hours in the future is a broken clock, not a session. Hide it, keep it.
+	start_time = flt(data.get("startTime", 0))
+	if start_time > 0 and (start_time - datetime.now().timestamp() * 1000) / 1000.0 > 43200:
+		return None
+
+	return data
+
+
 @frappe.whitelist()
 def get_active_session(user=None):
 	"""
@@ -572,26 +602,7 @@ def get_active_session(user=None):
 	if not target_user or target_user == "Guest":
 		return None
 
-	data = frappe.cache.hget("omnitrack:active_session", target_user)
-	if not data:
-		raw_db = frappe.db.get_default("omnitrack_active_session", target_user)
-		if raw_db:
-			try:
-				data = json.loads(raw_db) if isinstance(raw_db, str) else raw_db
-				if isinstance(data, dict):
-					frappe.cache.hset("omnitrack:active_session", target_user, data)
-			except Exception:
-				data = None
-
-	if not data or not isinstance(data, dict):
-		return None
-
-	# A start more than 12 hours in the future is a broken clock, not a session. Hide it, keep it.
-	start_time = flt(data.get("startTime", 0))
-	if start_time > 0 and (start_time - datetime.now().timestamp() * 1000) / 1000.0 > 43200:
-		return None
-
-	return data
+	return read_active_session(target_user)
 
 
 @frappe.whitelist()
