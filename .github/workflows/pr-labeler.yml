@@ -1,5 +1,6 @@
 name: PR Labeler
 
+# pull_request_target can write to the repo, so this must never check out or run the pull request's code.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]
@@ -10,10 +11,11 @@ permissions:
 
 jobs:
   label:
-    name: 🏷️ Auto Label PR
+    name: Label by changed files
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/labeler@v5
+      - uses: actions/labeler@8558fd74291d67161a8a78ce36a881fa63b766a9 # v5
         with:
           repo-token: "${{ secrets.GITHUB_TOKEN }}"
           sync-labels: true

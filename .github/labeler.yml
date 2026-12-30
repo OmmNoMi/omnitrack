@@ -1,30 +1,51 @@
+# actions/labeler v5 format.
+
 "area: split-shift":
-  - "omnitrack/synthesizer.py"
-  - "omnitrack/**/doctype/omnitrack_shift*/**"
+  - changed-files:
+      - any-glob-to-any-file:
+          - "omnitrack/synthesizer.py"
+          - "omnitrack/omnitrack/doctype/omnitrack_shift*/**"
 
 "area: task-sync":
-  - "omnitrack/sync.py"
-  - "omnitrack/**/doctype/omnitrack_task_sync/**"
-  - "omnitrack/**/doctype/omnitrack_remote_connection/**"
+  - changed-files:
+      - any-glob-to-any-file:
+          - "omnitrack/sync.py"
+          - "omnitrack/omnitrack/doctype/omnitrack_task_sync/**"
+          - "omnitrack/omnitrack/doctype/omnitrack_remote_connection/**"
+
+"area: live-timer":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "omnitrack/api/stopwatch.py"
+          - "omnitrack/omnitrack/doctype/omnitrack_work_session/**"
 
 "area: pai-engine":
-  - "omnitrack/api.py"
-  - "omnitrack/**/doctype/planned_work_block/**"
+  - changed-files:
+      - any-glob-to-any-file:
+          - "omnitrack/api/planner.py"
+          - "omnitrack/omnitrack/doctype/planned_work_block/**"
 
 "area: ui-ux":
-  - "omnitrack/public/**"
-  - "**/*.js"
-  - "**/*.css"
-  - "**/*.svg"
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/**"
+          - "omnitrack/public/**"
 
 "area: settings":
-  - "omnitrack/**/doctype/omnitrack_settings/**"
+  - changed-files:
+      - any-glob-to-any-file:
+          - "omnitrack/omnitrack/doctype/omnitrack_settings/**"
 
 "type: documentation":
-  - "docs/**"
-  - "**/*.md"
-  - "license.txt"
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "*.md"
+          - "license.txt"
 
 "dx: ci-cd":
-  - ".github/**"
-  - "pyproject.toml"
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+          - "pyproject.toml"
+          - "package.json"

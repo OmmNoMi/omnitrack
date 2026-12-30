@@ -1585,3 +1585,11 @@ Open:
 - **Writes that commit part-way cannot be fully undone.** `_run_write` rolls a refused write back to a savepoint, but several functions call `frappe.db.commit()` mid-way (`api/stopwatch.py`, `api/planner.py`, `api/timesheet.py`, `api/tasks.py`). After that commit the savepoint is gone, so a refusal later in the same call keeps the earlier writes. The page and FAC have the same gap. Each mid-way commit should either go (let the request commit) or come after every check that can refuse.
 - **Retire FAC** once people use Flow: drop the `assistant_tools` and `fac_tools` hooks and the FAC tool classes; move the three dispatchers and their helpers out of `fac.py` into a neutral module; move the schemas and descriptions into `flow_tools.py`; fold `check_fac_tools.mjs` into `check_flow_tools.mjs`; remove the FAC guide. Steps are in the Flow guide.
 - **Flow is new and may move.** The sync uses Flow's DocType and field names (Flow Tool, Flow Agent, Flow Agent Tool, Flow Model, `requires_confirmation`, `is_system_generated`). A Flow release that renames them makes the sync fail; it is logged as "OmniTrack: Frappe Flow sync failed" and never stops a migrate. Re-check on each Flow upgrade.
+
+### Automatic checks (2026-12-30)
+
+- Done: page build, page tests, Python errors and the tests that need no site run on every pull request.
+- Open: server tests on GitHub. They need a job that builds a bench with a database.
+- Open: mutation tests on GitHub. `run_mutation_tests.cjs` calls the bench's own Python, so it needs the same job.
+- Open: `scripts/run_quality_gate.cjs` has one developer's folder written into it. Read the path from the bench instead.
+- Open: `docs/ci_workflow_backup.yml` is replaced by `checks.yml`. Decide whether to delete it.
