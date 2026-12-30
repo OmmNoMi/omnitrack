@@ -29,6 +29,12 @@ const api = fs.readFileSync(path.join(root, "omnitrack/api/meet_attendance.py"),
 for (const fn of ["join_meet", "leave_meet"]) {
   if (!api.includes(`@retry_on_clash\ndef ${fn}(`)) problems.push(`meet_attendance.py: ${fn} from two tabs at once is tried again, not a server error`);
 }
+const meetApi = fs.readFileSync(path.join(root, "omnitrack/api/meet.py"), "utf8").replace(/\r\n/g, "\n");
+if (!meetApi.includes("@retry_on_clash\ndef update_meet(")) problems.push("meet.py: changing a Meet while someone replies is tried again, not a server error");
+const meetForm = fs.readFileSync(path.join(root, "src/components/dialogs/MeetForm.vue"), "utf8");
+if (!["work_date: m.own_date", "start_time: m.own_start_time", "end_time: m.own_end_time"].every((f) => meetForm.includes(f))) problems.push("MeetForm.vue: a Meet is edited on its own clock, the one of its time zone");
+const rowActions = fs.readFileSync(path.join(root, "src/components/dialogs/MeetRowActions.vue"), "utf8");
+if (!rowActions.includes("canChange = computed(() => props.meet.is_organizer && !props.meet.has_started")) problems.push("MeetRowActions.vue: only its organiser can change a Meet, and only before it starts");
 const sheets = fs.readFileSync(path.join(root, "omnitrack/api/timesheet.py"), "utf8");
 if (!/worked = b_doc\.sessions or flt\(b_doc\.actual_hours\) > 0\s+if worked and sync_mode/.test(sheets)) problems.push("timesheet.py: approving a plan nobody worked makes no Timesheet");
 

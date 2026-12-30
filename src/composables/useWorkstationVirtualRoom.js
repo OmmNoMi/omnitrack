@@ -388,6 +388,7 @@ export function useWorkstationVirtualRoom(w) {
     joinMeet,
     leaveMeet,
     cancelMeet,
+    updateMeet,
     crossFileMeetSession,
   } = createMeetActions({
     postJSON,
@@ -413,6 +414,6 @@ export function useWorkstationVirtualRoom(w) {
     refreshVirtualRoom, saveVirtualRoomSettings, joinVirtualRoom, leaveVirtualRoom,
     sendHuddleInvite, respondHuddleInvite, extendHuddle, endHuddle, openHuddlePiP,
     previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, crossFileMeetSession,
-    joinMeet, leaveMeet, cancelMeet,
+    joinMeet, leaveMeet, cancelMeet, updateMeet,
   });
 }

@@ -281,40 +281,14 @@ def _to_site_slot(occ_d, s_time, dur_secs, src_tz, site_tz):
 	)
 
 
-@frappe.whitelist()
-def schedule_meet(
-	title="",
-	work_date=None,
-	start_time=None,
-	end_time=None,
-	duration_mins=None,
-	participants=None,
-	external_contacts=None,
-	project=None,
-	task=None,
-	agenda="",
-	meet_url=None,
-	dial_in=None,
-	timezone=None,
-	recurrence="None",
-	repeat_until=None,
-):
-	"""Creates a scheduled Meet as Planned Work Blocks (one per internal team participant)
-	with external client contacts recorded in meet_participants without fabricating blocks for them."""
-	organizer = _require_team_user()
-
+def _meet_times(work_date, start_time, end_time, duration_mins, timezone):
+	"""When a Meet is, in its own time zone: tz_name, src_tz, site_tz, work_date, start_time, dur_secs."""
 	site_tz_name = get_system_timezone()
 	tz_name = (timezone or site_tz_name).strip()
 	try:
 		src_tz = ZoneInfo(tz_name)
 	except (ZoneInfoNotFoundError, Exception):
 		frappe.throw(_("Invalid timezone: {0}").format(tz_name), frappe.ValidationError)
-
-	site_tz = ZoneInfo(site_tz_name)
-
-	rec = (recurrence or "None").strip()
-	if rec not in ALLOWED_RECURRENCE:
-		frappe.throw(_("Invalid recurrence option: {0}").format(rec), frappe.ValidationError)
 
 	w_date = str(getdate(work_date or nowdate()))
 	s_time = str(start_time or "").strip()[:8]
@@ -339,9 +313,18 @@ def schedule_meet(
 		frappe.throw(_("Invalid start or end time format."), frappe.ValidationError)
 	if et <= st:
 		et += timedelta(days=1)
-	dur_secs = int((et - st).total_seconds())
-	dur_hours = max(0.08, round(dur_secs / 3600.0, 2))
+	return frappe._dict(
+		tz_name=tz_name,
+		src_tz=src_tz,
+		site_tz=ZoneInfo(site_tz_name),
+		work_date=w_date,
+		start_time=s_time,
+		dur_secs=int((et - st).total_seconds()),
+	)
 
+
+def _check_meet_work(project, task, organizer):
+	"""The project and task a Meet is for, once the organiser may use them."""
 	clean_project = (project or "").strip() or None
 	clean_task = (task or "").strip() or None
 	if clean_project:
@@ -354,10 +337,15 @@ def schedule_meet(
 			frappe.throw(_("Selected task does not exist."))
 		if not frappe.has_permission("Task", "read", clean_task, user=organizer):
 			frappe.throw(_("Not permitted to schedule on task {0}.").format(clean_task), frappe.PermissionError)
+	return clean_project, clean_task
 
-	raw_users = _parse_list(participants)
-	team_users = list(dict.fromkeys([organizer, *[u for u in raw_users if u]]))
+
+def _meet_people(participants, organizer, project, already_in=()):
+	"""The organiser and the team members invited. Those ``already_in`` were checked when invited."""
+	team_users = list(dict.fromkeys([organizer, *[u for u in _parse_list(participants) if u]]))
 	for u in team_users:
+		if u in already_in:
+			continue
 		u_meta = frappe.db.get_value("User", u, ["enabled", "user_type"], as_dict=True)
 		if not u_meta:
 			frappe.throw(_("Participant {0} does not exist.").format(u))
@@ -368,14 +356,16 @@ def schedule_meet(
 		# A Meet goes onto the invitee's own plan: the project must be shared, or the organiser must have
 		# access to that person (the same rule as a huddle invite)
 		if u != organizer and not can_access_user_data(u, organizer):
-			if not clean_project:
+			if not project:
 				frappe.throw(_("Not authorized to schedule a Meet for {0}.").format(u), frappe.PermissionError)
-			if not frappe.has_permission("Project", "read", clean_project, user=u):
-				frappe.throw(_("Participant {0} does not have access to project {1}.").format(u, clean_project), frappe.PermissionError)
+			if not frappe.has_permission("Project", "read", project, user=u):
+				frappe.throw(_("Participant {0} does not have access to project {1}.").format(u, project), frappe.PermissionError)
+	return team_users
 
-	raw_contacts = _parse_list(external_contacts)
+
+def _meet_guests(external_contacts):
 	ext_rows = []
-	for c in raw_contacts:
+	for c in _parse_list(external_contacts):
 		if isinstance(c, dict):
 			cname = c.get("contact")
 			dname = c.get("display_name") or cname
@@ -392,13 +382,103 @@ def schedule_meet(
 			ext_rows.append({"contact": resolved_contact, "display_name": dname})
 		elif dname:
 			ext_rows.append({"contact": None, "display_name": dname})
+	return ext_rows
 
-	occ_dates, cut_short = _expand_occurrence_dates(w_date, rec, repeat_until)
+
+def _meet_details(title, agenda, project, link_info, tz_name):
+	"""What every block of one Meet says about it."""
+	clean_title = (title or "").strip() or "Team Meet"
+	clean_agenda = (agenda or "").strip()
+	return {
+		"project": project,
+		"work_item_label": f"Meet: {clean_title}",
+		"deliverable_notes": clean_agenda or f"Scheduled Meet: {clean_title}",
+		"meet_join_url": link_info["url"],
+		"meet_dial_in": link_info["dial_in"],
+		"meet_url_source": link_info["source_label"],
+		"meet_agenda": clean_agenda,
+		"meet_timezone": tz_name,
+	}
+
+
+def _new_meet_block(person, slot, details, billing, series_id, recurrence, repeat_until):
+	b = frappe.new_doc("Planned Work Block")
+	b.update({
+		**details,
+		"employee": person,
+		"work_date": slot[0],
+		"start_time": slot[1],
+		"end_time": slot[2],
+		"task_nature": "Work",
+		"unplanned": 0,
+		"status": "Planned",
+		"billing_status": billing,
+		"meet_recurrence": recurrence,
+		"meet_series_id": series_id,
+	})
+	if repeat_until:
+		b.meet_recurrence_until = str(getdate(repeat_until))
+	return b
+
+
+def _set_meet_people(doc, blocks, replies, guests):
+	"""Name everyone on one person's block. ``blocks`` is person -> block, in the order shown.
+	Two people are also each other's pairing partner."""
+	partner = next((u for u in blocks if u != doc.employee), None) if len(blocks) == 2 else None
+	doc.pairing_partner = partner
+	doc.paired_block = blocks[partner] if partner else None
+	doc.set("meet_participants", [])
+	for person, linked in blocks.items():
+		doc.append("meet_participants", {
+			"user": person,
+			"display_name": frappe.db.get_value("User", person, "full_name") or person,
+			"rsvp_status": replies.get(person) or "Pending",
+			"linked_block": linked,
+		})
+	for guest in guests:
+		doc.append("meet_participants", {
+			"contact": guest["contact"],
+			"display_name": guest["display_name"],
+			"rsvp_status": guest.get("rsvp_status") or "Pending",
+		})
+
+
+@frappe.whitelist()
+def schedule_meet(
+	title="",
+	work_date=None,
+	start_time=None,
+	end_time=None,
+	duration_mins=None,
+	participants=None,
+	external_contacts=None,
+	project=None,
+	task=None,
+	agenda="",
+	meet_url=None,
+	dial_in=None,
+	timezone=None,
+	recurrence="None",
+	repeat_until=None,
+):
+	"""Creates a scheduled Meet as Planned Work Blocks (one per internal team participant)
+	with external client contacts recorded in meet_participants without fabricating blocks for them."""
+	organizer = _require_team_user()
+	rec = (recurrence or "None").strip()
+	if rec not in ALLOWED_RECURRENCE:
+		frappe.throw(_("Invalid recurrence option: {0}").format(rec), frappe.ValidationError)
+
+	when = _meet_times(work_date, start_time, end_time, duration_mins, timezone)
+	clean_project, clean_task = _check_meet_work(project, task, organizer)
+	team_users = _meet_people(participants, organizer, clean_project)
+	guests = _meet_guests(external_contacts)
+
+	occ_dates, cut_short = _expand_occurrence_dates(when.work_date, rec, repeat_until)
 	site_slots = []
 	for occ_d in occ_dates:
-		site_d, site_s, site_e = _to_site_slot(occ_d, s_time, dur_secs, src_tz, site_tz)
-		check_plan_date(site_d, site_s, site_e)
-		site_slots.append((site_d, site_s, site_e))
+		slot = _to_site_slot(occ_d, when.start_time, when.dur_secs, when.src_tz, when.site_tz)
+		check_plan_date(*slot)
+		site_slots.append(slot)
 
 	link_info = resolve_meet_link(
 		project=clean_project,
@@ -406,67 +486,26 @@ def schedule_meet(
 		custom_url=meet_url,
 		custom_dial_in=dial_in,
 	)
-	clean_title = (title or "").strip() or "Team Meet"
-	clean_agenda = (agenda or "").strip()
+	details = _meet_details(title, agenda, clean_project, link_info, when.tz_name)
 	billing = _default_billing_status(clean_project)
 	series_id = uuid.uuid4().hex[:10]
 
 	created_blocks = []
-	for site_d, site_s, site_e in site_slots:
+	for slot in site_slots:
 		occ_blocks = {}
 		for u in team_users:
-			b = frappe.new_doc("Planned Work Block")
-			b.employee = u
-			b.work_date = site_d
-			b.start_time = site_s
-			b.end_time = site_e
-			b.duration_hours = dur_hours
-			b.task_nature = "Work"
-			b.unplanned = 0
-			b.status = "Planned"
-			b.project = clean_project
+			b = _new_meet_block(u, slot, details, billing, series_id, rec, repeat_until)
 			# Only link the task on the organizer's block so invitees are not auto-assigned to it
 			if u == organizer:
 				b.task = clean_task
-			b.work_item_label = f"Meet: {clean_title}"
-			b.deliverable_notes = clean_agenda or f"Scheduled Meet: {clean_title}"
-			b.billing_status = billing
-			b.meet_join_url = link_info["url"]
-			b.meet_dial_in = link_info["dial_in"]
-			b.meet_url_source = link_info["source_label"]
-			b.meet_agenda = clean_agenda
-			b.meet_timezone = tz_name
-			b.meet_recurrence = rec
-			if repeat_until:
-				b.meet_recurrence_until = str(getdate(repeat_until))
-			b.meet_series_id = series_id
-			if len(team_users) == 2:
-				partner = next(x for x in team_users if x != u)
-				b.pairing_partner = partner
 			b.insert(ignore_permissions=True)
 			occ_blocks[u] = b.name
 			created_blocks.append(b.name)
 
-		# Wire participant child rows and 2-person paired_block links
-		for u, bname in occ_blocks.items():
+		# Everyone is named on every block only once all of them exist
+		for bname in occ_blocks.values():
 			doc = frappe.get_doc("Planned Work Block", bname)
-			if len(team_users) == 2:
-				partner = next(x for x in team_users if x != u)
-				doc.paired_block = occ_blocks[partner]
-			for pu in team_users:
-				full_name = frappe.db.get_value("User", pu, "full_name") or pu
-				doc.append("meet_participants", {
-					"user": pu,
-					"display_name": full_name,
-					"rsvp_status": "Accepted" if pu == organizer else "Pending",
-					"linked_block": occ_blocks[pu],
-				})
-			for ext in ext_rows:
-				doc.append("meet_participants", {
-					"contact": ext["contact"],
-					"display_name": ext["display_name"],
-					"rsvp_status": "Pending",
-				})
+			_set_meet_people(doc, occ_blocks, {organizer: "Accepted"}, guests)
 			doc.save(ignore_permissions=True)
 
 	return {
@@ -479,6 +518,229 @@ def schedule_meet(
 		"max_occurrences": MAX_OCCURRENCES,
 		"max_repeat_days": MAX_REPEAT_DAYS,
 	}
+
+
+def _slot_times(slot):
+	return slot_datetimes(dict(zip(("work_date", "start_time", "end_time"), slot)))
+
+
+def _own_time(block):
+	"""When a block's Meet is, on the clock of the time zone it was scheduled in: (start, end)."""
+	site_tz = ZoneInfo(get_system_timezone())
+	try:
+		own_tz = ZoneInfo(block.get("meet_timezone") or get_system_timezone())
+	except Exception:
+		own_tz = site_tz
+	return tuple(dt.replace(tzinfo=site_tz).astimezone(own_tz) for dt in slot_datetimes(block))
+
+
+def _meet_locked_reason(blocks, now_dt):
+	"""Why a Meet can no longer be changed, or None. ``blocks`` starts with the organiser's own."""
+	if slot_datetimes(blocks[0].as_dict())[0] <= now_dt:
+		return _("This Meet has already started, so it cannot be changed.")
+	if blocks[0].status != "Planned":
+		return _("This Meet is cancelled or already done, so it cannot be changed.")
+	if any(b.sessions or b.meet_attendance for b in blocks):
+		return _("Someone has already joined this Meet, so it cannot be changed.")
+	return None
+
+
+@frappe.whitelist(methods=["POST"])
+@retry_on_clash
+def update_meet(
+	block_name,
+	following=False,
+	title="",
+	work_date=None,
+	start_time=None,
+	end_time=None,
+	duration_mins=None,
+	participants=None,
+	external_contacts=None,
+	project=None,
+	task=None,
+	agenda="",
+	meet_url=None,
+	dial_in=None,
+	timezone=None,
+):
+	"""The organiser changes a Meet for everyone, on this date or on this and all later dates.
+
+	Everything the form shows is sent, as when scheduling. New people are invited and people left
+	out lose the block. A new time asks everyone to reply again; any other change keeps replies.
+	A Meet somebody joined is left alone: they have time on it."""
+	user = _require_team_user()
+	row = frappe.db.get_value(
+		"Planned Work Block", block_name,
+		["name", "owner", "employee", "meet_series_id", "work_date", "start_time"], as_dict=True,
+	)
+	if not row or not row.meet_series_id or user not in (row.owner, row.employee):
+		frappe.throw(_("Meet not found."), frappe.PermissionError)
+	if row.owner != user:
+		frappe.throw(_("Only the organiser can change this Meet."), frappe.PermissionError)
+	if row.employee != user:
+		frappe.throw(_("Meet not found."), frappe.PermissionError)
+
+	hosted = [block_name]
+	if str(following).lower() in ("1", "true", "yes"):
+		main_start = slot_datetimes(row)[0]
+		later = frappe.get_all(
+			"Planned Work Block",
+			filters={
+				"meet_series_id": row.meet_series_id, "owner": user, "employee": user,
+				"work_date": [">=", row.work_date], "name": ["!=", block_name],
+			},
+			fields=["name", "work_date", "start_time"],
+			order_by="work_date asc, start_time asc",
+		)
+		hosted += [r.name for r in later if slot_datetimes(r)[0] > main_start]
+	linked = frappe.get_all(
+		"OmniTrack Meet Participant",
+		filters={"parent": ["in", hosted], "parenttype": "Planned Work Block"},
+		pluck="linked_block",
+	)
+	# Always in the same order, so a reply arriving at the same time waits instead of deadlocking
+	docs = {
+		n: frappe.get_doc("Planned Work Block", n, for_update=True)
+		for n in sorted({*hosted, *filter(None, linked)})
+		if frappe.db.exists("Planned Work Block", n)
+	}
+
+	now_dt = now_datetime()
+	main = docs[block_name]
+	when = _meet_times(work_date, start_time, end_time, duration_mins, timezone)
+	clean_project, clean_task = _check_meet_work(project, task, user)
+	already_in = {user}
+	if clean_project == (main.project or None):
+		already_in.update(r.user for r in main.meet_participants if r.user)
+	team_users = _meet_people(participants, user, clean_project, already_in)
+	guests = _meet_guests(external_contacts)
+	link_info = resolve_meet_link(
+		project=clean_project, organizer=user, custom_url=meet_url, custom_dial_in=dial_in
+	)
+	details = _meet_details(title, agenda, clean_project, link_info, when.tz_name)
+	# Read before anything changes: when this Meet moves, later dates move by as many days to the
+	# same new time. Otherwise each keeps its own time, which may have been set on its own.
+	old_dates = {n: _own_time(docs[n].as_dict())[0].date() for n in hosted}
+	shift = getdate(when.work_date) - old_dates[block_name]
+	slot_on = lambda day: _to_site_slot(day, when.start_time, when.dur_secs, when.src_tz, when.site_tz)
+	moving = _slot_times(slot_on(getdate(when.work_date))) != slot_datetimes(main.as_dict())
+
+	news, changed_dates = {}, 0
+	for name in hosted:
+		host = docs[name]
+		people = [host, *(docs[r.linked_block] for r in host.meet_participants if r.linked_block in docs and r.linked_block != name)]
+		refusal = _meet_locked_reason(people, now_dt)
+		if refusal:
+			if name == block_name:
+				frappe.throw(refusal, frappe.ValidationError)
+			continue
+		slot = slot_on(old_dates[name] + shift) if moving else (str(host.work_date), str(host.start_time), str(host.end_time))
+		told = _change_one_meet(host, docs, slot, details, clean_task, team_users, guests)
+		changed_dates += told is not None
+		for person, kind in (told or {}).items():
+			news.setdefault(person, (kind, host, slot))
+
+	for person, (kind, host, slot) in news.items():
+		_tell_about_change(person, kind, host, slot, changed_dates > 1)
+	return {"ok": True, "changed_dates": changed_dates, "notified": sorted(news)}
+
+
+def _change_one_meet(host, docs, slot, details, task, team_users, guests):
+	"""Apply a change to one date of a Meet. Returns {person: what they are told}, or None when
+	nothing on this date is different."""
+	organizer = host.employee
+	before = {r.user: r for r in host.meet_participants if r.user}
+	old_guests = {r.display_name: r for r in host.meet_participants if not r.user}
+	moved = slot_datetimes(host.as_dict()) != _slot_times(slot)
+	if moved:
+		check_plan_date(*slot)
+	shown = ("work_item_label", "meet_agenda", "project", "meet_join_url", "meet_dial_in")
+	edited = any((host.get(f) or "") != (details[f] or "") for f in shown)
+	retasked = (host.task or None) != task
+	added = [u for u in team_users if u not in before]
+	removed = [u for u in before if u not in team_users]
+	guests_changed = [g["display_name"] for g in guests] != list(old_guests)
+	if not (moved or edited or retasked or added or removed or guests_changed or host.meet_timezone != details["meet_timezone"]):
+		return None
+
+	billing = host.billing_status
+	if (host.project or None) != details["project"]:
+		billing = _default_billing_status(details["project"])
+	replies = {u: "Pending" if moved else r.rsvp_status for u, r in before.items()}
+	replies[organizer] = "Accepted"
+	guest_rows = [
+		{
+			"contact": g["contact"] or getattr(old_guests.get(g["display_name"]), "contact", None),
+			"display_name": g["display_name"],
+			"rsvp_status": None if moved else getattr(old_guests.get(g["display_name"]), "rsvp_status", None),
+		}
+		for g in guests
+	]
+
+	told, blocks = {}, {}
+	for person in team_users:
+		doc = host if person == organizer else docs.get(person in before and before[person].linked_block)
+		if not doc:
+			doc = _new_meet_block(
+				person, slot, details, billing, host.meet_series_id, host.meet_recurrence, host.meet_recurrence_until
+			)
+			doc.insert(ignore_permissions=True)
+			docs[doc.name] = doc
+			told[person] = "added"
+		elif person != organizer and (moved or (edited and replies[person] != "Declined")):
+			told[person] = "moved" if moved else "changed"
+		blocks[person] = doc.name
+
+	for person, name in blocks.items():
+		doc = docs[name]
+		# Moved to another day by its owner, or already worked: that block is theirs now
+		if doc.status in ("Planned", "Cancelled"):
+			doc.update({**details, "work_date": slot[0], "start_time": slot[1], "end_time": slot[2], "billing_status": billing})
+			if moved and doc.status == "Cancelled":
+				doc.status, doc.cancel_reason = "Planned", ""
+			if person == organizer and retasked:
+				# The block's own list of tasks would otherwise bring the old one back
+				doc.work_item, doc.task = None, task
+				doc.set("tasks", [])
+			if moved:
+				frappe.cache.delete_value(f"{REMINDER_SENT_PREFIX}{name}")
+		_set_meet_people(doc, blocks, replies, guest_rows)
+		doc.save(ignore_permissions=True)
+
+	for person in removed:
+		doc = docs.get(before[person].linked_block)
+		if not doc:
+			continue
+		if doc.status != "Cancelled":
+			told[person] = "removed"
+		if doc.status == "Planned":
+			doc.status, doc.cancel_reason = "Cancelled", "Meeting Cancelled"
+		# Without a row they are out of the Meet: they no longer see who is in it, and cannot reply
+		doc.set("meet_participants", [])
+		doc.pairing_partner = doc.paired_block = None
+		doc.save(ignore_permissions=True)
+	return told
+
+
+def _tell_about_change(person, kind, host, slot, more_dates):
+	title = (host.work_item_label or "").replace("Meet: ", "", 1)
+	start = _slot_times(slot)[0].strftime("%d %b, %H:%M")
+	when = start + (" and later dates" if more_dates else "")
+	heading, message = {
+		"added": (f"New Meet: {title}", f"{when}. Please reply."),
+		"removed": (f"You are no longer in the Meet: {title}", when),
+		"moved": (f"Meet moved: {title}", f"Now {when}. Please reply again."),
+		"changed": (f"Meet changed: {title}", when),
+	}[kind]
+	dispatch_block_notification(
+		user=person,
+		title=heading,
+		message=message,
+		action_url="/omnitrack",
+		alert_type="meet_changed",
+		block_name=host.name if kind == "removed" else next((r.linked_block for r in host.meet_participants if r.user == person), None),
+	)
 
 
 @frappe.whitelist()
@@ -515,10 +777,17 @@ def rsvp_meet(block_name, status="Accepted", cancel_reason=None):
 			linked_names.add(r.linked_block)
 
 	# Always in the same order, so two people replying at once wait instead of deadlocking
-	for bname in sorted(linked_names):
-		if not frappe.db.exists("Planned Work Block", bname):
-			continue
-		b = frappe.get_doc("Planned Work Block", bname, for_update=True)
+	docs = [
+		frappe.get_doc("Planned Work Block", bname, for_update=True)
+		for bname in sorted(linked_names)
+		if frappe.db.exists("Planned Work Block", bname)
+	]
+	# The page may have been open since before the organiser changed or called off the Meet
+	if not any(row.user == user for b in docs for row in b.meet_participants or []):
+		frappe.throw(_("You are no longer in this Meet."), frappe.ValidationError)
+	if status != "Declined" and any(b.employee == b.owner and b.status == "Cancelled" for b in docs):
+		frappe.throw(_("The organiser cancelled this Meet."), frappe.ValidationError)
+	for b in docs:
 		changed = False
 		for row in b.meet_participants or []:
 			if row.user == user:
@@ -756,6 +1025,7 @@ def get_meets_for_user(user):
 	out = []
 	for r in rows:
 		start_dt, end_dt = slot_datetimes(r)
+		own_start, own_end = _own_time(r)
 
 		my_rsvp = "Accepted"
 		participants = []
@@ -783,6 +1053,10 @@ def get_meets_for_user(user):
 			"provider": detect_meet_provider(safe_url),
 			"meet_agenda": r["meet_agenda"] or "",
 			"meet_timezone": r["meet_timezone"] or get_system_timezone(),
+			# The same time on the clock of the Meet's own time zone, which is what gets edited
+			"own_date": own_start.strftime("%Y-%m-%d"),
+			"own_start_time": own_start.strftime("%H:%M"),
+			"own_end_time": own_end.strftime("%H:%M"),
 			"billing_status": r["billing_status"] or "Non-Billable",
 			"my_rsvp": my_rsvp,
 			"is_organizer": r.get("owner") == user,

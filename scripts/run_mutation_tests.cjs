@@ -1797,8 +1797,18 @@ runMutationTest('A refused huddle invite empties the form', ROOMDLG,
   (code) => code.replace('if (!sent) return;', ''), DR, 'a refused invite keeps the form');
 runMutationTest('A refused Meet is a toast behind the dialog', SRC('src/composables/useWorkstationMeet.js'),
   (code) => code.replace('refused("Not scheduled.", e)', 'showToast?.(e?.message, "danger")'), DR, 'Schedule Meet says why in the dialog');
-runMutationTest('A refused Meet empties the form', SRC('src/components/dialogs/ScheduledMeetSection.vue'),
+runMutationTest('A refused Meet empties the form', SRC('src/components/dialogs/MeetForm.vue'),
   (code) => code.replace('if (!done) return;', ''), DR, 'a refused Meet keeps the form');
+runMutationTest('A refused change of a Meet closes its form', SRC('src/composables/useMeetEdit.js'),
+  (code) => code.replace('if (!done) return false;', ''), DR, 'a refused change stays on its form');
+runMutationTest('Changing a Meet reaches nothing', SRC('src/composables/useWorkstationMeet.js'),
+  (code) => code.replace('meetAction("meet.update_meet"', 'meetAction("meet.nothing"'), DR, 'Save changes says why in the dialog');
+runMutationTest('Changing a Meet during a reply is a server error', SRC('omnitrack/api/meet.py'),
+  (code) => code.replace('@retry_on_clash\ndef update_meet', 'def update_meet'), 'node scripts/check_meet_attendance.mjs', 'changing a Meet while someone replies');
+runMutationTest('A Meet saves on the reader\'s clock', SRC('src/components/dialogs/MeetForm.vue'),
+  (code) => code.replace('start_time: m.own_start_time', 'start_time: m.start_time'), 'node scripts/check_meet_attendance.mjs', 'its own clock');
+runMutationTest('Anyone gets the Edit button', SRC('src/components/dialogs/MeetRowActions.vue'),
+  (code) => code.replace('props.meet.is_organizer && ', ''), 'node scripts/check_meet_attendance.mjs', 'only its organiser');
 runMutationTest('A refused Meet leaves its form', ROOMDLG,
   (code) => code.replace('if (!done) return false;', ''), DR, 'a refused Meet stays on its form');
 runMutationTest('A refusal stays below the fold', ROOMDLG,

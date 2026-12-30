@@ -102,6 +102,19 @@ export function createMeetActions({ postJSON, showToast, refused, virtualRoomErr
   const cancelMeet = (blockName, following = false) => meetAction("meet.cancel_meet", { block_name: blockName, following: following ? 1 : 0 }, "Not cancelled.", (res) =>
     res.cancelled_dates > 1 ? `${res.cancelled_dates} Meets cancelled` : "Meet cancelled");
 
+  const updateMeet = async (payload) => {
+    virtualRoomLoading.value = true;
+    try {
+      return await meetAction("meet.update_meet", payload, "Not saved.", (res) => {
+        if (!res.changed_dates) return "Nothing was changed.";
+        const told = res.notified?.length ? " The others are told." : "";
+        return `${res.changed_dates > 1 ? `${res.changed_dates} Meets changed.` : "Meet changed."}${told}`;
+      });
+    } finally {
+      virtualRoomLoading.value = false;
+    }
+  };
+
   const crossFileMeetSession = async (blockName, fromTime, toTime, notes, targetUsers = null) => {
     virtualRoomError.value = "";
     virtualRoomLoading.value = true;
@@ -125,5 +138,5 @@ export function createMeetActions({ postJSON, showToast, refused, virtualRoomErr
     }
   };
 
-  return { previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, joinMeet, leaveMeet, cancelMeet, crossFileMeetSession };
+  return { previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, joinMeet, leaveMeet, cancelMeet, updateMeet, crossFileMeetSession };
 }

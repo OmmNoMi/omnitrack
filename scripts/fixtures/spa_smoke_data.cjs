@@ -36,7 +36,26 @@ function build(now = new Date()) {
   const tasks = [task(1, {}), task(2, { is_overdue: true, days_overdue: 3, attention_level: 'critical', attention_badge: 'Overdue' })];
   const day = (n) => iso(new Date(now.getTime() + n * 864e5));
   const totals = { planned_hours: 3, actual_hours: 1, non_working_hours: 1, variance_hours: -2, adherence_pct: 33, block_count: 4, away_count: 0 };
+  const meet = (i, o) => ({
+    name: `PWB-MEET-${i}`, title: 'Meet', work_date: day(1), start_time: '10:00', end_time: '10:45', project: 'PROJ-SMOKE', task: '',
+    meet_join_url: 'https://meet.example.com/team', meet_dial_in: '', meet_url_source: 'Team Meet', provider: '', meet_agenda: '',
+    meet_timezone: 'Asia/Kolkata', own_date: day(1), own_start_time: '10:00', own_end_time: '10:45', billing_status: 'Non-Billable',
+    my_rsvp: 'Accepted', is_organizer: false, has_later_dates: false, has_started: false, has_ended: false, attendance: '', joined_at: '',
+    recorded_hours: 0, waiting_for_timer: false,
+    participants: [
+      { user: 'smoke@example.com', contact: null, display_name: 'Smoke Tester', rsvp_status: 'Accepted' },
+      { user: 'other@example.com', contact: null, display_name: 'Other Person', rsvp_status: 'Pending' }
+    ], ...o
+  });
+  const organised = meet(1, { title: 'Sprint review', is_organizer: true, has_later_dates: true, meet_agenda: 'Demo first', start_time: '15:30', end_time: '16:15', meet_timezone: 'Europe/London' });
+  organised.participants.push({ user: null, contact: null, display_name: 'Guest One', rsvp_status: 'Pending' });
   return {
+    room: {
+      room_name: 'Team Meet', room_url: '', room_provider: '', can_edit: true, participants: [], is_in_room: false, active_huddle: null,
+      pending_invite: null, sent_invite: null, preset_durations: [15, 30, 45], personal_meet_url: '', personal_meet_dial_in: '',
+      upcoming_meets: [organised, meet(2, { title: 'Client call', my_rsvp: 'Tentative' })],
+      ended_meets: [meet(3, { title: 'Retro', work_date: day(-1), own_date: day(-1), is_organizer: true, has_started: true, has_ended: true })]
+    },
     workstation: {
       current_user: 'smoke@example.com', current_user_fullname: 'Smoke Tester', is_client: false, client_project: null,
       work_blocks: blocks, projects: [{ name: 'PROJ-SMOKE', project_name: 'Smoke Project' }], tasks,

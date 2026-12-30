@@ -3,8 +3,8 @@
     v-model="open"
     :title="virtualRoom.room_name || 'Team Meet'"
     size="md"
-    :esc-back="Boolean(roomForm)"
-    @back="roomForm = ''"
+    :esc-back="Boolean(roomForm) || editingNow"
+    @back="stepBack"
   >
     <div ref="tablistRef" role="tablist" aria-label="Team Meet" class="flex border-b border-outline-gray-1" @keydown="onTabKeydown">
       <button
@@ -27,8 +27,10 @@
 
     <div id="vr-panel" role="tabpanel" :aria-labelledby="`vr-tab-${activeMode}`">
     <ScheduledMeetSection
+      v-model:editing="editing"
       v-show="activeMode !== 'huddle'"
       :mode="activeMode"
+      :current-user="currentUser"
       :is-dark-mode="isDarkMode"
       :virtual-room-loading="virtualRoomLoading"
       :preset-durations="virtualRoom.preset_durations"
@@ -40,6 +42,7 @@
       :payroll-closed-through="payrollClosedThrough"
       :preview-meet-link="previewMeetLink"
       :schedule="handleSchedule"
+      :update="saveEdit"
       :rsvp="rsvpMeet"
       :join="joinMeet"
       :leave="leaveMeet"
@@ -178,6 +181,18 @@
           label="Schedule Meet"
         />
       </div>
+      <div v-else-if="editingNow" class="flex justify-end gap-2">
+        <Button variant="ghost" label="Cancel edit" @click="stopEditing" />
+        <Button
+          variant="solid"
+          theme="blue"
+          type="submit"
+          form="vr-meet-edit-form"
+          class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white"
+          :loading="virtualRoomLoading"
+          label="Save changes"
+        />
+      </div>
       <div v-else-if="virtualRoom.active_huddle" class="flex items-center justify-end gap-2 w-full">
         <Button v-if="canFloat" variant="ghost" icon="external-link" label="Float timer" tooltip="Float timer" class="mr-auto" @click="openHuddlePiP" />
         <Button variant="subtle" label="Add 10 min" @click="extendHuddle(10)" />
@@ -218,6 +233,7 @@ import ChoiceChips from "../common/ChoiceChips.vue";
 import FDialog from "../common/FDialog.vue";
 import ScheduledMeetSection from "./ScheduledMeetSection.vue";
 import VirtualRoomLine from "./VirtualRoomLine.vue";
+import { useMeetEdit } from "../../composables/useMeetEdit.js";
 import { useWorkstationContext } from "../../composables/useWorkstationContext.js";
 import { COUNT, INDICATOR, TAB, countTone, tabTone } from "../../utils/materialTab.js";
 import { focusListSearch } from "../../utils/popover.js";
@@ -252,6 +268,7 @@ export default {
       joinMeet,
       leaveMeet,
       cancelMeet,
+      updateMeet,
       crossFileMeetSession,
     } = useWorkstationContext([
       "currentUser",
@@ -278,6 +295,7 @@ export default {
       "joinMeet",
       "leaveMeet",
       "cancelMeet",
+      "updateMeet",
       "crossFileMeetSession",
     ]);
 
@@ -313,6 +331,14 @@ export default {
       return true;
     };
 
+    const { editing, editingNow, stopEditing, saveEdit } = useMeetEdit({
+      onUpcoming: () => activeMode.value === "upcoming",
+      updateMeet,
+      clearError: () => { virtualRoomError.value = ""; },
+    });
+    // Escape closes the innermost open form first
+    const stepBack = () => (roomForm.value ? (roomForm.value = "") : stopEditing());
+
     // Enter in a long form can refuse below the fold
     const refusalRef = ref(null);
     watch(virtualRoomError, async (why) => {
@@ -324,7 +350,8 @@ export default {
     const roomForm = ref("");
     // One footer action per tab; none beside an open form, which has its own
     const hasFooter = computed(() => {
-      if (roomForm.value || activeMode.value === "upcoming") return false;
+      if (roomForm.value) return false;
+      if (activeMode.value === "upcoming") return editingNow.value;
       return activeMode.value === "schedule" || !!(virtualRoom.value.active_huddle || pendingSentHuddle.value || teammates.value.length);
     });
     const huddleTargets = ref([]);
@@ -403,6 +430,7 @@ export default {
       virtualRoomError.value = "";
       if (!isOpen) return;
       roomForm.value = "";
+      editing.value = null;
       activeMode.value = virtualRoom.value.active_huddle || pendingSentHuddle.value ? "huddle" : "schedule";
     });
 
@@ -429,7 +457,7 @@ export default {
       TAB, INDICATOR, COUNT, tabTone, countTone,
       activeMode, tablistRef, modeTabs, pickTab, onTabKeydown, hasFooter, payrollClosedThrough, handleSchedule,
       isDarkMode, previewMeetLink, rsvpMeet, joinMeet, leaveMeet, cancelMeet, crossFileMeetSession,
-      roomForm, refusalRef,
+      roomForm, refusalRef, currentUser, editing, editingNow, stopEditing, saveEdit, stepBack,
       DISABLED_SOLID,
       focusListSearch,
       projects,

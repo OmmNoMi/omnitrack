@@ -105,10 +105,12 @@ for (const [start, what] of [["const saveVirtualRoomSettings = async", "Save roo
 alertLine(ROOMDLG, /<p v-if="virtualRoomError" role="alert"[^>]*>\{\{ virtualRoomError \}\}<\/p>/, "Co-Work Room");
 need(ROOMDLG, /if \(!sent\) return;\s*huddleTargets\.value = \[\];/, "a refused invite keeps the form as filled in");
 const MEET = "src/composables/useWorkstationMeet.js";
-const MEETFORM = "src/components/dialogs/ScheduledMeetSection.vue";
+const MEETFORM = "src/components/dialogs/MeetForm.vue";
 for (const [start, what] of [["const savePersonalMeet = async", "Save my link"], ["const scheduleMeet = async", "Schedule Meet"], ["const rsvpMeet = async", "Meet reply"], ["const crossFileMeetSession = async", "Log for a teammate"]])
   inPlace(MEET, start, /refused\("[^"]+", e\)/, what);
 need(MEETFORM, /if \(!done\) return;\s*Object\.assign\(form, blankForm\(\)\);/, "a refused Meet keeps the form as filled in");
+need("src/composables/useMeetEdit.js", /const done = await updateMeet\(payload\);\s*if \(!done\) return false;/, "a refused change stays on its form");
+need(MEET, /meetAction\("meet\.update_meet", payload, "Not saved\."/, "Save changes says why in the dialog");
 need(ROOMDLG, /const done = await scheduleMeet\(payload\);\s*if \(!done\) return false;/, "a refused Meet stays on its form");
 need(ROOMDLG, /<p v-if="virtualRoomError" role="alert" ref="refusalRef"/, "the refusal line can be scrolled to");
 need(ROOMDLG, /watch\(virtualRoomError, async \(why\) => \{\s*if \(!why\) return;\s*await nextTick\(\);\s*refusalRef\.value\?\.scrollIntoView/, "a refusal below the fold is scrolled into view");

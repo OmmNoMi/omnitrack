@@ -454,6 +454,155 @@ class TestMeetAttendance(FrappeTestCase):
 		# One message per person each time, never one per date
 		self.assertEqual([c.kwargs["user"] for c in notify.call_args_list], [MEMBER, MEMBER])
 
+	def _coming(self, days=1, **kwargs):
+		noon = now_datetime().replace(hour=12, minute=0, second=0, microsecond=0)
+		return self._meet(start=noon + timedelta(days=days), **kwargs)
+
+	def _edit(self, block, user=ORGANISER, **changes):
+		"""Save the edit form as the organiser sees it, with these fields changed. Returns who was told what."""
+		shown = next((m for m in meet.get_meets_for_user(ORGANISER)["upcoming_meets"] if m["name"] == block), None) or {}
+		form = {
+			"title": shown.get("title"), "work_date": shown.get("own_date"), "start_time": shown.get("own_start_time"),
+			"end_time": shown.get("own_end_time"), "timezone": shown.get("meet_timezone"), "agenda": shown.get("meet_agenda"),
+			"participants": [p["user"] for p in shown.get("participants", []) if p["user"]],
+			"external_contacts": [{"display_name": p["display_name"]} for p in shown.get("participants", []) if not p["user"]],
+			"meet_url": shown.get("meet_join_url"), **changes,
+		}
+		with patch.object(meet, "dispatch_block_notification") as notify:
+			self._as(user, meet.update_meet, now_datetime(), block, **form)
+		return {c.kwargs["user"]: c.kwargs["title"].split(":")[0] for c in notify.call_args_list}
+
+	def _reply(self, block, user):
+		return frappe.db.get_value("OmniTrack Meet Participant", {"parent": block, "user": user}, "rsvp_status")
+
+	def test_a_new_time_moves_everyone_and_asks_again(self):
+		blocks = self._coming(people=(ORGANISER, MEMBER, OUTSIDER))
+		self._as(MEMBER, meet.rsvp_meet, now_datetime(), blocks[MEMBER], "Accepted")
+		self._as(OUTSIDER, meet.rsvp_meet, now_datetime(), blocks[OUTSIDER], "Declined")
+		key = f"{meet.REMINDER_SENT_PREFIX}{blocks[MEMBER]}"
+		self.assertTrue(meet._claim_reminder_slot(key))
+		told = self._edit(blocks[ORGANISER], start_time="15:00", end_time="15:30")
+		self.assertEqual(told, {MEMBER: "Meet moved", OUTSIDER: "Meet moved"})
+		for person, block in blocks.items():
+			row = frappe.db.get_value("Planned Work Block", block, ["start_time", "end_time", "duration_hours", "status"], as_dict=True)
+			self.assertEqual((str(row.start_time), str(row.end_time), row.duration_hours, row.status), ("15:00:00", "15:30:00", 0.5, "Planned"))
+			self.assertEqual([self._reply(block, u) for u in blocks], ["Accepted", "Pending", "Pending"], person)
+		# The reminder for the old time does not swallow the one for the new time
+		self.assertTrue(meet._claim_reminder_slot(key))
+		frappe.cache.delete_value(key)
+
+	def test_other_changes_keep_the_replies(self):
+		blocks = self._coming(people=(ORGANISER, MEMBER, OUTSIDER))
+		self._as(MEMBER, meet.rsvp_meet, now_datetime(), blocks[MEMBER], "Accepted")
+		self._as(OUTSIDER, meet.rsvp_meet, now_datetime(), blocks[OUTSIDER], "Declined")
+		told = self._edit(blocks[ORGANISER], title="Pay review", agenda="Bring the sheet")
+		# Whoever declined is not told about a Meet they are not going to
+		self.assertEqual(told, {MEMBER: "Meet changed"})
+		self.assertEqual({frappe.db.get_value("Planned Work Block", b, "work_item_label") for b in blocks.values()}, {"Meet: Pay review"})
+		self.assertEqual([self._reply(blocks[MEMBER], u) for u in blocks], ["Accepted", "Accepted", "Declined"])
+		self.assertEqual(frappe.db.get_value("Planned Work Block", blocks[OUTSIDER], "status"), "Cancelled")
+
+	def test_saving_without_a_change_tells_nobody(self):
+		blocks = self._coming()
+		self._edit(blocks[ORGANISER])
+		stamp = frappe.db.get_value("Planned Work Block", blocks[MEMBER], "modified")
+		self.assertEqual(self._edit(blocks[ORGANISER]), {})
+		self.assertEqual(frappe.db.get_value("Planned Work Block", blocks[MEMBER], "modified"), stamp)
+
+	def test_people_are_added_and_taken_off(self):
+		blocks = self._coming()
+		with patch.object(meet, "can_access_user_data", return_value=True):
+			told = self._edit(blocks[ORGANISER], participants=[ORGANISER, OUTSIDER], external_contacts=["Client Kim"])
+		self.assertEqual(told, {OUTSIDER: "New Meet", MEMBER: "You are no longer in the Meet"})
+		self.assertEqual(meet.get_meets_for_user(MEMBER)["upcoming_meets"], [])
+		self.assertEqual(frappe.db.get_value("Planned Work Block", blocks[MEMBER], ["status", "paired_block"]), ("Cancelled", None))
+		theirs = meet.get_meets_for_user(OUTSIDER)["upcoming_meets"][0]
+		self.assertEqual([(p["display_name"] if not p["user"] else p["user"], p["rsvp_status"]) for p in theirs["participants"]],
+			[(ORGANISER, "Accepted"), (OUTSIDER, "Pending"), ("Client Kim", "Pending")])
+		self.assertEqual(frappe.db.get_value("Planned Work Block", blocks[ORGANISER], "paired_block"), theirs["name"])
+		# Taken off, they cannot reply their way back in from a page they still have open
+		with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
+			self._as(MEMBER, meet.rsvp_meet, now_datetime(), blocks[MEMBER], "Accepted")
+
+	def test_a_colleague_without_access_cannot_be_added(self):
+		blocks = self._coming()
+		with self.assertRaises(frappe.PermissionError):
+			self._edit(blocks[ORGANISER], participants=[ORGANISER, MEMBER, OUTSIDER])
+		with self.assertRaises(frappe.ValidationError):
+			self._edit(blocks[ORGANISER], participants=[ORGANISER, CLIENT])
+		self.assertEqual(self._reply(blocks[MEMBER], MEMBER), "Pending")
+
+	def test_this_date_or_this_and_later(self):
+		weeks = [self._coming(days=1 + 7 * i) for i in range(3)]
+		hosts = [w[ORGANISER] for w in weeks]
+		slots = lambda w: {(str(frappe.db.get_value("Planned Work Block", b, "work_date")), str(frappe.db.get_value("Planned Work Block", b, "start_time"))) for b in w.values()}
+		day = lambda n: str((now_datetime() + timedelta(days=n)).date())
+		self._edit(hosts[2], start_time="09:00", end_time="10:00")
+		self.assertEqual([slots(w) for w in weeks], [{(day(1), "12:00:00")}, {(day(8), "12:00:00")}, {(day(15), "9:00:00")}])
+		# A new title for the rest leaves a date with its own time where it is
+		self._edit(hosts[0], title="Renamed", following=1)
+		self.assertEqual(slots(weeks[2]), {(day(15), "9:00:00")})
+		self.assertEqual({frappe.db.get_value("Planned Work Block", h, "work_item_label") for h in hosts}, {"Meet: Renamed"})
+		# A new day and time moves this one and the later ones, not the one before
+		told = self._edit(hosts[1], work_date=day(9), start_time="16:00", end_time="17:00", following=1)
+		self.assertEqual(told, {MEMBER: "Meet moved"})
+		self.assertEqual([slots(w) for w in weeks], [{(day(1), "12:00:00")}, {(day(9), "16:00:00")}, {(day(16), "16:00:00")}])
+
+	def test_later_dates_keep_the_clock_time_of_their_own_zone(self):
+		"""New York changes its clocks on 14 March 2027: 10:00 there is a different hour here after it."""
+		with patch.object(meet, "now_datetime", return_value=datetime(2027, 3, 1)), patch.object(meet, "check_plan_date"):
+			weeks = [self._meet(start=datetime(2027, 3, 10, 12) + timedelta(weeks=i)) for i in range(2)]
+			with patch.object(meet, "dispatch_block_notification"):
+				self._as(ORGANISER, meet.update_meet, datetime(2027, 3, 1), weeks[0][ORGANISER], following=1, title="NY",
+					work_date="2027-03-10", start_time="10:00", end_time="11:00", timezone="America/New_York", participants=[MEMBER])
+		for w in weeks:
+			block = frappe.db.get_value("Planned Work Block", w[MEMBER], ["work_date", "start_time", "end_time", "meet_timezone"], as_dict=True)
+			self.assertEqual([t.strftime("%H:%M") for t in meet._own_time(block)], ["10:00", "11:00"])
+		first, second = (frappe.db.get_value("Planned Work Block", w[MEMBER], "start_time") for w in weeks)
+		self.assertNotEqual(first, second)
+
+	def test_only_the_organiser_changes_a_meet_and_only_before_it_starts(self):
+		blocks = self._coming()
+		for user, block in ((MEMBER, blocks[MEMBER]), (MEMBER, blocks[ORGANISER]), (OUTSIDER, blocks[ORGANISER]), (ORGANISER, blocks[MEMBER])):
+			with self.assertRaises(frappe.PermissionError):
+				self._edit(block, user=user, title="Mine now", work_date="2099-01-01", start_time="10:00", end_time="11:00")
+		times = {"title": "Late", "work_date": blocks and str((now_datetime() + timedelta(days=3)).date()), "start_time": "10:00", "end_time": "11:00"}
+		with self.assertRaisesRegex(frappe.ValidationError, "already started"):
+			self._edit(self._meet()[ORGANISER], **times)
+		frappe.db.set_value("Planned Work Block", blocks[MEMBER], "meet_attendance", "Joined")
+		with self.assertRaisesRegex(frappe.ValidationError, "already joined"):
+			self._edit(blocks[ORGANISER], title="Late")
+		self.assertEqual(frappe.db.get_value("Planned Work Block", blocks[ORGANISER], "work_item_label"), f"Meet: {SECRET}")
+
+	def test_a_meet_cannot_be_moved_into_the_past(self):
+		blocks = self._coming()
+		with self.assertRaises(frappe.ValidationError):
+			self._edit(blocks[ORGANISER], work_date=str((now_datetime() - timedelta(days=1)).date()))
+
+	def test_a_cancelled_meet_cannot_be_accepted_or_changed(self):
+		blocks = self._coming()
+		with patch.object(meet, "dispatch_block_notification"):
+			self._as(ORGANISER, meet.cancel_meet, now_datetime(), blocks[ORGANISER])
+		with self.assertRaisesRegex(frappe.ValidationError, "organiser cancelled"):
+			self._as(MEMBER, meet.rsvp_meet, now_datetime(), blocks[MEMBER], "Accepted")
+		self.assertEqual(frappe.db.get_value("Planned Work Block", blocks[MEMBER], "status"), "Cancelled")
+		with self.assertRaisesRegex(frappe.ValidationError, "cancelled"):
+			self._edit(blocks[ORGANISER], title="Back", work_date=str((now_datetime() + timedelta(days=3)).date()), start_time="10:00", end_time="11:00")
+
+	def test_the_organisers_task_follows_the_edit(self):
+		blocks = self._coming()
+		tasks = []
+		for subject in ("Old", "New"):
+			t = frappe.get_doc({"doctype": "Task", "subject": subject})
+			t.flags.ignore_mandatory = True
+			tasks.append(t.insert(ignore_permissions=True).name)
+		with patch.object(meet.frappe, "has_permission", return_value=True):
+			for task in (tasks[0], tasks[1], ""):
+				self._edit(blocks[ORGANISER], task=task)
+				doc = frappe.get_doc("Planned Work Block", blocks[ORGANISER])
+				self.assertEqual((doc.task or "", [r.work_item for r in doc.tasks]), (task, [task] if task else []))
+				self.assertFalse(frappe.db.get_value("Planned Work Block", blocks[MEMBER], "task"))
+
 	def test_a_meet_that_has_started_cannot_be_cancelled(self):
 		blocks = self._meet()
 		with self.assertRaises(frappe.ValidationError):

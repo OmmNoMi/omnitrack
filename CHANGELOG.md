@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Joining a Meet records your time**: Join starts it, Leave or the Meet's end saves it as a Work Session on your own block (`omnitrack/api/meet_attendance.py`). Only minutes not already recorded are added, so a stopwatch running over the Meet is never counted twice. Someone who does not join gets no time.
 - **A Meet can be cancelled** by its organiser, alone or with its later dates.
+- **A Meet can be changed** by its organiser before it starts: title, time, people, guests, project, link and agenda, for this date or the later ones too. A new time asks everyone to reply again; any other change keeps the replies.
+- **`scripts/smoke_meet_dialog.cjs`** (in `test:smoke`) uses the Meet dialog on the built bundle: tabs, form, replies, editing, Escape, and axe-core on each view.
 - **Frappe Flow support** (`omnitrack/flow_tools.py`). On a site with Flow, OmniTrack adds four Flow Tools and an OmniTrack agent: `omnitrack_lookup` reads and runs without asking; `omnitrack_session`, `omnitrack_schedule` and `omnitrack_tasks` change data and show the person what will be saved, notes in full, before they run. They call the same functions as the FAC tools, so every rule holds. A refused write is rolled back to a savepoint, because Flow commits the request after a tool fails. Synced on install, migrate, when Flow is installed later and when its first model is enabled; removed on uninstall. Flow stays optional. FAC keeps working and will be retired later (docs/OMNITRACK_FLOW_INTEGRATION.md).
 - **`omnitrack/tests/test_flow_tools.py`** (24 tests, in `test:fixtures`), **`scripts/check_flow_tools.mjs`** (in `test:static`) and 13 mutants in `run_mutation_tests.cjs`.
 
@@ -17,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **A Meet that was cancelled, or that you were taken out of, can no longer be accepted** from a page opened before.
+- **The Start and End time boxes have a name** for screen readers, in every dialog that asks for a time.
 - **Huddles stay alive and say what happened**: every poll restarted the heartbeat, so people dropped out of a huddle they were still in. The tab gets its own title back afterwards, and whoever invited hears when the invite is declined or runs out. A huddle past midnight is kept on both days.
 - **Joining a Meet from two tabs, or at the same moment as a colleague**, failed with a server error on MariaDB 11.6 and later. The request is now tried again (`utils/clash_retry.py`).
 - **Approving a day billed plans nobody worked**: a block without recorded time became an ERPNext Timesheet with its planned hours. Only worked blocks do now, and a Meet without recorded time never does.
