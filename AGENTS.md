@@ -286,6 +286,7 @@ reka's Combobox and MultiSelect are the exception: they close on Escape **withou
 * `TimePicker` with `:options` shows the option's `label` in the list but formats the input itself ("1:45 pm").
 * `TimePicker` (with `allowCustom`) selects its whole value on **every** click (`onClickInput` calls `selectAll()` after `nextTick`), and there is no prop to turn that off: `allowCustom: false` makes the input readonly. On a phone that means a tap can never place the caret. The browser also moves the caret only after the click handlers have run, so the selection read in a click handler is stale. `DayTimeFields.vue` notes the tap point on `pointerdown` (only when the field already had focus), then after the click places the caret with the browser's own `document.caretPositionFromPoint`, keeping a range the person dragged. Don't measure text yourself.
 * `Combobox` puts `id` and any other attrs (`data-autofocus`) on its input, so `<label for="that-id">` names it and FDialog can focus it.
+* `MultiSelect` never focuses the search box inside its list: it waits for an `openAutoFocus` event that reka's Combobox does not emit. Opened with the keyboard, typing goes nowhere and Enter shuts the list. Pass `@update:open="focusListSearch"` (`src/utils/popover.js`) and return it from `setup()`. `scripts/check_field_focus.mjs` guards it.
 * `Combobox` accepts `variant` and `size` (they render as `data-variant`/`data-size` on its anchor). The anchor is `inline-flex`, so make it full width from a wrapper: `[&_div[data-variant]]:w-full`.
 
 ## Gotcha: a dialog owns the keyboard

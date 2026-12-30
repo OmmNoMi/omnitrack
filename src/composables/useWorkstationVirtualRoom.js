@@ -9,6 +9,13 @@ export function useWorkstationVirtualRoom(w) {
 
   const showVirtualRoomModal = ref(false);
   const virtualRoomLoading = ref(false);
+  // Why the last action was refused, shown inside the dialog while it is open
+  const virtualRoomError = ref("");
+  const refused = (what, e) => {
+    const why = `${what}${e?.message ? ` ${e.message}` : ""}`;
+    if (showVirtualRoomModal.value) virtualRoomError.value = why;
+    else showToast?.(why, "danger");
+  };
   const virtualRoom = ref({
     room_name: "Co-Work Room",
     room_url: "",
@@ -78,7 +85,7 @@ export function useWorkstationVirtualRoom(w) {
     if (statusEl) {
       statusEl.textContent =
         phase === "expired"
-          ? "Time up — Save & Exit"
+          ? "Time is up"
           : phase === "urgent"
           ? "Ending soon"
           : h.topic || "Huddle";
@@ -122,8 +129,8 @@ export function useWorkstationVirtualRoom(w) {
             <span id="nomi-pip-time" style="font-family:ui-monospace,monospace;font-size:15px;font-weight:700;color:#fff;">00:00</span>
           </div>
           <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">
-            <button id="nomi-pip-extend" type="button" style="display:none;padding:4px 10px;border-radius:8px;border:none;background:#4285F4;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">+10m Extend</button>
-            <button id="nomi-pip-save" type="button" style="display:none;padding:4px 10px;border-radius:8px;border:none;background:#34A853;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">Save &amp; Exit</button>
+            <button id="nomi-pip-extend" type="button" style="display:none;padding:4px 10px;border-radius:8px;border:none;background:#4285F4;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">Add 10 min</button>
+            <button id="nomi-pip-save" type="button" style="display:none;padding:4px 10px;border-radius:8px;border:none;background:#34A853;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">End and save</button>
           </div>
         </div>
       `;
@@ -174,7 +181,7 @@ export function useWorkstationVirtualRoom(w) {
         if (typeof Notification !== "undefined" && Notification.permission === "granted") {
           try {
             new Notification("Huddle ending in 2 minutes", {
-              body: "Extend +10m or wrap up your meeting.",
+              body: "Add 10 minutes or wrap up.",
             });
           } catch (_) {}
         }
@@ -268,6 +275,7 @@ export function useWorkstationVirtualRoom(w) {
   };
 
   const saveVirtualRoomSettings = async (roomName, roomUrl) => {
+    virtualRoomError.value = "";
     virtualRoomLoading.value = true;
     try {
       const payload = await postJSON("virtual_room.update_virtual_room_settings", {
@@ -278,7 +286,7 @@ export function useWorkstationVirtualRoom(w) {
       showToast?.("Virtual Room link saved", "success");
       return true;
     } catch (e) {
-      showToast?.(e?.message || "Could not update room settings", "danger");
+      refused("Not saved.", e);
       return false;
     } finally {
       virtualRoomLoading.value = false;
@@ -286,6 +294,7 @@ export function useWorkstationVirtualRoom(w) {
   };
 
   const joinVirtualRoom = async (openMeetTab = true) => {
+    virtualRoomError.value = "";
     if (openMeetTab && virtualRoom.value.room_url) {
       window.open(virtualRoom.value.room_url, "_blank", "noopener");
     }
@@ -294,19 +303,23 @@ export function useWorkstationVirtualRoom(w) {
       if (payload) applyVirtualRoomPayload(payload);
       showToast?.("Joined Virtual Room", "success");
     } catch (e) {
-      showToast?.(e?.message || "Failed to join room", "danger");
+      refused("Not joined.", e);
     }
   };
 
   const leaveVirtualRoom = async () => {
+    virtualRoomError.value = "";
     try {
       const payload = await postJSON("virtual_room.leave_virtual_room", {});
       if (payload) applyVirtualRoomPayload(payload);
       showToast?.("Left Virtual Room", "info");
-    } catch (_) {}
+    } catch (e) {
+      refused("You are still in the room.", e);
+    }
   };
 
   const sendHuddleInvite = async (targetUsers, durationMins = 15, topic = "", project = "", task = "", meetUrl = "") => {
+    virtualRoomError.value = "";
     virtualRoomLoading.value = true;
     try {
       const list = Array.isArray(targetUsers) ? targetUsers : [targetUsers].filter(Boolean);
@@ -320,11 +333,11 @@ export function useWorkstationVirtualRoom(w) {
       });
       if (huddle) {
         pendingSentHuddle.value = huddle;
-        showToast?.(`Huddle invite (${durationMins}m) sent to ${list.length} teammate(s)`, "success");
+        showToast?.("Invite sent", "success");
       }
       return huddle || null;
     } catch (e) {
-      showToast?.(e?.message || "Could not send huddle invite", "danger");
+      refused("Not sent.", e);
       return null;
     } finally {
       virtualRoomLoading.value = false;
@@ -371,6 +384,7 @@ export function useWorkstationVirtualRoom(w) {
   };
 
   const extendHuddle = async (extraMins = 10) => {
+    virtualRoomError.value = "";
     const h = virtualRoom.value.active_huddle;
     if (!h) return;
     try {
@@ -386,11 +400,12 @@ export function useWorkstationVirtualRoom(w) {
         if (fetchWorkstationData) await fetchWorkstationData();
       }
     } catch (e) {
-      showToast?.(e?.message || "Could not extend huddle", "danger");
+      refused("Not extended.", e);
     }
   };
 
   const endHuddle = async (saveTimesheet = true) => {
+    virtualRoomError.value = "";
     const h = virtualRoom.value.active_huddle;
     if (!h) return;
     try {
@@ -410,7 +425,7 @@ export function useWorkstationVirtualRoom(w) {
         "success"
       );
     } catch (e) {
-      showToast?.(e?.message || "Could not close huddle", "danger");
+      refused("Not saved, the huddle is still running.", e);
     }
   };
 
@@ -424,6 +439,7 @@ export function useWorkstationVirtualRoom(w) {
   Object.assign(w, {
     showVirtualRoomModal,
     virtualRoomLoading,
+    virtualRoomError,
     virtualRoom,
     pendingSentHuddle,
     huddleRemainingSeconds,

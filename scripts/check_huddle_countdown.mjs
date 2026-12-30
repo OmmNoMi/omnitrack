@@ -46,6 +46,24 @@ w.applyVirtualRoomPayload({ active_huddle: null });
 w.applyVirtualRoomPayload({ active_huddle: null });
 if (refreshes !== 2) problems.push(`${file}: a huddle that ended must refresh the dashboard once, not ${refreshes - 1} times`);
 
+// A refusal is said in the dialog while it is open, and as a toast from the floating countdown.
+let toasts = [];
+const r = {
+  postJSON: async () => { throw new Error("Pick someone else."); },
+  showToast: (m) => { toasts.push(m); },
+  fetchWorkstationData: async () => {},
+};
+console.warn = () => {};
+useWorkstationVirtualRoom(r);
+console.warn = warn;
+r.showVirtualRoomModal.value = true;
+if (await r.sendHuddleInvite(["a@example.com"], 15)) problems.push(`${file}: a refused invite must not look sent`);
+if (r.virtualRoomError.value !== "Not sent. Pick someone else." || toasts.length) problems.push(`${file}: with the dialog open a refusal is said in it, not in a toast`);
+r.showVirtualRoomModal.value = false;
+r.applyVirtualRoomPayload({ active_huddle: running });
+await r.extendHuddle(10);
+if (toasts.length !== 1 || r.virtualRoomError.value) problems.push(`${file}: with the dialog closed a refusal is a toast`);
+
 if (problems.length) {
   console.error("Huddle countdown:\n" + problems.map((p) => `  - ${p}`).join("\n"));
   process.exit(1);

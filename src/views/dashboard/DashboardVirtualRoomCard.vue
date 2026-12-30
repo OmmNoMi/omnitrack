@@ -40,11 +40,9 @@
       <Button
         variant="subtle"
         size="sm"
-        label="Open room"
+        :label="virtualRoom.active_huddle ? 'Open huddle' : 'Start huddle'"
         @click="showVirtualRoomModal = true"
-      >
-        Huddle / Info
-      </Button>
+      />
       <Button
         v-if="virtualRoom.room_url"
         variant="solid"
