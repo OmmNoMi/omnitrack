@@ -1821,7 +1821,7 @@ runMutationTest('A refusal from the floating countdown is never said', ROOMJS,
   (code) => code.replace('if (showVirtualRoomModal.value) virtualRoomError.value = why;', 'virtualRoomError.value = why; if (true) return;'), 'node scripts/check_huddle_countdown.mjs', 'with the dialog closed a refusal is a toast');
 const HDC = 'node scripts/check_huddle_countdown.mjs';
 runMutationTest('Every poll puts the heartbeat off again', ROOMJS,
-  (code) => code.replace('heartbeatTimer ||= setInterval(', 'heartbeatTimer = setInterval('), HDC, 'must not restart the heartbeat');
+  (code) => code.replace('if (heartbeatTimer) return;', ''), HDC, 'must not restart the heartbeat');
 runMutationTest('Every poll starts another countdown', ROOMJS,
   (code) => code.replace('countdownTimer ||= setInterval(', 'countdownTimer = setInterval('), HDC, 'must not restart the countdown');
 runMutationTest('The tab keeps the huddle title', ROOMJS,
@@ -1843,6 +1843,22 @@ runMutationTest('Leaving within a minute claims the time is saved', SRC('src/uti
   (code) => code.replace('"Left. Less than a minute is not recorded."', '"Left. Your time is saved."'), MA, 'Leave with attendance ""');
 runMutationTest('Opening the link records nothing', SRC('src/composables/useWorkstationMeet.js'),
   (code) => code.replace('meetAction("meet_attendance.join_meet"', 'meetAction("meet_attendance.nothing"'), MA, 'Join starts the recording');
+runMutationTest('The room polls every 15 seconds again', ROOMJS,
+  (code) => code.replace('}, 60000); // live', '}, 15000); // live'), HDC, 'both run every 60 s');
+runMutationTest('The room never gets the socket', SRC('src/composables/useWorkstationEod.js'),
+  (code) => code.replace('w.bindVirtualRoomLive?.(socket);', ''), HDC, 'listens on the socket');
+runMutationTest('Closing the tab leaves nobody', ROOMJS,
+  (code) => code.replace('window.addEventListener("pagehide", onPageHide);', ''), HDC, 'closing the tab leaves the room');
+runMutationTest('Closing the tab leaves for good, also on a reload', ROOMJS,
+  (code) => code.replace('form.append("tab_closed", "1");', ''), HDC, 'closing the tab leaves the room');
+runMutationTest('A reload stays out of the room for a minute', ROOMJS,
+  (code) => code.replace(/(setInterval\(beat, 60000\);[\s\S]*?)\n    beat\(\);/, '$1'), HDC, 'the first heartbeat goes out at once');
+runMutationTest('The end of any huddle ends mine', ROOMJS,
+  (code) => code.replace('active_huddle: withoutHuddle("active_huddle", huddle)', 'active_huddle: null'), HDC, 'must not end another');
+runMutationTest('A second tab puts someone back who left', ROOMJS,
+  (code) => code.replace('if (!listed && virtualRoom.value.is_in_room) beat();', 'if (!listed) beat();'), HDC, 'a second tab follows a Leave');
+runMutationTest('A second tab misses a Join in the first', ROOMJS,
+  (code) => code.replace('if (listed === virtualRoom.value.is_in_room) return;', 'if (listed || !virtualRoom.value.is_in_room) return;'), HDC, 'a second tab follows a Join');
 runMutationTest('Cancel presets a reason again', SRC('src/stores/workBlockStore.js'),
   (code) => code.replace("cancelForm.value = { reason: '', notes: '' };", "cancelForm.value = { reason: 'Internal Priority Shift', notes: '' };"), DR, 'starts with no reason');
 runMutationTest('Cancel offers a reason the server refuses', SRC('src/stores/workBlockStore.js'),

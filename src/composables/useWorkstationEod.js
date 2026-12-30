@@ -444,6 +444,7 @@ export function useWorkstationEod(w) {
         });
         socket.on('omnitrack:block_alert', (data) => handleIncomingBlockAlert(data));
         socket.on('omnitrack:timesheet_reminder', (data) => handleIncomingBlockAlert(data));
+        w.bindVirtualRoomLive?.(socket);
       } catch (e) {
         console.debug('Socket.io connection bypassed, live poller active', e);
       }
@@ -456,6 +457,7 @@ export function useWorkstationEod(w) {
       });
       frappe.realtime.on('omnitrack:block_alert', (data) => handleIncomingBlockAlert(data));
       frappe.realtime.on('omnitrack:timesheet_reminder', (data) => handleIncomingBlockAlert(data));
+      w.bindVirtualRoomLive?.(frappe.realtime);
     }
   });
   onUnmounted(() => {

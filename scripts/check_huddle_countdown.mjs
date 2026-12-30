@@ -76,7 +76,9 @@ useWorkstationVirtualRoom(p);
 console.warn = warn;
 document.title = "Workstation";
 for (let i = 0; i < 3; i++) p.applyVirtualRoomPayload({ is_in_room: true, active_huddle: running });
-if (started.filter((ms) => ms === 60000).length !== 1) problems.push(`${file}: a poll must not restart the heartbeat`);
+// One heartbeat and one poll
+if (started.filter((ms) => ms === 60000).length !== 2) problems.push(`${file}: a poll must not restart the heartbeat, and both run every 60 s`);
+if (started.some((ms) => ms > 1000 && ms < 60000)) problems.push(`${file}: live events do the work; polling faster than once a minute is waste`);
 if (started.filter((ms) => ms === 1000).length !== 1) problems.push(`${file}: a poll must not restart the countdown`);
 if (document.title === "Workstation") problems.push(`${file}: a running huddle shows in the tab title`);
 p.applyVirtualRoomPayload({ active_huddle: null });
@@ -90,6 +92,58 @@ if (said.pop() !== "Asha declined the huddle" || p.pendingSentHuddle.value) prob
 p.pendingSentHuddle.value = { huddle_id: "h2" };
 p.applyVirtualRoomPayload({ sent_invite: null });
 if (said.pop() !== "Nobody answered, so the invite has ended" || p.pendingSentHuddle.value) problems.push(`${file}: an invite that ran out must be said`);
+
+// The page has no frappe.realtime, so listeners put there never ran and invites waited for the poll
+const eod = fs.readFileSync(path.join(root, "src/composables/useWorkstationEod.js"), "utf8");
+if (!/bindVirtualRoomLive\?\.\(socket\)/.test(eod) || /window\.frappe/.test(src)) problems.push(`${file}: the room listens on the socket the workstation opens`);
+
+// Closing the tab leaves the room; a reload or the Back button brings the person back
+const heard = {}, live = {}, beacons = [], posted = [];
+globalThis.window = { addEventListener: (n, fn) => { heard[n] = fn; }, removeEventListener: (n) => { delete heard[n]; } };
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { sendBeacon: (url, form) => { beacons.push([url, form]); return true; } } });
+const q = { csrfToken: "tok", currentUser: { value: "me@x" }, postJSON: async (m) => { posted.push(m); return {}; }, showToast() {}, fetchWorkstationData: async () => {} };
+console.warn = () => {};
+useWorkstationVirtualRoom(q);
+console.warn = warn;
+q.applyVirtualRoomPayload({ is_in_room: false });
+heard.pagehide?.({});
+if (beacons.length) problems.push(`${file}: closing the tab says nothing for someone who is not in the room`);
+q.applyVirtualRoomPayload({ is_in_room: true });
+if (posted.filter((m) => m.endsWith("heartbeat_virtual_room")).length !== 1) problems.push(`${file}: after a reload the first heartbeat goes out at once`);
+heard.pagehide?.({});
+const [url, form] = beacons[0] || [];
+if (!url?.endsWith("virtual_room.leave_virtual_room") || form.get("tab_closed") !== "1" || form.get("csrf_token") !== "tok") problems.push(`${file}: closing the tab leaves the room`);
+heard.pageshow?.({ persisted: true });
+if (posted.filter((m) => m.endsWith("heartbeat_virtual_room")).length !== 2) problems.push(`${file}: a page the Back button restores goes back into the room`);
+
+// An event about one huddle leaves another alone
+q.bindVirtualRoomLive({ on: (n, fn) => { live[n] = fn; } });
+live.omnitrack_huddle_invite({ huddle_id: "a" });
+if (q.virtualRoom.value.pending_invite?.huddle_id !== "a") problems.push(`${file}: a live invite shows at once`);
+live.omnitrack_huddle_started({ huddle_id: "b", ends_at_ms: Date.now() + 600_000 });
+if (q.virtualRoom.value.pending_invite?.huddle_id !== "a") problems.push(`${file}: a huddle that starts keeps another huddle's invite`);
+live.omnitrack_huddle_ended({ huddle_id: "a" });
+if (q.virtualRoom.value.active_huddle?.huddle_id !== "b" || q.virtualRoom.value.pending_invite) problems.push(`${file}: the end of one huddle must not end another`);
+live.omnitrack_huddle_ended({ huddle_id: "b" });
+if (q.virtualRoom.value.active_huddle) problems.push(`${file}: a live ending ends the huddle`);
+
+// Another tab of mine: one that only closed leaves this one in the room, one that left takes it along
+for (const stillIn of [true, false]) {
+  globalThis.fetch = async () => ({ json: async () => ({ message: { is_in_room: stillIn } }) });
+  q.applyVirtualRoomPayload({ is_in_room: true });
+  posted.length = 0;
+  await live.omnitrack_virtual_room_update({ participants: [{ user: "me@x" }] });
+  if (posted.length) problems.push(`${file}: someone still on the list has nothing to put right`);
+  await live.omnitrack_virtual_room_update({ participants: [] });
+  if (posted.length !== (stillIn ? 1 : 0) || q.virtualRoom.value.is_in_room !== stillIn) {
+    problems.push(`${file}: a second tab follows a Leave, and stays when the other only closed`);
+  }
+}
+
+globalThis.fetch = async () => ({ json: async () => ({ message: { is_in_room: true } }) });
+q.applyVirtualRoomPayload({ is_in_room: false });
+await live.omnitrack_virtual_room_update({ participants: [{ user: "me@x" }] });
+if (!q.virtualRoom.value.is_in_room) problems.push(`${file}: a second tab follows a Join`);
 
 if (problems.length) {
   console.error("Huddle countdown:\n" + problems.map((p) => `  - ${p}`).join("\n"));

@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Approving a day billed plans nobody worked**: a block without recorded time became an ERPNext Timesheet with its planned hours. Only worked blocks do now, and a Meet without recorded time never does.
 - **Colleagues' hours by name**: the heatmap, plan adherence, block status, block creation, offline sync and Timesheet creation took any person's name over HTTP. Each now asks `permissions.require_user_access`.
 - **Times at midnight**: a session starting at 00:00 was read as having no start (`utils/session_time.py`).
+- **Huddle invites arrive at once**: the room listened on `frappe.realtime`, which the workstation page does not have, so every invite, decline, extension and ending waited for the next poll. It now uses the page's own socket, and the poll is a fallback every 60 s instead of 15 s.
+- **Every meeting link must be a real one** (the room, huddles, Meets, and personal, project and client links): `https://meet.google.com`, or a site an admin lists under OmniTrack Settings, Other Meeting Sites Allowed. A project or client link is refused when it is saved, not skipped later. A link saved earlier on any other site is no longer offered until that site is listed.
+- **Closing the tab leaves the room** at once instead of after three minutes. A reload or a second open tab keeps the person in.
 - **Duplicate `OmniTrack` desktop tile**: the exported fixture still carried the pre-rename identity `OmniTrack Operations & Workforce Cockpit` while `install.py` ensured `OmniTrack`, so the site maintained one record and shipped the other. Fixture and `install.py` now agree on `OmniTrack`.
 
 ### Added

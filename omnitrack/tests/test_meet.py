@@ -7,7 +7,8 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime, nowdate
-from omnitrack.api import meet
+from omnitrack.api import meet, virtual_room
+from omnitrack.api.workstation import get_workstation_data
 
 
 class TestMeet(FrappeTestCase):
@@ -26,6 +27,8 @@ class TestMeet(FrappeTestCase):
 		settings = frappe.get_doc("OmniTrack Settings")
 		self.orig_room_name = settings.virtual_room_name
 		self.orig_room_url = settings.virtual_room_url
+		self.orig_link_hosts = settings.virtual_room_link_hosts
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", "")
 		self.orig_presets = getattr(settings, "meet_preset_durations", None)
 		self.orig_lead = getattr(settings, "meet_reminder_lead_mins", None)
 
@@ -33,6 +36,7 @@ class TestMeet(FrappeTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", self.orig_room_name)
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", self.orig_room_url)
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", self.orig_link_hosts)
 		if self.orig_presets is not None:
 			frappe.db.set_single_value("OmniTrack Settings", "meet_preset_durations", self.orig_presets)
 		if self.orig_lead is not None:
@@ -133,6 +137,9 @@ class TestMeet(FrappeTestCase):
 		cust = self._make_customer("hier1")
 		prj = self._make_project("hier1", customer=cust)
 
+		frappe.db.set_single_value(
+			"OmniTrack Settings", "virtual_room_link_hosts", "zoom.us\nteams.microsoft.com\nwebex.com"
+		)
 		# Level 5: Team default
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", "https://meet.google.com/team-default")
 		frappe.clear_cache(doctype="OmniTrack Settings")
@@ -381,7 +388,7 @@ class TestMeet(FrappeTestCase):
 
 		# Malformed URL without host rejected
 		with self.assertRaises(frappe.ValidationError):
-			meet._validate_url("https://")
+			meet.clean_link("https://")
 
 		# repeat_until before start_date rejected
 		with self.assertRaises(frappe.ValidationError):
@@ -561,6 +568,89 @@ class TestMeet(FrappeTestCase):
 		)
 		self.assertEqual([(r.session_date, r.hours) for r in rows], [(day, 0.5), (day + timedelta(days=1), 0.5)])
 		self.assertEqual(refresh.call_count, 1)
+
+	def test_every_meet_link_follows_the_room_link_rule(self):
+		u1 = self._ensure_user("meet_rule_u1@example.com", "Rule", "One")
+		cust = self._make_customer("rule1")
+		prj = self._make_project("rule1", customer=cust)
+		bad, zoom = "https://meet.google.com.evil.com/abc", "https://us02web.zoom.us/j/1"
+		day = (now_datetime() + timedelta(days=2)).strftime("%Y-%m-%d")
+
+		# Refused where it is typed
+		frappe.set_user(u1)
+		for link in (bad, "http://meet.google.com/abc", zoom):
+			with self.assertRaises(frappe.ValidationError, msg=link):
+				meet.save_personal_meet_url(link)
+			with self.assertRaises(frappe.ValidationError, msg=link):
+				meet.preview_meet_link(custom_url=link)
+			with self.assertRaises(frappe.ValidationError, msg=link):
+				meet.schedule_meet(title="Bad link", work_date=day, start_time="10:00", duration_mins=30, meet_url=link)
+		frappe.set_user("Administrator")
+		ws = frappe.get_doc({
+			"doctype": "OmniTrack Workspace", "workspace_name": "Meet Rule Workspace", "subdomain": "meet-rule-ws",
+			"linked_customer": cust, "meeting_lines": [{"label": "Line", "join_url": zoom, "is_default": 1}],
+		})
+		with self.assertRaises(frappe.ValidationError):
+			ws.insert(ignore_permissions=True)
+		settings = frappe.get_doc("OmniTrack Settings")
+		settings.append("project_timesheet_policies", {"project": prj, "meeting_url": zoom})
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+
+		# Saved before the rule: skipped at every level, never handed out
+		ws.meeting_lines[0].join_url = "https://meet.google.com/rule-line"
+		ws.insert(ignore_permissions=True)
+		self.created_workspaces.append(ws.name)
+		frappe.db.set_value("OmniTrack Meeting Line", ws.meeting_lines[0].name, "join_url", bad)
+		pol = frappe.get_doc({
+			"doctype": "OmniTrack Project Policy", "parent": "OmniTrack Settings", "parenttype": "OmniTrack Settings",
+			"parentfield": "project_timesheet_policies", "project": prj, "meeting_url": bad,
+		}).insert(ignore_permissions=True)
+		self.created_policies.append(pol.name)
+		frappe.db.set_default("omnitrack_personal_meet_url", bad, parent=u1)
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", bad)
+		frappe.clear_cache(doctype="OmniTrack Settings")
+		self.assertEqual(meet.resolve_meet_link(project=prj, organizer=u1)["url"], "")
+		self.assertEqual(virtual_room.get_virtual_room_payload(u1)["personal_meet_url"], "")
+
+		# and an old line does not stop an admin from saving something else
+		frappe.get_doc("OmniTrack Workspace", ws.name).save()
+		frappe.get_doc("OmniTrack Settings").save()
+		# but changing the allowed sites checks them again
+		settings = frappe.get_doc("OmniTrack Settings")
+		settings.update({"virtual_room_link_hosts": "zoom.us", "virtual_room_url": ""})
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+
+		# Once the site is allowed, the same link works everywhere
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", "zoom.us")
+		frappe.db.set_value("OmniTrack Meeting Line", ws.meeting_lines[0].name, "join_url", zoom)
+		self.assertEqual(meet.resolve_meet_link(project=prj, organizer=u1)["url"], zoom)
+
+		# A client's bad default line gives way to their next good one
+		frappe.db.set_value("OmniTrack Meeting Line", ws.meeting_lines[0].name, "join_url", bad)
+		ws.reload()
+		good = "https://meet.google.com/rule-second"
+		ws.append("meeting_lines", {"label": "Second", "join_url": good})
+		ws.save()
+		self.assertEqual(meet.resolve_meet_link(project=prj, organizer=u1)["url"], good)
+
+	def test_an_old_link_on_a_meet_is_not_offered(self):
+		u1 = self._ensure_user("meet_old_u1@example.com", "Old", "One")
+		day = (now_datetime() + timedelta(days=1)).date()
+		block = self._meet_block(u1, day, "10:00:00", "10:30:00")
+		frappe.db.set_value("Planned Work Block", block, "meet_join_url", "https://example.com/room")
+		row = next(r for r in meet.get_meets_for_user(u1)["upcoming_meets"] if r["name"] == block)
+		self.assertEqual(row["meet_join_url"], "")
+		frappe.set_user(u1)
+		mine = next(b for b in get_workstation_data()["work_blocks"] if b["name"] == block)
+		self.assertEqual(mine["meet_join_url"], "")
+		frappe.set_user("Administrator")
+		frappe.cache().delete_value(f"{meet.REMINDER_SENT_PREFIX}{block}")
+		with patch.object(meet, "dispatch_block_notification") as notify:
+			meet.send_upcoming_meet_reminders(test_now=datetime.combine(day, time(9, 55)))
+		messages = [c.kwargs["message"] for c in notify.call_args_list if c.kwargs["block_name"] == block]
+		self.assertEqual(messages, ["Starts at 10:00"])
 
 	def test_timezone_defaults_to_the_sites(self):
 		day = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d")

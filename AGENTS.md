@@ -473,10 +473,16 @@ A toast sits behind an open frappe-ui Dialog and is gone before anyone reads it,
 `flow` is imported only in `flow_tools.py`, inside `try`; Flow is optional and never a required app. A new FAC action must go on exactly one Flow tool (`test_every_fac_action_is_on_exactly_one_flow_tool`). When a page rule changes, `fac.py`, both guides and the tool text change together.
 
 ## Gotcha: a poll must not restart a timer
-`applyVirtualRoomPayload` runs on every poll. Clearing and setting an interval there puts its next tick off each time, so a 60 s heartbeat under a 15 s poll never fires. Keep a running one: `timer ||= setInterval(...)`. `scripts/check_huddle_countdown.mjs` checks it.
+`applyVirtualRoomPayload` runs on every poll. Clearing and setting an interval there puts its next tick off each time, so a 60 s heartbeat under a poll as frequent never fires. Keep a running one: `timer ||= setInterval(...)`. `scripts/check_huddle_countdown.mjs` checks it.
 
 ## Gotcha: MariaDB 11.6+ refuses a locking read of a row that just changed
 With `innodb_snapshot_isolation` (on by default there), `for_update` on a row another request changed after this one's first read raises error 1020, a `QueryDeadlockError` and an HTTP 500. An endpoint two tabs or two people can press together carries `@retry_on_clash` (`utils/clash_retry.py`), under `@frappe.whitelist`, and must not commit. Do not put it on anything that may already have saved: the second try would save twice.
 
 ## Gotcha: joining a Meet records time only through `record_attendance`
 `api/meet_attendance.py` is the one place a Meet becomes a Work Session. It holds the person's User row, reads their sessions with `for_update`, and adds only the minutes nothing else covers. While their stopwatch covers the Meet it waits, and fills in the rest after the stopwatch is saved. Never append a session to a Meet's block anywhere else.
+
+## Gotcha: the workstation page has no `frappe.realtime`
+`/omnitrack` is a www page, not Desk, so `window.frappe` is undefined there. A listener on `window.frappe.realtime` never runs and nothing complains; the smoke test stubs it, which hides that. Listen on the socket `useWorkstationEod.js` opens (`bindVirtualRoomLive(socket)` for the room).
+
+## Gotcha: `pagehide` is also a reload
+The browser sends the same event for a closed tab and a reload, and the person may have a second tab open. So a closing tab only marks the person as gone (`leave_virtual_room(tab_closed=1)`); the next heartbeat, sent as soon as a page loads, brings them back. That works for 30 seconds: opening the page later is not joining again.

@@ -12,6 +12,7 @@ from frappe import _
 from frappe.utils import flt, get_datetime, get_system_timezone, getdate, now_datetime, nowdate
 from omnitrack.api.meet_attendance import IN_PROGRESS, _lock_person, _timer_start, add_piece, free_pieces, slot_datetimes, waits_for_timer
 from omnitrack.api.timesheet import refresh_after_logging
+from omnitrack.api.virtual_room import clean_link, shown_link
 from omnitrack.notifications import dispatch_block_notification
 from omnitrack.permissions import (
 	can_access_user_data,
@@ -43,26 +44,6 @@ def _require_team_user():
 	if user == "Guest" or is_project_client(user):
 		frappe.throw(_("Not authorized for team Meets."), frappe.PermissionError)
 	return user
-
-
-def _validate_url(url):
-	clean = (url or "").strip()
-	if not clean:
-		return ""
-	parsed = urlparse(clean)
-	if parsed.scheme not in ("http", "https") or not parsed.netloc:
-		frappe.throw(_("Meet Join URL must be a valid https:// or http:// URL"), frappe.ValidationError)
-	return clean
-
-
-def _safe_display_url(url):
-	clean = (url or "").strip()
-	if not clean:
-		return ""
-	parsed = urlparse(clean)
-	if parsed.scheme in ("http", "https") and parsed.netloc:
-		return clean
-	return ""
 
 
 def _claim_reminder_slot(rkey):
@@ -109,7 +90,7 @@ def get_meet_settings():
 	lead = int(getattr(settings, "meet_reminder_lead_mins", None) or 10)
 	return {
 		"default_name": getattr(settings, "virtual_room_name", None) or "Team Meet",
-		"default_url": _safe_display_url(getattr(settings, "virtual_room_url", None) or ""),
+		"default_url": shown_link(getattr(settings, "virtual_room_url", None) or ""),
 		"preset_durations": presets,
 		"auto_close_grace_secs": max(60, grace),
 		"reminder_lead_mins": max(1, min(120, lead)),
@@ -125,7 +106,7 @@ def resolve_meet_link(project=None, organizer=None, custom_url=None, custom_dial
 	4. Organiser's personal Meet link
 	5. Team default (OmniTrack Settings.virtual_room_url)
 	"""
-	c_url = _validate_url(custom_url)
+	c_url = clean_link(custom_url)
 	c_dial = (custom_dial_in or "").strip()
 	if c_url:
 		return {
@@ -141,7 +122,7 @@ def resolve_meet_link(project=None, organizer=None, custom_url=None, custom_dial
 		settings = frappe.get_cached_doc("OmniTrack Settings")
 		for row in getattr(settings, "project_timesheet_policies", None) or []:
 			if getattr(row, "project", None) == clean_project and getattr(row, "meeting_url", None):
-				u = _safe_display_url(row.meeting_url)
+				u = shown_link(row.meeting_url)
 				if u:
 					return {
 						"url": u,
@@ -158,11 +139,11 @@ def resolve_meet_link(project=None, organizer=None, custom_url=None, custom_dial
 				if ws_name:
 					ws = frappe.get_doc("OmniTrack Workspace", ws_name)
 					lines = list(getattr(ws, "meeting_lines", None) or [])
-					chosen = next((ln for ln in lines if ln.is_default and _safe_display_url(ln.join_url)), None)
+					chosen = next((ln for ln in lines if ln.is_default and shown_link(ln.join_url)), None)
 					if not chosen:
-						chosen = next((ln for ln in lines if _safe_display_url(ln.join_url)), None)
+						chosen = next((ln for ln in lines if shown_link(ln.join_url)), None)
 					if chosen:
-						u = _safe_display_url(chosen.join_url)
+						u = shown_link(chosen.join_url)
 						return {
 							"url": u,
 							"dial_in": c_dial or (chosen.dial_in or "").strip(),
@@ -172,7 +153,7 @@ def resolve_meet_link(project=None, organizer=None, custom_url=None, custom_dial
 
 	# 4. Organiser's personal room
 	if organizer:
-		p_url = _safe_display_url(frappe.db.get_default("omnitrack_personal_meet_url", organizer) or "")
+		p_url = shown_link(frappe.db.get_default("omnitrack_personal_meet_url", organizer) or "")
 		p_dial = (frappe.db.get_default("omnitrack_personal_meet_dial_in", organizer) or "").strip()
 		if p_url:
 			return {
@@ -220,7 +201,7 @@ def preview_meet_link(project=None, custom_url=None, custom_dial_in=None):
 @frappe.whitelist()
 def save_personal_meet_url(join_url="", dial_in=""):
 	user = _require_team_user()
-	clean_url = _validate_url(join_url)
+	clean_url = clean_link(join_url)
 	clean_dial = (dial_in or "").strip()
 	frappe.db.set_default("omnitrack_personal_meet_url", clean_url, parent=user)
 	frappe.db.set_default("omnitrack_personal_meet_dial_in", clean_dial, parent=user)
@@ -1038,7 +1019,7 @@ def get_meets_for_user(user):
 				"display_name": p.get("display_name") or p.get("user") or p.get("contact"),
 				"rsvp_status": p.get("rsvp_status") or "Pending",
 			})
-		safe_url = _safe_display_url(r.get("meet_join_url"))
+		safe_url = shown_link(r.get("meet_join_url"))
 		out.append({
 			"name": r["name"],
 			"title": (r["work_item_label"] or "").replace("Meet: ", "", 1),
@@ -1105,7 +1086,7 @@ def send_upcoming_meet_reminders(test_now=None):
 			if not _claim_reminder_slot(rkey):
 				continue
 			title = f"Meet starting soon: {(b['work_item_label'] or '').replace('Meet: ', '', 1)}"
-			safe_url = _safe_display_url(b.get("meet_join_url"))
+			safe_url = shown_link(b.get("meet_join_url"))
 			msg = f"Starts at {st_str[:5]}" + (f" · {safe_url}" if safe_url else "")
 			dispatch_block_notification(
 				user=b["employee"],

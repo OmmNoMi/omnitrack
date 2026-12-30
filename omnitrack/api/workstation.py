@@ -33,7 +33,7 @@ from omnitrack.utils import (
 )
 from omnitrack.utils.block_tasks import tasks_by_block
 from omnitrack.utils.session_time import counted_hours
-from omnitrack.api.virtual_room import get_virtual_room_payload
+from omnitrack.api.virtual_room import get_virtual_room_payload, shown_link
 
 
 OMNITRACK_ROLES = ("OmniTrack User", "OmniTrack Manager", "OmniTrack Admin")
@@ -260,6 +260,7 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 	# Enrich blocks with Project Name, Task Subject, Sessions, Pairing Info, and Output Metrics
 	now_dt = now_datetime()
 	for b in work_blocks:
+		b["meet_join_url"] = shown_link(b.get("meet_join_url"))
 		b["start_time"] = _time_str(b.get("start_time"))
 		b["end_time"] = _time_str(b.get("end_time"))
 		b["work_date"] = str(b.get("work_date") or "")

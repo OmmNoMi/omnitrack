@@ -22,12 +22,20 @@ class TestVirtualRoom(FrappeTestCase):
 		settings = frappe.get_doc("OmniTrack Settings")
 		self.orig_room_name = settings.virtual_room_name
 		self.orig_room_url = settings.virtual_room_url
+		self.orig_link_hosts = settings.virtual_room_link_hosts
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", "")
 		frappe.cache().delete_value(virtual_room.PRESENCE_HASH_KEY)
+		# A stopwatch left running on this site makes huddle time wait for it
+		self.orig_timer = frappe.db.get_default("omnitrack_active_session", "Administrator")
+		frappe.defaults.clear_default("omnitrack_active_session", parent="Administrator")
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+		if self.orig_timer:
+			frappe.db.set_default("omnitrack_active_session", self.orig_timer, parent="Administrator")
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", self.orig_room_name)
 		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", self.orig_room_url)
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", self.orig_link_hosts)
 		frappe.clear_cache(doctype="OmniTrack Settings")
 		frappe.cache().delete_value(virtual_room.PRESENCE_HASH_KEY)
 
@@ -310,10 +318,93 @@ class TestVirtualRoom(FrappeTestCase):
 		with patch.object(virtual_room, "is_project_client", side_effect=lambda u=None: u == client), self.assertRaises(frappe.ValidationError):
 			self._invite(client)
 
-	def test_room_link_must_be_a_web_address(self):
-		for bad in ("https://", "http:///room", "javascript:alert(1)", "ftp://example.com/x"):
+	def test_only_real_meeting_links_are_sent(self):
+		peer = self._ensure_user("vr-link-peer@example.com", "Link", "Peer")
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_link_hosts", "zoom.us")
+		for bad in (
+			"https://", "http:///room", "javascript:alert(1)", "ftp://meet.google.com/x", "meet.google.com/abc",
+			"http://meet.google.com/abc", "https://example.com/abc", "https://meet.google.com.evil.com/abc",
+			"https://evilmeet.google.com/abc", "https://meet.google.com@evil.com/abc", "https://evil.com\\@meet.google.com/abc",
+			"https://evil.com\\.zoom.us/abc", "https://meet.google.com:8443/abc", "https://notzoom.us/j/1", "https://[bad/abc",
+		):
 			with self.assertRaises(frappe.ValidationError, msg=bad):
 				virtual_room.update_virtual_room_settings(room_url=bad)
+			with self.assertRaises(frappe.ValidationError, msg=bad):
+				self._invite(peer, meet_url=bad)
+
+	def test_admin_allows_another_meeting_site(self):
+		peer = self._ensure_user("vr-link-peer@example.com", "Link", "Peer")
+		link = "https://us02web.zoom.us/j/123"
+		settings = frappe.get_doc("OmniTrack Settings")
+		settings.virtual_room_url = link
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+
+		settings = frappe.get_doc("OmniTrack Settings")
+		settings.virtual_room_link_hosts = "https://zoom.us/"
+		with self.assertRaises(frappe.ValidationError):
+			settings.save()
+
+		settings = frappe.get_doc("OmniTrack Settings")
+		settings.update({"virtual_room_link_hosts": "Zoom.us\nteams.microsoft.com", "virtual_room_url": link})
+		settings.save()
+		self.assertEqual(virtual_room.get_virtual_room_payload()["room_url"], link)
+		self.assertEqual(virtual_room._get_huddle(self._invite(peer))["meet_url"], link)
+
+	def test_link_saved_before_the_rule_is_not_offered(self):
+		peer = self._ensure_user("vr-link-peer@example.com", "Link", "Peer")
+		frappe.db.set_single_value("OmniTrack Settings", "virtual_room_url", "http://example.com/room")
+		self.assertEqual(virtual_room.get_virtual_room_payload()["room_url"], "")
+		self.assertEqual(virtual_room._get_huddle(self._invite(peer))["meet_url"], "")
+		# and it does not stop an admin from saving something else
+		frappe.clear_cache(doctype="OmniTrack Settings")
+		frappe.get_doc("OmniTrack Settings").save()
+
+	def test_closed_tab_steps_out_and_a_reload_comes_back(self):
+		joined = virtual_room.join_virtual_room()["participants"][0]["joined_at"]
+		with patch.object(virtual_room, "_broadcast_room_update") as live:
+			after = virtual_room.leave_virtual_room(tab_closed="1")
+			self.assertEqual(live.call_args.args[0], {})
+			# Gone for everyone, while the page that loads next still knows to come back
+			self.assertEqual((after["participants"], after["is_in_room"]), ([], True))
+			virtual_room.heartbeat_virtual_room()
+			self.assertEqual(list(live.call_args.args[0]), ["Administrator"])
+			virtual_room.heartbeat_virtual_room()
+			self.assertEqual(live.call_count, 2)
+		back = virtual_room.get_virtual_room_payload()["participants"]
+		self.assertEqual([p["joined_at"] for p in back], [joined])
+
+		# The time to come back runs from the close, not from the last heartbeat, and is short
+		closed = now_datetime() + timedelta(seconds=50)
+		at = lambda secs: patch.object(virtual_room, "now_datetime", return_value=closed + timedelta(seconds=secs))
+		with at(0):
+			virtual_room.leave_virtual_room(tab_closed=1)
+		with at(10):
+			self.assertTrue(virtual_room.get_virtual_room_payload()["is_in_room"])
+		with at(60):
+			self.assertFalse(virtual_room.get_virtual_room_payload()["is_in_room"])
+		# Closing a tab does not put someone in the room who was not there
+		virtual_room.leave_virtual_room(tab_closed=1)
+		self.assertFalse(virtual_room.get_virtual_room_payload()["is_in_room"])
+
+	def test_no_accepting_after_the_invite_ran_out_or_the_huddle_ended(self):
+		one = self._ensure_user("vr-after-one@example.com", "One", "Person")
+		two = self._ensure_user("vr-after-two@example.com", "Two", "Person")
+		hid = self._invite(one, two)
+		frappe.set_user(one)
+		self.created_blocks.extend(virtual_room.respond_huddle_invite(hid)["participant_blocks"].values())
+		virtual_room.end_huddle(hid, save_timesheet=False)
+		frappe.set_user(two)
+		with self.assertRaisesRegex(frappe.ValidationError, "already ended"):
+			virtual_room.respond_huddle_invite(hid)
+
+		frappe.set_user("Administrator")
+		hid = self._invite(two)
+		frappe.cache().delete_value(f"{virtual_room.INVITE_KEY_PREFIX}{two}")  # what its two minutes do
+		frappe.set_user(two)
+		with self.assertRaisesRegex(frappe.ValidationError, "expired"):
+			virtual_room.respond_huddle_invite(hid)
+		self.assertFalse(virtual_room._get_huddle(hid)["participant_blocks"])
 
 	def test_late_joiner_shares_the_end_and_gets_only_their_own_time(self):
 		one = self._ensure_user("vr-late-one@example.com", "Early", "Person")

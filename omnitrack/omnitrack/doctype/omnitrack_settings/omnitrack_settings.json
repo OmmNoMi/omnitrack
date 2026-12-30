@@ -358,6 +358,12 @@
       "label": "Default Meet Join URL"
     },
     {
+      "fieldname": "virtual_room_link_hosts",
+      "fieldtype": "Small Text",
+      "label": "Other Meeting Sites Allowed",
+      "description": "Room, huddle, Meet, project and client links must be on meet.google.com. To allow another site, write its name here, such as zoom.us, one per line. Its subdomains are allowed too."
+    },
+    {
       "fieldname": "meet_preset_durations",
       "fieldtype": "Data",
       "label": "Meet Preset Durations (minutes)",

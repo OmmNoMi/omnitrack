@@ -7,7 +7,7 @@ import { createMeetActions } from "./useWorkstationMeet.js";
  * with Auto-Fade Document Picture-in-Picture Mini-Timer.
  */
 export function useWorkstationVirtualRoom(w) {
-  const { postJSON, showToast, fetchWorkstationData } = w;
+  const { postJSON, showToast, fetchWorkstationData, csrfToken, currentUser } = w;
 
   const showVirtualRoomModal = ref(false);
   const virtualRoomLoading = ref(false);
@@ -40,7 +40,6 @@ export function useWorkstationVirtualRoom(w) {
   let heartbeatTimer = null;
   let countdownTimer = null;
   let pollTimer = null;
-  let realtimeBound = false;
   let warnedTwoMin = false;
   let pageTitle = ""; // what the tab was called before the countdown took it over
   let sentAtMs = 0;
@@ -118,12 +117,35 @@ export function useWorkstationVirtualRoom(w) {
     }
     // Every poll lands here. Starting over each time would put the next beat off for ever,
     // and drop someone from the room while they are still in it.
-    heartbeatTimer ||= setInterval(async () => {
-      try {
-        await postJSON("virtual_room.heartbeat_virtual_room", {});
-      } catch (_) {}
-    }, 60000);
+    if (heartbeatTimer) return;
+    heartbeatTimer = setInterval(beat, 60000);
+    // After a reload the server has this person as just gone, so the first beat cannot wait
+    beat();
   };
+
+  const beat = async () => {
+    try {
+      const res = await postJSON("virtual_room.heartbeat_virtual_room", {});
+      if (res?.count && res.count !== virtualRoom.value.participants.length) refreshVirtualRoom();
+    } catch (_) {}
+  };
+
+  // Closing the tab steps out of the room at once. A normal request is dropped when the page goes.
+  const onPageHide = () => {
+    if (!virtualRoom.value.is_in_room) return;
+    const form = new FormData();
+    form.append("tab_closed", "1");
+    form.append("csrf_token", csrfToken || "");
+    navigator.sendBeacon?.("/api/method/omnitrack.api.virtual_room.leave_virtual_room", form);
+  };
+  // The Back button can bring the page back as it was, already out of the room
+  const onPageShow = (e) => {
+    if (e.persisted && virtualRoom.value.is_in_room) beat();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+  }
 
   // What became of the invite I sent: who said no, or that nobody answered before it ran out
   const noteSentInvite = (h) => {
@@ -142,34 +164,51 @@ export function useWorkstationVirtualRoom(w) {
     pendingSentHuddle.value = h.status === "declined" ? null : h;
   };
 
-  const bindRealtime = () => {
-    if (realtimeBound || typeof window === "undefined") return;
-    if (!window.frappe || !window.frappe.realtime) return;
-    realtimeBound = true;
+  const withoutHuddle = (key, huddle) => {
+    const held = virtualRoom.value[key];
+    return held?.huddle_id === huddle?.huddle_id ? null : held;
+  };
+  // No event says an invite ran out (two minutes on the server), and the poll may be a minute late
+  const refreshWhenInviteEnds = () => setTimeout(() => refreshVirtualRoom(), 121000);
 
-    window.frappe.realtime.on("omnitrack_virtual_room_update", (data) => {
-      if (data && Array.isArray(data.participants)) {
-        virtualRoom.value = { ...virtualRoom.value, participants: data.participants };
-      }
+  // The workstation page has no frappe.realtime, only the socket useWorkstationEod opens and hands over here
+  const bindVirtualRoomLive = (live) => {
+    // Events sent while the socket was down are gone, so ask once it is up (again)
+    live.on("connect", () => refreshVirtualRoom());
+    live.on("omnitrack_virtual_room_update", async (data) => {
+      if (!Array.isArray(data?.participants)) return;
+      virtualRoom.value = { ...virtualRoom.value, participants: data.participants };
+      // The list and this tab disagree on whether I am in: another tab of mine joined, left or closed.
+      // The server knows which. After a close this tab still counts, so it puts me back.
+      const listed = data.participants.some((p) => p.user === currentUser?.value);
+      if (listed === virtualRoom.value.is_in_room) return;
+      await refreshVirtualRoom();
+      if (!listed && virtualRoom.value.is_in_room) beat();
     });
-    window.frappe.realtime.on("omnitrack_huddle_invite", (huddle) => {
+    live.on("omnitrack_huddle_invite", (huddle) => {
       virtualRoom.value = { ...virtualRoom.value, pending_invite: huddle };
+      refreshWhenInviteEnds();
     });
-    window.frappe.realtime.on("omnitrack_huddle_declined", noteSentInvite);
-    window.frappe.realtime.on("omnitrack_huddle_started", (huddle) => {
+    live.on("omnitrack_huddle_declined", noteSentInvite);
+    live.on("omnitrack_huddle_started", (huddle) => {
       warnedTwoMin = false;
       pendingSentHuddle.value = null;
-      virtualRoom.value = { ...virtualRoom.value, active_huddle: huddle, pending_invite: null };
+      virtualRoom.value = { ...virtualRoom.value, active_huddle: huddle, pending_invite: withoutHuddle("pending_invite", huddle) };
       syncCountdown();
     });
-    window.frappe.realtime.on("omnitrack_huddle_updated", (huddle) => {
+    live.on("omnitrack_huddle_updated", (huddle) => {
       warnedTwoMin = false;
       virtualRoom.value = { ...virtualRoom.value, active_huddle: huddle };
       syncCountdown();
       if (fetchWorkstationData) fetchWorkstationData();
     });
-    window.frappe.realtime.on("omnitrack_huddle_ended", () => {
-      virtualRoom.value = { ...virtualRoom.value, active_huddle: null };
+    // Everyone who was invited hears of the end, also someone who said no and is in another huddle
+    live.on("omnitrack_huddle_ended", (huddle) => {
+      virtualRoom.value = {
+        ...virtualRoom.value,
+        active_huddle: withoutHuddle("active_huddle", huddle),
+        pending_invite: withoutHuddle("pending_invite", huddle),
+      };
       syncCountdown();
       if (fetchWorkstationData) fetchWorkstationData();
     });
@@ -202,7 +241,6 @@ export function useWorkstationVirtualRoom(w) {
     if (before && (before.huddle_id !== now?.huddle_id || before.ends_at_ms !== now?.ends_at_ms)) {
       fetchWorkstationData?.();
     }
-    bindRealtime();
     startHeartbeat();
     syncCountdown();
     if (!pollTimer) {
@@ -210,7 +248,7 @@ export function useWorkstationVirtualRoom(w) {
         if (typeof document === "undefined" || document.visibilityState === "visible") {
           refreshVirtualRoom();
         }
-      }, 15000);
+      }, 60000); // live events do the work; this is for when they don't arrive
     }
   };
 
@@ -288,6 +326,7 @@ export function useWorkstationVirtualRoom(w) {
       if (huddle) {
         sentAtMs = Date.now();
         pendingSentHuddle.value = huddle;
+        refreshWhenInviteEnds();
         showToast?.("Invite sent", "success");
       }
       return huddle || null;
@@ -405,12 +444,14 @@ export function useWorkstationVirtualRoom(w) {
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
     if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("pageshow", onPageShow);
     closeHuddlePiP();
   });
 
   Object.assign(w, {
     showVirtualRoomModal, virtualRoomLoading, virtualRoomError, virtualRoom, pendingSentHuddle,
-    huddleRemainingSeconds, huddlePhase, formatCountdown, applyVirtualRoomPayload,
+    huddleRemainingSeconds, huddlePhase, formatCountdown, applyVirtualRoomPayload, bindVirtualRoomLive,
     refreshVirtualRoom, saveVirtualRoomSettings, joinVirtualRoom, leaveVirtualRoom,
     sendHuddleInvite, respondHuddleInvite, extendHuddle, endHuddle, openHuddlePiP,
     previewMeetLink, savePersonalMeet, scheduleMeet, rsvpMeet, crossFileMeetSession,
