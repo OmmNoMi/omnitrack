@@ -1,11 +1,24 @@
 import secrets
 import frappe
+from frappe import _
 from frappe.model.document import Document
+
+from omnitrack.api.virtual_room import HOST_NAME, clean_link, link_hosts
 
 class OmniTrackSettings(Document):
 	def validate(self):
 		if not self.vapid_public_key:
 			self.generate_vapid_keys()
+		self.validate_room_link()
+
+	def validate_room_link(self):
+		# Only when it changes, so an older link does not stop someone saving another setting
+		if self.has_value_changed("virtual_room_url") or self.has_value_changed("virtual_room_link_hosts"):
+			hosts = link_hosts(self.virtual_room_link_hosts or "")
+			for host in hosts:
+				if not HOST_NAME.fullmatch(host):
+					frappe.throw(_("{0} is not a site name. Write it like zoom.us, one per line.").format(frappe.utils.escape_html(host)))
+			self.virtual_room_url = clean_link(self.virtual_room_url, hosts)
 
 	@frappe.whitelist()
 	def generate_vapid_keys(self):

@@ -1459,6 +1459,10 @@ runMutationTest('An away card shows hours worked', SRC('src/views/calendar/Calen
   (code) => code.replace('const hours = time && lines >= 4 && !seg.block.is_away;', 'const hours = time && lines >= 4;'), AW, 'no hours-worked line');
 
 const FF = 'node scripts/check_field_focus.mjs';
+runMutationTest('The huddle people list opens without focus in its search', SRC('src/components/dialogs/VirtualRoomModal.vue'),
+  (code) => code.replace('@update:open="focusListSearch"', ''), FF, 'its search box opens without focus');
+runMutationTest('The list search helper focuses nothing', SRC('src/utils/popover.js'),
+  (code) => code.replace('if (box) box.focus();', 'if (box) return;'), FF, 'focusListSearch focuses the search box');
 runMutationTest('A dialog opens its date picker on open again', SRC('src/components/common/FDialog.vue'),
   (code) => code.replace(' && !opensOnFocus(el))', ')'), FF, 'skips a field that opens a popup');
 runMutationTest('The Due picker loses its name', SRC('src/components/dialogs/TaskFormDialog.vue'),
@@ -1785,6 +1789,47 @@ runMutationTest('The hours-to-days patch is not run', SRC('omnitrack/patches.txt
 
 // Refused dialogs say why inside themselves; cancel asks for a real reason (scripts/check_dialog_refusals.mjs)
 const DR = 'node scripts/check_dialog_refusals.mjs';
+const ROOMJS = SRC('src/composables/useWorkstationVirtualRoom.js');
+const ROOMDLG = SRC('src/components/dialogs/VirtualRoomModal.vue');
+runMutationTest('A refused huddle invite is a toast behind the dialog', ROOMJS,
+  (code) => code.replace('refused("Not sent.", e)', 'showToast?.(e?.message, "danger")'), DR, 'Send invite says why in the dialog');
+runMutationTest('A refused huddle invite empties the form', ROOMDLG,
+  (code) => code.replace('if (!sent) return;', ''), DR, 'a refused invite keeps the form');
+runMutationTest('The Co-Work Room hides why it was refused', ROOMDLG,
+  (code) => code.replace('<p v-if="virtualRoomError" role="alert"', '<p v-if="false"'), DR, 'Co-Work Room: the refusal shows');
+runMutationTest('Two countdowns of one huddle on screen', SRC('src/App.vue'),
+  (code) => code.replace('virtualRoom.active_huddle && !showVirtualRoomModal', 'virtualRoom.active_huddle'), DR, 'the floating countdown steps aside');
+runMutationTest('A refusal from the floating countdown is never said', ROOMJS,
+  (code) => code.replace('if (showVirtualRoomModal.value) virtualRoomError.value = why;', 'virtualRoomError.value = why; if (true) return;'), 'node scripts/check_huddle_countdown.mjs', 'with the dialog closed a refusal is a toast');
+const HDC = 'node scripts/check_huddle_countdown.mjs';
+runMutationTest('Every poll puts the heartbeat off again', ROOMJS,
+  (code) => code.replace('if (heartbeatTimer) return;', ''), HDC, 'must not restart the heartbeat');
+runMutationTest('Every poll starts another countdown', ROOMJS,
+  (code) => code.replace('countdownTimer ||= setInterval(', 'countdownTimer = setInterval('), HDC, 'must not restart the countdown');
+runMutationTest('The tab keeps the huddle title', ROOMJS,
+  (code) => code.replace('if (pageTitle) document.title = pageTitle;', ''), HDC, 'its own title back');
+runMutationTest('A declined invite is never said', ROOMJS,
+  (code) => code.replace('if (names.length) showToast', 'if (false) showToast'), HDC, 'a declined invite must be said');
+runMutationTest('An invite that ran out is never said', ROOMJS,
+  (code) => code.replace('showToast?.("Nobody answered, so the invite has ended", "info");', ''), HDC, 'an invite that ran out must be said');
+runMutationTest('The room polls every 15 seconds again', ROOMJS,
+  (code) => code.replace('}, 60000); // live', '}, 15000); // live'), HDC, 'both run every 60 s');
+runMutationTest('The room never gets the socket', SRC('src/composables/useWorkstationEod.js'),
+  (code) => code.replace('w.bindVirtualRoomLive?.(socket);', ''), HDC, 'listens on the socket');
+runMutationTest('Closing the tab leaves nobody', ROOMJS,
+  (code) => code.replace('window.addEventListener("pagehide", onPageHide);', ''), HDC, 'closing the tab leaves the room');
+runMutationTest('Closing the tab leaves for good, also on a reload', ROOMJS,
+  (code) => code.replace('form.append("tab_closed", "1");', ''), HDC, 'closing the tab leaves the room');
+runMutationTest('A reload stays out of the room for a minute', ROOMJS,
+  (code) => code.replace(/(setInterval\(beat, 60000\);[\s\S]*?)\n    beat\(\);/, '$1'), HDC, 'the first heartbeat goes out at once');
+runMutationTest('The end of any huddle ends mine', ROOMJS,
+  (code) => code.replace('active_huddle: withoutHuddle("active_huddle", huddle)', 'active_huddle: null'), HDC, 'must not end another');
+runMutationTest('A second tab puts someone back who left', ROOMJS,
+  (code) => code.replace('if (is_in_room && !participants.some(', 'if (!participants.some('), HDC, 'a second tab follows a Leave');
+runMutationTest('A second tab misses a Join in the first', ROOMJS,
+  (code) => code.replace(/(omnitrack_virtual_room_update", async[^\n]*\n)\s*await refreshVirtualRoom\(\);/, '$1'), HDC, 'a second tab follows a Join');
+runMutationTest('Every change in the room makes each page answer', ROOMJS,
+  (code) => code.replace('if (is_in_room && !participants.some((p) => p.user === currentUser?.value)) beat();', 'if (is_in_room) beat();'), HDC, 'has nothing to put right');
 runMutationTest('Cancel presets a reason again', SRC('src/stores/workBlockStore.js'),
   (code) => code.replace("cancelForm.value = { reason: '', notes: '' };", "cancelForm.value = { reason: 'Internal Priority Shift', notes: '' };"), DR, 'starts with no reason');
 runMutationTest('Cancel offers a reason the server refuses', SRC('src/stores/workBlockStore.js'),

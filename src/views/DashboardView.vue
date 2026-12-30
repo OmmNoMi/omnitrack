@@ -4,6 +4,7 @@
 
     <div v-else class="space-y-6">
       <!-- What to act on first: the block happening now, then tasks that need attention -->
+      <DashboardVirtualRoomCard />
       <DashboardHeroAgenda v-if="untrackedCurrentBlocks.length > 0 || (selectedDashboardDate === todayDate && upNextBlock)" />
       <DashboardAttentionTasks v-if="attentionTasks && attentionTasks.length > 0" />
 
@@ -76,10 +77,11 @@ import DashboardUpcomingBlocks from './dashboard/DashboardUpcomingBlocks.vue';
 import DashboardPastBlocks from './dashboard/DashboardPastBlocks.vue';
 import DashboardEodBanner from './dashboard/DashboardEodBanner.vue';
 import DashboardStatCards from './dashboard/DashboardStatCards.vue';
+import DashboardVirtualRoomCard from './dashboard/DashboardVirtualRoomCard.vue';
 
 export default {
   name: 'DashboardView',
-  components: { DashboardClientPortal, DashboardHeroAgenda, DashboardAttentionTasks, DashboardDateSelector, DashboardTimeline, DashboardUpcomingBlocks, DashboardPastBlocks, DashboardEodBanner, DashboardStatCards },
+  components: { DashboardClientPortal, DashboardHeroAgenda, DashboardAttentionTasks, DashboardDateSelector, DashboardTimeline, DashboardUpcomingBlocks, DashboardPastBlocks, DashboardEodBanner, DashboardStatCards, DashboardVirtualRoomCard },
   setup() {
     return useWorkstationContext([
       'activeTab',

@@ -28,7 +28,7 @@ const catchOf = (file, start) => {
 };
 const inPlace = (file, start, re, what) => {
   const body = catchOf(file, start);
-  if (/showToast\(/.test(body)) problems.push(`${file}: ${what} says why in the dialog, never a toast`);
+  if (/showToast(\?\.)?\(/.test(body)) problems.push(`${file}: ${what} says why in the dialog, never a toast`);
   if (!re.test(body)) problems.push(`${file}: ${what} keeps the refusal for the dialog to show`);
 };
 const alertLine = (file, re, what) => need(file, re, `${what}: the refusal shows as role="alert" inside the dialog`);
@@ -97,7 +97,16 @@ need("src/components/dialogs/DialogCoordinator.vue", /<PlanWorkBlockDialog[\s\S]
 need("src/App.vue", /:book-error="bookError"/, "App hands bookError to the dialogs");
 alertLine("src/components/dialogs/PlanWorkBlockDialog.vue", /<p v-if="error" role="alert"[^>]*>Not planned\. \{\{ error \}\}<\/p>/, "Plan time");
 
-// 5. No browser confirm() or alert() anywhere in the app
+// 5. The Co-Work Room: the form keeps what was typed, and nothing is said behind the dialog
+const ROOM = "src/composables/useWorkstationVirtualRoom.js";
+const ROOMDLG = "src/components/dialogs/VirtualRoomModal.vue";
+for (const [start, what] of [["const saveVirtualRoomSettings = async", "Save room"], ["const joinVirtualRoom = async", "Join"], ["const leaveVirtualRoom = async", "Leave"], ["const sendHuddleInvite = async", "Send invite"], ["const extendHuddle = async", "Add 10 min"], ["const endHuddle = async", "End and save"]])
+  inPlace(ROOM, start, /refused\("[^"]+", e\)/, what);
+alertLine(ROOMDLG, /<p v-if="virtualRoomError" role="alert"[^>]*>\{\{ virtualRoomError \}\}<\/p>/, "Co-Work Room");
+need(ROOMDLG, /if \(!sent\) return;\s*huddleTargets\.value = \[\];/, "a refused invite keeps the form as filled in");
+need("src/App.vue", /v-if="virtualRoom\.active_huddle && !showVirtualRoomModal"/, "the floating countdown steps aside while the dialog shows the same one");
+
+// 6. No browser confirm() or alert() anywhere in the app
 const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((d) =>
   d.isDirectory() ? walk(path.join(dir, d.name)) : /\.(vue|js)$/.test(d.name) ? [path.join(dir, d.name)] : []);
 for (const file of walk("src")) {

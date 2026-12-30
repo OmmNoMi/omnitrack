@@ -286,6 +286,7 @@ reka's Combobox and MultiSelect are the exception: they close on Escape **withou
 * `TimePicker` with `:options` shows the option's `label` in the list but formats the input itself ("1:45 pm").
 * `TimePicker` (with `allowCustom`) selects its whole value on **every** click (`onClickInput` calls `selectAll()` after `nextTick`), and there is no prop to turn that off: `allowCustom: false` makes the input readonly. On a phone that means a tap can never place the caret. The browser also moves the caret only after the click handlers have run, so the selection read in a click handler is stale. `DayTimeFields.vue` notes the tap point on `pointerdown` (only when the field already had focus), then after the click places the caret with the browser's own `document.caretPositionFromPoint`, keeping a range the person dragged. Don't measure text yourself.
 * `Combobox` puts `id` and any other attrs (`data-autofocus`) on its input, so `<label for="that-id">` names it and FDialog can focus it.
+* `MultiSelect` never focuses the search box inside its list: it waits for an `openAutoFocus` event that reka's Combobox does not emit. Opened with the keyboard, typing goes nowhere and Enter shuts the list. Pass `@update:open="focusListSearch"` (`src/utils/popover.js`) and return it from `setup()`. `scripts/check_field_focus.mjs` guards it.
 * `Combobox` accepts `variant` and `size` (they render as `data-variant`/`data-size` on its anchor). The anchor is `inline-flex`, so make it full width from a wrapper: `[&_div[data-variant]]:w-full`.
 
 ## Gotcha: a dialog owns the keyboard
@@ -470,3 +471,12 @@ A toast sits behind an open frappe-ui Dialog and is gone before anyone reads it,
 - Flow builds the tool from the Flow Tool row (slug, description, `requires_confirmation`), not from the code. The sync sets those on every migrate. `FlowTool.validate` keeps `import_path` immutable, so an existing row takes `db.set_value`, as Flow's own builtins do. Leave the row's Enabled box alone; it is the admin's. Flow refuses to delete system rows through the document, so uninstall goes to the tables with `frappe.db.delete`.
 - Flow catches a tool's exception, hands its text to the model, and the request commits. A refusal halfway through a write would keep its first writes, so `_run_write` wraps each write in a savepoint. `frappe.db.commit()` and a full `rollback()` end the transaction and the savepoint with it (and clear the other's callbacks), so `_run_write` watches `before_commit` and `before_rollback` and rolls back to the savepoint only when neither ran. Several OmniTrack writes commit part-way, which this cannot undo (ROADMAP).
 `flow` is imported only in `flow_tools.py`, inside `try`; Flow is optional and never a required app. A new FAC action must go on exactly one Flow tool (`test_every_fac_action_is_on_exactly_one_flow_tool`). When a page rule changes, `fac.py`, both guides and the tool text change together.
+
+## Gotcha: a poll must not restart a timer
+`applyVirtualRoomPayload` runs on every poll. Clearing and setting an interval there puts its next tick off each time, so a 60 s heartbeat under a poll as frequent never fires. Keep a running one: `timer ||= setInterval(...)`. `scripts/check_huddle_countdown.mjs` checks it.
+
+## Gotcha: the workstation page has no `frappe.realtime`
+`/omnitrack` is a www page, not Desk, so `window.frappe` is undefined there. A listener on `window.frappe.realtime` never runs and nothing complains; the smoke test stubs it, which hides that. Listen on the socket `useWorkstationEod.js` opens (`bindVirtualRoomLive(socket)` for the room).
+
+## Gotcha: `pagehide` is also a reload
+The browser sends the same event for a closed tab and a reload, and the person may have a second tab open. So a closing tab only marks the person as gone (`leave_virtual_room(tab_closed=1)`); the next heartbeat, sent as soon as a page loads, brings them back. That works for 30 seconds: opening the page later is not joining again.
