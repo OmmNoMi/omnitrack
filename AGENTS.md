@@ -474,5 +474,6 @@ A toast sits behind an open frappe-ui Dialog and is gone before anyone reads it,
 ## Gotcha: a second write to a row another request just changed fails, and undoes your work
 MariaDB (snapshot isolation) refuses to write or lock a row that changed after the request's first read: error 1020, "Record has changed since last read", raised by Frappe as `QueryDeadlockError`. It also **rolls back the whole transaction**. `frappe.db.set_default` hits this whenever two requests save the same default. Two timer syncs did, and inside `log_work_session` the error was swallowed by `try/except: pass`, so Stop answered "success" with the session gone.
 - Change the running session only inside a function handed to `write_active_session` (`api/stopwatch.py`). It commits first, holds the person's User row, writes, commits, and tries again on a clash. `test_session_lines.py` fails on any write that goes round it.
+- A save of a session that was just ended answers `{"status": "ended"}` and stores nothing. When the person starts or keeps that same session on purpose, call `syncActiveSession(true, true)`.
 - To add a field to the stored session, use `stamp_active_session`; never write back a copy read earlier.
 - Never swallow an exception from a database write and then report success: the work before it may be gone too.

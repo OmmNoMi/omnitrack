@@ -44,7 +44,7 @@ else {
   const ok = stop.match(/broadcastSessionCleared\(\);/g) || [];
   if (ok.length !== 2) problems.push("src/composables/useWorkstationApi.js: other tabs hear the session ended only after each save succeeds");
   if ((stop.match(/\} catch \(err\) \{\s*keepSession\(err\);/g) || []).length !== 2) problems.push("src/composables/useWorkstationApi.js: a refused save (block or free entry) puts the session back");
-  if (!/unmarkSessionEnded\(keptSession\.startTime\);\s*restoreActiveSession\(keptSession\);\s*syncActiveSession\(true\);/.test(stop)) problems.push("src/composables/useWorkstationApi.js: keepSession restores the session and sends it back up");
+  if (!/unmarkSessionEnded\(keptSession\.startTime\);\s*restoreActiveSession\(keptSession\);\s*syncActiveSession\(true, true\);/.test(stop)) problems.push("src/composables/useWorkstationApi.js: keepSession restores the session and sends it back up");
   if (!/sessionNotesList: \[\.\.\.\(sessionNotesList\.value \|\| \[\]\)\]/.test(stop)) problems.push("src/composables/useWorkstationApi.js: the kept session holds the log as it was");
   // A stopwatch left on for a day or more is never saved as it stands (342h once landed on a
   // 6h row): Stop opens Adjust to ask when the work ended, before anything is torn down or sent

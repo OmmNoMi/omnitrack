@@ -78,9 +78,9 @@ class TestKeepNewerLines(unittest.TestCase):
 	def test_both_saves_clear_the_session_themselves(self):
 		"""The page no longer clears it before saving; a save that succeeds does."""
 		body = STOPWATCH[STOPWATCH.index("def quick_timer_punch("):STOPWATCH.index("def sync_active_session(")]
-		self.assertIn("sync_active_session(None)", body)
+		self.assertIn("sync_active_session(None, logged=True)", body)
 		body = TIMESHEET[TIMESHEET.index("def log_work_session("):]
-		self.assertIn("sync_active_session(None)", body[:body.find("\ndef ", 1)])
+		self.assertIn("sync_active_session(None, logged=True)", body[:body.find("\ndef ", 1)])
 
 
 def _is_session_write(node):
@@ -106,7 +106,7 @@ def unguarded_session_writes(source):
 			if isinstance(inner, ast.FunctionDef) and inner is not outer and inner.name in handed:
 				guarded.update(id(n) for n in ast.walk(inner))
 		# Reading fills an empty cache from the stored copy; it changes nothing
-		if outer.name == "get_active_session":
+		if outer.name in ("get_active_session", "read_active_session"):
 			guarded.update(id(n) for n in ast.walk(outer))
 	return [n.lineno for n in ast.walk(tree) if _is_session_write(n) and id(n) not in guarded]
 

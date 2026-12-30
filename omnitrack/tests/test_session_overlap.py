@@ -16,7 +16,7 @@ from contextlib import contextmanager
 
 import frappe
 
-from omnitrack.api.stopwatch import stamp_active_session, sync_active_session, write_active_session
+from omnitrack.api.stopwatch import ENDED_SESSION_KEY, LOGGED_SESSION_KEY, get_active_session, stamp_active_session, sync_active_session, write_active_session
 
 PERSON = "session-overlap@example.invalid"
 SESSION = "omnitrack_active_session"
@@ -42,7 +42,42 @@ class TestSessionOverlap(unittest.TestCase):
 		frappe.db.rollback()
 		frappe.db.delete("DefaultValue", {"parent": PERSON})
 		frappe.cache.hdel("omnitrack:active_session", PERSON)
+		frappe.cache.hdel(ENDED_SESSION_KEY, PERSON)
+		frappe.cache.hdel(LOGGED_SESSION_KEY, PERSON)
 		frappe.db.commit()
+
+	def test_a_late_save_never_brings_a_stopped_session_back(self):
+		"""Another tab saved the session just after its Stop, and the same hours could be logged twice."""
+		sync_active_session(_session("Working", 1), user=PERSON)
+		sync_active_session(None, user=PERSON)
+		sync_active_session(None, user=PERSON)  # the Stop clears twice: at once, and when it is logged
+		self.assertEqual(sync_active_session(_session("Late tab", 2), user=PERSON)["status"], "ended")
+		self.assertIsNone(get_active_session(user=PERSON))
+
+	def test_a_stop_that_was_refused_keeps_its_session(self):
+		sync_active_session(_session("Working", 1), user=PERSON)
+		sync_active_session(None, user=PERSON)
+		sync_active_session({**_session("Kept", 2), "resumed": 1}, user=PERSON)
+		self.assertEqual(get_active_session(user=PERSON)["trackerNotes"], "Kept")
+		sync_active_session(_session("Next line", 3), user=PERSON)
+		self.assertEqual(get_active_session(user=PERSON)["trackerNotes"], "Next line")
+
+	def test_a_stop_that_was_saved_is_not_kept_when_its_answer_is_lost(self):
+		"""The connection drops after the save: the page thinks the Stop failed and keeps the session."""
+		sync_active_session(_session("Working", 1), user=PERSON)
+		sync_active_session(None, user=PERSON)
+		sync_active_session(None, user=PERSON, logged=True)
+		kept = sync_active_session({**_session("Kept", 2), "resumed": 1}, user=PERSON)
+		self.assertEqual(kept["status"], "ended")
+		self.assertIsNone(get_active_session(user=PERSON))
+		sync_active_session({**_session("Next", 3), "startTime": 2000}, user=PERSON)
+		self.assertEqual(int(get_active_session(user=PERSON)["startTime"]), 2000)
+
+	def test_the_next_session_starts_as_usual(self):
+		sync_active_session(_session("Working", 1), user=PERSON)
+		sync_active_session(None, user=PERSON)
+		sync_active_session({**_session("Next", 2), "startTime": 2000}, user=PERSON)
+		self.assertEqual(int(get_active_session(user=PERSON)["startTime"]), 2000)
 
 	@contextmanager
 	def other_request(self):

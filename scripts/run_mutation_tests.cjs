@@ -1132,6 +1132,11 @@ runMutationTest('An overnight end lands on its start day', SRC('src/utils/timesh
 runMutationTest('A day with only a running session says Nothing planned', SRC('src/views/DashboardView.vue'),
   (code) => code.replace('<div v-if="dayFocusBlocks.length > 0 || dayTimeline" class="space-y-4">', '<div v-if="dayFocusBlocks.length > 0" class="space-y-4">'), DH, 'whenever the day has anything on it');
 
+const LS = 'node scripts/check_session_restore.mjs';
+runMutationTest('A tab keeps a timer that was stopped elsewhere', SRC('src/composables/useWorkstationSessionSync.js'),
+  (code) => code.replace("if (res && res.status === 'ended') handle", "if (false) handle"), LS, 'closes the timer here too');
+runMutationTest('A session kept after a refused Stop is refused again', SRC('src/composables/useWorkstationApi.js'),
+  (code) => code.replace(/(restoreActiveSession\(keptSession\);\s*syncActiveSession\(true), true/, '$1'), LS, 'kept after a refused Stop');
 const RS = 'node scripts/check_reschedule.mjs';
 runMutationTest('A missed plan cannot be rescheduled', SRC('src/App.vue'),
   (code) => code.replace('(isOpenPlan(b) || isMissedPlan(b))', 'isOpenPlan(b)'), RS, 'isBlockReschedulable');

@@ -224,7 +224,7 @@ export function useWorkstationApi(w) {
       lastActivityTime.value = Date.now();
       lastInactivityAlertTime.value = 0;
       setLastLocalUpdate(Date.now());
-      syncActiveSession(true);
+      syncActiveSession(true, true);
       // Request browser notification permission on user gesture (clicking Start)
       try {
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
@@ -283,7 +283,7 @@ export function useWorkstationApi(w) {
         setLastLocalStop(0);
         unmarkSessionEnded(keptSession.startTime);
         restoreActiveSession(keptSession);
-        syncActiveSession(true);
+        syncActiveSession(true, true);
         showToast('Not saved, the session is still running. ' + _errText(err), 'danger');
       };
       setLastLocalStop(Date.now());

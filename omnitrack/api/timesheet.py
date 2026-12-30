@@ -428,7 +428,7 @@ def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 	# Auto-clear any in-flight active session across devices
 	try:
 		from omnitrack.api.stopwatch import sync_active_session
-		sync_active_session(None)
+		sync_active_session(None, logged=True)
 	except Exception:
 		pass
 	frappe.db.commit()
