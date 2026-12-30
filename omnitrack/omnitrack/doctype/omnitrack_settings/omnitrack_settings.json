@@ -356,6 +356,12 @@
       "fieldname": "virtual_room_url",
       "fieldtype": "Data",
       "label": "Google Meet URL"
+    },
+    {
+      "fieldname": "virtual_room_link_hosts",
+      "fieldtype": "Small Text",
+      "label": "Other Meeting Sites Allowed",
+      "description": "Room and huddle links must be on meet.google.com. To allow another site, write its name here, such as zoom.us, one per line. Its subdomains are allowed too."
     }
   ],
   "permissions": [

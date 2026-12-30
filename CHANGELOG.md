@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Huddles stay alive and say what happened**: every poll restarted the heartbeat, so people dropped out of a huddle they were still in. The tab gets its own title back afterwards, and whoever invited hears when the invite is declined or runs out. A huddle past midnight is kept on both days.
+- **Huddle invites arrive at once**: the room listened on `frappe.realtime`, which the workstation page does not have, so every invite, decline, extension and ending waited for the next poll. It now uses the page's own socket, and the poll is a fallback every 60 s instead of 15 s.
+- **Room and huddle links must be real meeting links**: `https://meet.google.com`, or a site an admin lists under OmniTrack Settings, Other Meeting Sites Allowed. A link saved earlier on any other site is no longer offered until that site is listed.
+- **Closing the tab leaves the room** at once instead of after three minutes. A reload or a second open tab keeps the person in.
 - **Duplicate `OmniTrack` desktop tile**: the exported fixture still carried the pre-rename identity `OmniTrack Operations & Workforce Cockpit` while `install.py` ensured `OmniTrack`, so the site maintained one record and shipped the other. Fixture and `install.py` now agree on `OmniTrack`.
 
 ### Added

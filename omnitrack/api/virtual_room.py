@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import json
+import re
 import uuid
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
@@ -19,11 +20,14 @@ USER_HUDDLE_PREFIX = "omnitrack:huddle_user:"
 INVITE_KEY_PREFIX = "omnitrack:huddle_invite:"
 SENT_KEY_PREFIX = "omnitrack:huddle_sent:"
 HUDDLE_LOCK_PREFIX = "omnitrack:huddle_lock:"
-PRESENCE_TTL_SECONDS = 180  # three missed heartbeats: the tab was closed
+PRESENCE_TTL_SECONDS = 180  # three missed heartbeats: the browser is gone
+TAB_CLOSED_TTL_SECONDS = 30  # time for a reload; opening the page later is not joining again
 HUDDLE_TTL_SECONDS = 14400  # 4 hours max active huddle TTL
 INVITE_TTL_SECONDS = 120    # 2 minutes invite window
 ADMIN_ROLES = ("System Manager", "OmniTrack Admin", "OmniTrack Manager")
 DEFAULT_ROOM_NAME = "Co-Work Room"
+MEET_HOST = "meet.google.com"
+HOST_NAME = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 
 
 def _can_edit_room(user=None):
@@ -40,7 +44,8 @@ def _decode(val):
 	return val
 
 
-def _load_participants():
+def _load_presence():
+	"""Everyone seen lately, with those whose tab has just closed still marked as such."""
 	cache = frappe.cache()
 	raw_map = cache.hgetall(PRESENCE_HASH_KEY) or {}
 	now = now_datetime()
@@ -51,13 +56,18 @@ def _load_participants():
 		try:
 			info = json.loads(raw_val) if isinstance(raw_val, str) else dict(raw_val)
 			last_seen = get_datetime(info.get("last_seen"))
-			if (now - last_seen).total_seconds() <= PRESENCE_TTL_SECONDS:
+			ttl = TAB_CLOSED_TTL_SECONDS if info.get("tab_closed") else PRESENCE_TTL_SECONDS
+			if (now - last_seen).total_seconds() <= ttl:
 				active[uid] = info
 			else:
 				cache.hdel(PRESENCE_HASH_KEY, uid)
 		except Exception:
 			cache.hdel(PRESENCE_HASH_KEY, uid)
 	return active
+
+
+def _load_participants():
+	return {uid: info for uid, info in _load_presence().items() if not info.get("tab_closed")}
 
 
 def _broadcast_room_update(participants):
@@ -98,15 +108,41 @@ def _get_huddle(huddle_id):
 		return None
 
 
-def _clean_link(url):
-	"""A link people will be sent to: a web address with a host, or nothing."""
+def link_hosts(text=None):
+	"""Meeting sites an admin has allowed besides Google Meet, one per line."""
+	if text is None:
+		text = frappe.db.get_single_value("OmniTrack Settings", "virtual_room_link_hosts")
+	return [h.lower() for h in re.split(r"[\s,]+", text or "") if h]
+
+
+def _is_meeting_link(url, hosts):
+	try:
+		parsed = urlparse(url)
+		host, port = parsed.hostname or "", parsed.port
+	except ValueError:
+		return False
+	# The host must be the whole of what stands before the path. A name before an @, or a backslash,
+	# makes a browser open another site than the one that seems to be written there.
+	if parsed.scheme != "https" or port not in (None, 443) or "@" in parsed.netloc or not HOST_NAME.fullmatch(host):
+		return False
+	return host == MEET_HOST or any(host == h or host.endswith(f".{h}") for h in hosts)
+
+
+def clean_link(url, hosts=None):
+	"""A link people will be sent to: on Google Meet or a site an admin allowed, or nothing."""
 	clean = (url or "").strip()
 	if not clean:
 		return ""
-	parsed = urlparse(clean)
-	if parsed.scheme not in ("https", "http") or not parsed.netloc:
-		frappe.throw(_("The link must be a full web address, such as https://meet.google.com/abc-defg-hij."))
+	hosts = link_hosts() if hosts is None else hosts
+	if not _is_meeting_link(clean, hosts):
+		frappe.throw(_("The link must start with https:// and be on one of these sites: {0}").format(", ".join([MEET_HOST, *hosts])))
 	return clean
+
+
+def _room_link():
+	"""The room's saved link. One saved before the rule, or on a site no longer allowed, is not offered."""
+	url = (frappe.db.get_single_value("OmniTrack Settings", "virtual_room_url") or "").strip()
+	return url if url and _is_meeting_link(url, link_hosts()) else ""
 
 
 def _site_epoch_ms(site_dt):
@@ -153,13 +189,15 @@ def get_virtual_room_payload(user=None):
 	if user == "Guest" or is_project_client(user):
 		return None
 	settings = frappe.get_cached_doc("OmniTrack Settings")
-	participants = _load_participants()
+	presence = _load_presence()
+	participants = {uid: info for uid, info in presence.items() if not info.get("tab_closed")}
 	return {
 		"room_name": getattr(settings, "virtual_room_name", None) or DEFAULT_ROOM_NAME,
-		"room_url": getattr(settings, "virtual_room_url", None) or "",
+		"room_url": _room_link(),
 		"can_edit": _can_edit_room(user),
 		"participants": list(participants.values()),
-		"is_in_room": user in participants,
+		# Still true just after a reload: the page then sends a heartbeat, which brings them back
+		"is_in_room": user in presence,
 		"active_huddle": _get_active_huddle_for_user(user),
 		"pending_invite": _get_pending_invite_for_user(user),
 		"sent_invite": _get_sent_invite_for_user(user),
@@ -179,7 +217,7 @@ def update_virtual_room_settings(room_name=None, room_url=None):
 	if not _can_edit_room(frappe.session.user):
 		frappe.throw(_("Only OmniTrack Managers or Admins can update the room link."), frappe.PermissionError)
 
-	clean_url = _clean_link(room_url)
+	clean_url = clean_link(room_url)
 
 	clean_name = (room_name or "").strip() or DEFAULT_ROOM_NAME
 	frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", clean_name)
@@ -212,11 +250,19 @@ def join_virtual_room():
 
 
 @frappe.whitelist()
-def leave_virtual_room():
+def leave_virtual_room(tab_closed=0):
+	"""Leave the room. A closing tab only steps out: a reload looks the same to the browser, and the
+	person may have another tab open. The next heartbeat brings them back, or the entry runs out."""
 	user = frappe.session.user
 	if user == "Guest" or is_project_client(user):
 		frappe.throw(_("Not authorized."), frappe.PermissionError)
-	frappe.cache().hdel(PRESENCE_HASH_KEY, user)
+	if frappe.utils.cint(tab_closed):
+		entry = _load_presence().get(user)
+		if entry:
+			now_iso = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
+			frappe.cache().hset(PRESENCE_HASH_KEY, user, json.dumps({**entry, "last_seen": now_iso, "tab_closed": 1}))
+	else:
+		frappe.cache().hdel(PRESENCE_HASH_KEY, user)
 	participants = _load_participants()
 	_broadcast_room_update(participants)
 	return get_virtual_room_payload(user)
@@ -230,9 +276,12 @@ def heartbeat_virtual_room():
 	now_iso = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
 	existing_raw = _decode(frappe.cache().hget(PRESENCE_HASH_KEY, user))
 	joined_at = now_iso
+	was_shown = False
 	if existing_raw:
 		try:
-			joined_at = json.loads(existing_raw).get("joined_at") or now_iso
+			existing = json.loads(existing_raw)
+			joined_at = existing.get("joined_at") or now_iso
+			was_shown = not existing.get("tab_closed")
 		except Exception:
 			pass
 	profile = _user_profile(user)
@@ -240,6 +289,8 @@ def heartbeat_virtual_room():
 	# Re-add caller if missing (e.g. after TTL expiry or concurrent write)
 	frappe.cache().hset(PRESENCE_HASH_KEY, user, json.dumps(entry))
 	participants = _load_participants()
+	if not was_shown:
+		_broadcast_room_update(participants)
 	return {"ok": True, "count": len(participants)}
 
 
@@ -293,8 +344,7 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	init_profile = _user_profile(initiator)
 	target_profiles = [_user_profile(u) for u in targets]
 
-	settings_url = frappe.db.get_single_value("OmniTrack Settings", "virtual_room_url") or ""
-	resolved_meet_url = _clean_link(meet_url) or settings_url
+	resolved_meet_url = clean_link(meet_url) or _room_link()
 
 	huddle = {
 		"huddle_id": huddle_id,
