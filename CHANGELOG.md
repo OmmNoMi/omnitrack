@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **Adding a past entry stopped the running stopwatch**: it now keeps running (`keep_active_session`).
+- **A session starting at 00:00** was treated as having no start time: it was left out of the day's timeline and its end was not checked.
+- **Night blocks**: a block past midnight read "Not logged" from its first minute and was marked Missed at midnight while still running (`src/utils/blockWindow.js`).
 - **Duplicate `OmniTrack` desktop tile**: the exported fixture still carried the pre-rename identity `OmniTrack Operations & Workforce Cockpit` while `install.py` ensured `OmniTrack`, so the site maintained one record and shipped the other. Fixture and `install.py` now agree on `OmniTrack`.
 
 ### Added

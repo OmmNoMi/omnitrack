@@ -5,7 +5,8 @@ from frappe.utils import time_diff_in_hours
 
 class OmniTrackWorkSession(Document):
 	def validate(self):
-		if self.from_time and self.to_time:
+		# Midnight comes back from the database as timedelta(0), which is falsy
+		if self.from_time not in (None, "") and self.to_time not in (None, ""):
 			try:
 				diff = time_diff_in_hours(self.to_time, self.from_time)
 				if diff < 0:

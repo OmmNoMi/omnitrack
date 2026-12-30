@@ -8,6 +8,7 @@ import frappe
 from omnitrack.utils.activity import AWAY, to_kind
 from frappe import _
 from frappe.utils import (
+	cint,
 	flt,
 	getdate,
 	nowdate,
@@ -319,9 +320,10 @@ def process_scheduled_timesheet_sync():
 @frappe.whitelist()
 def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 					 session_date=None, notes=None, logged_via="Manual",
-					 output_metrics=None):
+					 output_metrics=None, keep_active_session=0):
 	"""Record a REAL work session against a planned block. Actual vs planned variance
-	is recomputed on the block. Many sessions may be logged against one block."""
+	is recomputed on the block. Many sessions may be logged against one block.
+	``keep_active_session``: this is a past entry added by hand, so a running session goes on."""
 	doc = frappe.get_doc("Planned Work Block", block_name)
 	_require_time_owner(doc)
 
@@ -428,7 +430,8 @@ def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 	# Auto-clear any in-flight active session across devices
 	try:
 		from omnitrack.api.stopwatch import sync_active_session
-		sync_active_session(None)
+		if not cint(keep_active_session):
+			sync_active_session(None)
 	except Exception:
 		pass
 	frappe.db.commit()
@@ -593,7 +596,8 @@ _SESSION_SLACK = timedelta(minutes=2)
 def _session_window(row):
 	"""(start, end) datetimes a session ran, across midnight if it did."""
 	day = getdate(row.session_date)
-	if not (row.from_time and row.to_time):
+	# Midnight comes back from the database as timedelta(0), which is falsy
+	if row.from_time in (None, "") or row.to_time in (None, ""):
 		start = get_datetime(f"{day} 00:00:00")
 		return start, start + timedelta(days=1)
 	start = get_datetime(f"{day} {_time_str(row.from_time)}")
@@ -1118,7 +1122,7 @@ def get_timeline_gaps(work_date=None, employee=None, min_gap_minutes=15):
 	for b in blocks:
 		b_doc = frappe.get_doc("Planned Work Block", b.name)
 		for s in b_doc.sessions:
-			if s.from_time and s.to_time:
+			if s.from_time not in (None, "") and s.to_time not in (None, ""):
 				f_mins = mins_of(s.from_time)
 				t_mins = mins_of(s.to_time)
 				if t_mins > f_mins:

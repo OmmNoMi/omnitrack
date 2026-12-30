@@ -307,6 +307,14 @@ class PlannedWorkBlock(OptionalLinks, Document):
 			self.end_time = end
 		self.duration_hours = round(duration_hours(start, end), 2)
 
+	def _runs_past_midnight_now(self, block_date):
+		"""Last night's block that ends this morning is not missed until that end has passed."""
+		from frappe.utils import add_days, getdate, now_datetime
+		from omnitrack.utils.time_math import mins_of
+
+		now, end = now_datetime(), mins_of(self.end_time)
+		return end < mins_of(self.start_time) and getdate(add_days(block_date, 1)) == now.date() and now.hour * 60 + now.minute < end
+
 	def roll_up_sessions(self):
 		"""Actual hours = sum of logged work sessions; variance = actual - planned.
 
@@ -328,7 +336,7 @@ class PlannedWorkBlock(OptionalLinks, Document):
 			block_date = frappe.utils.getdate(self.work_date) if self.work_date else today
 
 			if actual <= 0:
-				if block_date < today:
+				if block_date < today and not self._runs_past_midnight_now(block_date):
 					self.status = "Missed"
 				elif self.status in (None, "", "Draft", "In Progress", "Completed", "Logged (Full)", "Logged (Partial)", "Logged (Over)"):
 					self.status = "Planned"
