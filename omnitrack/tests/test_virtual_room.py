@@ -205,6 +205,7 @@ class TestVirtualRoom(FrappeTestCase):
 			"unplanned": 1,
 			"status": "In Progress",
 			"work_item_label": "Huddle: Stale Test",
+			"deliverable_notes": "Timed Huddle (15m) with Peer",
 		})
 		stale.flags.ignore_past_block_lock = True
 		stale.insert(ignore_permissions=True)
@@ -225,6 +226,7 @@ class TestVirtualRoom(FrappeTestCase):
 			"unplanned": 1,
 			"status": "In Progress",
 			"work_item_label": "Huddle: Overnight Test",
+			"deliverable_notes": "Timed Huddle (20m) with Peer",
 		})
 		overnight.flags.ignore_past_block_lock = True
 		overnight.insert(ignore_permissions=True)
@@ -355,15 +357,56 @@ class TestVirtualRoom(FrappeTestCase):
 		frappe.clear_cache(doctype="OmniTrack Settings")
 		frappe.get_doc("OmniTrack Settings").save()
 
+	def test_a_block_the_person_planned_is_not_cancelled(self):
+		"""Only the room's own huddle blocks expire, not a plan that happens to be called Huddle."""
+		day = nowdate()
+		own = {"deliverable_notes": "Timed Huddle (15m) with Peer", "unplanned": 1}
+		for label, change in {"no notes": {"deliverable_notes": ""}, "planned": {"unplanned": 0}}.items():
+			doc = frappe.get_doc({
+				"doctype": "Planned Work Block", "employee": "Administrator", "work_date": day,
+				"start_time": "10:00:00", "end_time": "10:15:00", "duration_hours": 0.25,
+				"task_nature": "Work", "status": "In Progress", "work_item_label": "Huddle: quarterly plan",
+				**own, **change,
+			})
+			doc.flags.ignore_past_block_lock = True
+			doc.insert(ignore_permissions=True)
+			self.created_blocks.append(doc.name)
+			frappe.db.set_value("Planned Work Block", doc.name, {"status": "In Progress", **own, **change}, update_modified=False)
+			virtual_room.close_expired_huddle_blocks(now_dt=get_datetime(f"{day} 12:00:00"))
+			self.assertEqual(frappe.db.get_value("Planned Work Block", doc.name, "status"), "In Progress", label)
+			frappe.db.set_value("Planned Work Block", doc.name, "status", "Skipped", update_modified=False)
+
+	def test_the_room_event_names_nobody(self):
+		"""An event sent to nobody in particular reaches every desk user, project clients too."""
+		with patch.object(virtual_room.frappe, "publish_realtime") as live:
+			virtual_room.join_virtual_room()
+			virtual_room.leave_virtual_room()
+		sent = [c for c in live.call_args_list if c.args[0] == "omnitrack_virtual_room_update"]
+		self.assertEqual(len(sent), 2)
+		for call in sent:
+			self.assertEqual(call.args[1:] or ({},), ({},))
+			self.assertFalse(call.kwargs.get("message"))
+
+	def test_actions_refuse_a_plain_link(self):
+		"""Every action that changes something accepts POST only."""
+		from frappe import allowed_http_methods_for_whitelisted_func as allowed
+
+		readers = {"get_virtual_room_status"}
+		here = {fn for fn in allowed if fn.__module__ == virtual_room.__name__}
+		self.assertTrue(here)
+		for fn in here:
+			if fn.__name__ not in readers:
+				self.assertEqual(allowed[fn], ["POST"], fn.__name__)
+
 	def test_closed_tab_steps_out_and_a_reload_comes_back(self):
 		joined = virtual_room.join_virtual_room()["participants"][0]["joined_at"]
 		with patch.object(virtual_room, "_broadcast_room_update") as live:
 			after = virtual_room.leave_virtual_room(tab_closed="1")
-			self.assertEqual(live.call_args.args[0], {})
+			live.assert_called_once_with()
 			# Gone for everyone, while the page that loads next still knows to come back
 			self.assertEqual((after["participants"], after["is_in_room"]), ([], True))
 			virtual_room.heartbeat_virtual_room()
-			self.assertEqual(list(live.call_args.args[0]), ["Administrator"])
+			self.assertEqual(live.call_count, 2)
 			virtual_room.heartbeat_virtual_room()
 			self.assertEqual(live.call_count, 2)
 		back = virtual_room.get_virtual_room_payload()["participants"]

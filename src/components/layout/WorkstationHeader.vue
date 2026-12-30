@@ -47,7 +47,7 @@
             aria-hidden="true"
           ></span>
         </template>
-        <span class="hidden sm:inline text-xs font-medium">{{ activeHuddleCountdown ? 'Huddle ·' : 'Room' }}</span>
+        <span class="hidden sm:inline mr-1 text-xs font-medium">{{ activeHuddleCountdown ? 'Huddle ·' : 'Room' }}</span>
         <span v-if="activeHuddleCountdown" class="text-xs font-mono tabular-nums font-semibold">
           {{ activeHuddleCountdown }}
         </span>

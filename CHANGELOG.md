@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **The room's live event no longer lists who is in it.** It went to every desk user, project clients included. Each open page now asks the server, which answers only those who may see the room.
+- **A block you planned yourself and called "Huddle: ..." is not cancelled** by the clean-up of unused huddles. Only blocks a huddle made are.
+- **Room and huddle actions** accept POST only.
 - **Huddles stay alive and say what happened**: every poll restarted the heartbeat, so people dropped out of a huddle they were still in. The tab gets its own title back afterwards, and whoever invited hears when the invite is declined or runs out. A huddle past midnight is kept on both days.
 - **Huddle invites arrive at once**: the room listened on `frappe.realtime`, which the workstation page does not have, so every invite, decline, extension and ending waited for the next poll. It now uses the page's own socket, and the poll is a fallback every 60 s instead of 15 s.
 - **Room and huddle links must be real meeting links**: `https://meet.google.com`, or a site an admin lists under OmniTrack Settings, Other Meeting Sites Allowed. A link saved earlier on any other site is no longer offered until that site is listed.
