@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Park a session**: Park sets the running session aside with its lines and tasks, and Park & Switch starts an urgent one at once. The Dashboard lists parked sessions, to resume, save as a Work Session or discard (`omnitrack/api/parked_sessions.py`). They are kept in the database, so a cache flush loses nothing.
 - **Frappe Flow support** (`omnitrack/flow_tools.py`). On a site with Flow, OmniTrack adds four Flow Tools and an OmniTrack agent: `omnitrack_lookup` reads and runs without asking; `omnitrack_session`, `omnitrack_schedule` and `omnitrack_tasks` change data and show the person what will be saved, notes in full, before they run. They call the same functions as the FAC tools, so every rule holds. A refused write is rolled back to a savepoint, because Flow commits the request after a tool fails. Synced on install, migrate, when Flow is installed later and when its first model is enabled; removed on uninstall. Flow stays optional. FAC keeps working and will be retired later (docs/OMNITRACK_FLOW_INTEGRATION.md).
 - **`omnitrack/tests/test_flow_tools.py`** (24 tests, in `test:fixtures`), **`scripts/check_flow_tools.mjs`** (in `test:static`) and 13 mutants in `run_mutation_tests.cjs`.
 
@@ -15,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **Parking asks for a running session**: without a start time, or with one more than 31 days old, it is refused instead of keeping an empty item, and so is more than one person can keep (60 KB).
+- **Closing a parked session**: one parked within the same minute read "24:00:00" in the dialog; it now reads 00:00:00 until the times differ. On a phone the Keep button beside Discard no longer runs off the screen.
+- **Overlap at midnight, and projects you cannot open**: a session starting at 00:00 was left out of the overlap check, and moving time to a project the person has no read access to was refused after they had picked it.
 - **Duplicate `OmniTrack` desktop tile**: the exported fixture still carried the pre-rename identity `OmniTrack Operations & Workforce Cockpit` while `install.py` ensured `OmniTrack`, so the site maintained one record and shipped the other. Fixture and `install.py` now agree on `OmniTrack`.
 
 ### Added

@@ -41,6 +41,8 @@ class TestStopwatch(FrappeTestCase):
 		commit_patcher = patch("frappe.db.commit")
 		commit_patcher.start()
 		self.addCleanup(commit_patcher.stop)
+		# Each test starts without the sessions of the one before, or they overlap
+		self.addCleanup(frappe.db.rollback)
 
 	def test_multi_device_active_session_sync(self):
 		"""Cross-device session sync: Computer starts, mobile sees and appends lines."""

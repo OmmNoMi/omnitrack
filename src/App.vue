@@ -245,6 +245,9 @@
   <!-- Deleting a logged entry asks here, never with the browser's confirm() -->
   <DeleteEntryDialog />
 
+  <!-- Park & Switch to Urgent Task -->
+  <ParkSwitchModal />
+
 </div>
 </template>
 
@@ -254,9 +257,11 @@ import { entryDayOffsets as dayOffsetsFor } from './utils/timesheetEntry.js';
 import { useOmniTrackWorkstation } from './composables/useOmniTrackWorkstation.js';
 import { WORKSTATION_KEY } from './composables/useWorkstationContext.js';
 import { blockTitle } from './utils/blockTitle.js';
+import ParkSwitchModal from './components/dialogs/ParkSwitchModal.vue';
 
 export default {
   name: 'OmniTrackApp',
+  components: { ParkSwitchModal },
   setup() {
     const workstation = useOmniTrackWorkstation();
     provide(WORKSTATION_KEY, workstation);

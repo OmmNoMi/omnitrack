@@ -46,6 +46,15 @@ for (const [ev, what] of [["confirm-working", "keep it running"], ["adjust", "ad
 need(!/\$emit\('(stop|discard)/.test(modal), "InactivityGovernorModal.vue: never stops or discards the running session from one press");
 need(/label="Keep working"\s+data-autofocus/.test(modal), "InactivityGovernorModal.vue: Keep working is the answer focus starts on");
 
+// The server may have stopped the session before a park or resume failed: it is kept on purpose
+const parked = read("src/composables/useWorkstationParked.js");
+need((parked.match(/syncActiveSession\(true, true\)/g) || []).length === 3 && !/syncActiveSession\(true\)/.test(parked), "useWorkstationParked.js: a park or resume that failed sends the session back as kept (resumed), or the server refuses it as ended");
+
+// Parked and closed within the same minute is no time, not a whole day
+const card = read("src/views/dashboard/DashboardParkedSessionsCard.vue");
+need(/const mins = spanMins\(closeForm\.from_time, closeForm\.to_time\);/.test(card), "DashboardParkedSessionsCard.vue: a parked session is measured by spanMins, as every other dialog measures a session");
+need(/class="flex items-center flex-wrap gap-1\.5">\s*<Button\s+variant="subtle"/.test(card), "DashboardParkedSessionsCard.vue: the parked row buttons wrap, so Keep stays on a phone's screen");
+
 if (problems.length) {
   console.error("FAIL: a running session is kept until its person decides\n  " + problems.join("\n  "));
   process.exit(1);
