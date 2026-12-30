@@ -86,6 +86,52 @@ class TestNomiStreak(FrappeTestCase):
 		b.insert(ignore_permissions=True)
 		self.created_blocks.append(b.name)
 
+	def test_actions_refuse_a_plain_link(self):
+		"""Every action that changes something accepts POST only."""
+		from frappe import allowed_http_methods_for_whitelisted_func as allowed
+
+		readers = {"get_nomi_streak"}
+		here = {fn for fn in allowed if fn.__module__ == streak.__name__}
+		self.assertTrue(here)
+		for fn in here:
+			if fn.__name__ not in readers:
+				self.assertEqual(allowed[fn], ["POST"], fn.__name__)
+
+	def test_days_off_come_from_the_persons_own_list(self):
+		"""Each day follows the list ERPNext or HRMS names for it; another company's list is never used."""
+		if not frappe.db.exists("DocType", "Holiday List"):
+			self.skipTest("ERPNext is not installed")
+		monday = getdate("2026-03-02")
+		names = {}
+		for key, off in {"own": [2], "other": [1, 3]}.items():
+			doc = frappe.get_doc({
+				"doctype": "Holiday List", "holiday_list_name": f"Streak {key}",
+				"from_date": monday, "to_date": monday + timedelta(days=6),
+				"holidays": [{"holiday_date": monday + timedelta(days=i), "description": key} for i in off],
+			}).insert(ignore_permissions=True)
+			self.addCleanup(frappe.delete_doc, "Holiday List", doc.name, force=1, ignore_permissions=True)
+			names[key] = doc.name
+		days = [monday + timedelta(days=i) for i in range(14)]
+		off = lambda lists: self._protected(days, lists)
+		weekend = {str(monday + timedelta(days=i)) for i in (12, 13)}
+		# The list has no Sunday in it, so that week's Sunday is a working day for this person
+		self.assertEqual(off({}.fromkeys(days, names["own"])), weekend | {"2026-03-04"})
+		self.assertEqual(off({}.fromkeys(days, None)), weekend | {"2026-03-07", "2026-03-08"})
+		# HRMS can change someone's list part of the way through
+		dated = {d: names["own"] if d < getdate("2026-03-05") else names["other"] for d in days}
+		self.assertEqual(off(dated), weekend | {"2026-03-04", "2026-03-05"})
+
+	def _protected(self, days, lists):
+		target = "erpnext.setup.doctype.employee.employee.get_holiday_list_for_employee"
+		real = frappe.db.get_value
+
+		def employee(doctype, *args, **kw):
+			return frappe._dict(name="EMP-STREAK") if doctype == "Employee" else real(doctype, *args, **kw)
+
+		with patch(target, side_effect=lambda emp, raise_exception=True, as_on=None: lists[getdate(as_on)]):
+			with patch.object(frappe.db, "get_value", side_effect=employee):
+				return set(streak.get_protected_dates("Administrator", days[0], days[-1]))
+
 	def test_streak_and_holiday_protection_and_reset(self):
 		emp = self._make_user("streak-emp@example.com")
 		frappe.set_user(emp)

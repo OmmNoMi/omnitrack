@@ -44,71 +44,58 @@ def _get_target_hours():
 	return flt(val) if flt(val) > 0 else 6.0
 
 
+def _holiday_lists_by_day(employee, days):
+	"""{day: Holiday List} as ERPNext, or HRMS with its dated assignments, says for this person. A list of
+	another company is never a guess for a day their own does not reach."""
+	try:
+		from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+	except ImportError:
+		return {}
+
+	def on(day):
+		return get_holiday_list_for_employee(employee, raise_exception=False, as_on=day)
+
+	first, last = on(days[0]), on(days[-1])
+	if first == last:
+		return dict.fromkeys(days, last)
+	return {day: on(day) for day in days}
+
+
 def get_protected_dates(user, start_date, end_date):
 	"""Returns set of YYYY-MM-DD strings that are Holidays, Weekly Offs, or Approved Leaves."""
-	protected = set()
 	start_d = getdate(start_date)
 	end_d = getdate(end_date)
+	days = [start_d + timedelta(days=i) for i in range((end_d - start_d).days + 1)]
 	emp = None
 	if frappe.db.exists("DocType", "Employee"):
-		emp = frappe.db.get_value(
-			"Employee",
-			{"user_id": user, "status": "Active"},
-			["name", "holiday_list", "company"],
-			as_dict=True,
-		)
+		emp = frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, ["name"], as_dict=True)
 
-	holiday_list = emp.get("holiday_list") if emp else None
-	if not holiday_list and emp and emp.get("company") and frappe.db.exists("DocType", "Company"):
-		holiday_list = frappe.db.get_value("Company", emp["company"], "default_holiday_list")
-
-	covered_ranges = []
-	if holiday_list and frappe.db.exists("DocType", "Holiday"):
-		hl_lists = [holiday_list]
-		if frappe.db.exists("DocType", "Holiday List"):
-			hl_meta = frappe.db.get_value(
-				"Holiday List",
-				holiday_list,
-				["from_date", "to_date"],
-				as_dict=True,
-			)
-			if hl_meta and hl_meta.get("from_date") and hl_meta.get("to_date"):
-				covered_ranges.append((getdate(hl_meta["from_date"]), getdate(hl_meta["to_date"])))
-			# Include any other overlapping Holiday List (e.g. previous calendar year in Jan)
-			extra_lists = frappe.get_all(
-				"Holiday List",
-				filters={
-					"name": ["!=", holiday_list],
-					"from_date": ["<=", str(end_d)],
-					"to_date": [">=", str(start_d)],
-				},
-				fields=["name", "from_date", "to_date"],
-			)
-			for extra in extra_lists:
-				if extra.get("from_date") and extra.get("to_date"):
-					# Only adopt extra lists if our primary list doesn't cover the full range
-					if start_d < covered_ranges[0][0] or end_d > covered_ranges[0][1]:
-						hl_lists.append(extra["name"])
-						covered_ranges.append((getdate(extra["from_date"]), getdate(extra["to_date"])))
-
-		rows = frappe.get_all(
+	list_of = _holiday_lists_by_day(emp["name"], days) if emp and days else {}
+	names = [n for n in set(list_of.values()) if n]
+	span, holidays = {}, set()
+	if names:
+		for row in frappe.get_all("Holiday List", filters={"name": ["in", names]}, fields=["name", "from_date", "to_date"]):
+			span[row.name] = (getdate(row.from_date), getdate(row.to_date))
+		for row in frappe.get_all(
 			"Holiday",
 			filters={
-				"parent": ["in", hl_lists],
+				"parent": ["in", names],
+				"parenttype": "Holiday List",
 				"holiday_date": ["between", [str(start_d), str(end_d)]],
 			},
-			pluck="holiday_date",
-		)
-		for d in rows:
-			protected.add(str(getdate(d)))
+			fields=["parent", "holiday_date"],
+		):
+			holidays.add((row.parent, getdate(row.holiday_date)))
 
-	# Weekend fallback (Sat/Sun) for any date not covered by a Holiday List range
-	cur = start_d
-	while cur <= end_d:
-		is_covered = any(r_start <= cur <= r_end for r_start, r_end in covered_ranges)
-		if not is_covered and cur.weekday() in (5, 6):
-			protected.add(str(cur))
-		cur += timedelta(days=1)
+	protected = set()
+	for day in days:
+		name = list_of.get(day)
+		if name in span and span[name][0] <= day <= span[name][1]:
+			off = (name, day) in holidays
+		else:
+			off = day.weekday() in (5, 6)  # no list for this day: Saturday and Sunday
+		if off:
+			protected.add(str(day))
 
 	if emp and frappe.db.exists("DocType", "Leave Application"):
 		leaves = frappe.get_all(
@@ -338,7 +325,7 @@ def get_nomi_streak(user=None, lookback_days=60):
 	return get_nomi_streak_for_user(user=target, lookback_days=lookback_days)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def toggle_nomi_streak(enabled=True):
 	user = frappe.session.user
 	if user == "Guest" or is_project_client(user):
