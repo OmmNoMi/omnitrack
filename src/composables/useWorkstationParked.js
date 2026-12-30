@@ -85,7 +85,7 @@ export function useWorkstationParked(w) {
       }
       return true;
     } catch (e) {
-      syncActiveSession(true);
+      syncActiveSession(true, true);
       showToast?.(e?.message || "Could not park session", "danger");
       return false;
     } finally {
@@ -111,7 +111,7 @@ export function useWorkstationParked(w) {
       }
       return { ok: true };
     } catch (e) {
-      if (isTracking.value) syncActiveSession(true);
+      if (isTracking.value) syncActiveSession(true, true);
       const msg = e?.message || "Could not park session";
       return { ok: false, error: msg };
     } finally {
@@ -134,7 +134,7 @@ export function useWorkstationParked(w) {
       }
       return true;
     } catch (e) {
-      if (isTracking.value) syncActiveSession(true);
+      if (isTracking.value) syncActiveSession(true, true);
       showToast?.(e?.message || "Could not resume session", "danger");
       return false;
     } finally {

@@ -19,7 +19,8 @@ FUTURE_TOLERANCE = timedelta(minutes=1)
 
 def _span(session):
 	"""(start, end) datetimes of a session, or None when it has no times to place it."""
-	if not (session.get("session_date") and session.get("from_time") and session.get("to_time")):
+	# Midnight comes back from the database as timedelta(0), which is falsy
+	if any(session.get(f) in (None, "") for f in ("session_date", "from_time", "to_time")):
 		return None
 	start = get_datetime(f"{getdate(session.get('session_date'))} {session.get('from_time')}")
 	end = get_datetime(f"{getdate(session.get('session_date'))} {session.get('to_time')}")

@@ -30,7 +30,7 @@
           </p>
           <p class="text-xs font-mono" :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">
             {{ item.session_date }} · {{ String(item.from_time || '').slice(0, 5) }} – {{ String(item.parked_to_time || '').slice(0, 5) }}
-            ({{ Math.max(1, Math.round((item.elapsed_seconds || 0) / 60)) }}m paused)
+            ({{ (item.elapsed_seconds || 0) < 60 ? 'under 1m' : Math.round(item.elapsed_seconds / 60) + 'm' }} worked)
           </p>
         </div>
 

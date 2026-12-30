@@ -4,6 +4,7 @@ from frappe.model.document import Document
 from frappe.utils import flt
 
 from omnitrack.utils.optional_links import OptionalLinks
+from omnitrack.utils.time_math import time_str
 
 
 class PlannedWorkBlock(OptionalLinks, Document):
@@ -141,7 +142,8 @@ class PlannedWorkBlock(OptionalLinks, Document):
 		from frappe.utils import getdate
 
 		def _to_span(s_date, f_time, t_time):
-			if not (s_date and f_time and t_time):
+			# Midnight comes back from the database as timedelta(0), which is falsy
+			if not s_date or any(t in (None, "") for t in (f_time, t_time)):
 				return None
 			d = getdate(s_date)
 			ft = str(f_time).strip()[:8]
@@ -186,8 +188,8 @@ class PlannedWorkBlock(OptionalLinks, Document):
 				if span_b and span_a[0] < span_b[1] and span_a[1] > span_b[0]:
 					frappe.throw(
 						frappe._("Session {0}-{1} overlaps with another session ({2}-{3}) in this block.").format(
-							str(r.from_time).strip().zfill(8)[:5], str(r.to_time).strip().zfill(8)[:5],
-							str(other.from_time).strip().zfill(8)[:5], str(other.to_time).strip().zfill(8)[:5],
+							time_str(r.from_time)[:5], time_str(r.to_time)[:5],
+							time_str(other.from_time)[:5], time_str(other.to_time)[:5],
 						),
 						frappe.ValidationError,
 					)
@@ -226,8 +228,8 @@ class PlannedWorkBlock(OptionalLinks, Document):
 						frappe._(
 							"Session {0}-{1} overlaps with an existing session ({2}-{3} in {4}). Adjust the times so they do not overlap."
 						).format(
-							str(r.from_time).strip().zfill(8)[:5], str(r.to_time).strip().zfill(8)[:5],
-							str(ex.from_time).strip().zfill(8)[:5], str(ex.to_time).strip().zfill(8)[:5],
+							time_str(r.from_time)[:5], time_str(r.to_time)[:5],
+							time_str(ex.from_time)[:5], time_str(ex.to_time)[:5],
 							ex.parent,
 						),
 						frappe.ValidationError,

@@ -144,6 +144,51 @@ class TestParkedAndOverlap(FrappeTestCase):
 		}).insert(ignore_permissions=True)
 		self.created_blocks.append(b_touch.name)
 
+	def _logged(self, employee, day, from_time, to_time, hours):
+		return frappe.get_doc({
+			"doctype": "Planned Work Block", "employee": employee, "work_date": day, "start_time": from_time,
+			"end_time": to_time, "duration_hours": hours, "task_nature": "Work", "unplanned": 1,
+			"sessions": [{"session_date": day, "from_time": from_time, "to_time": to_time, "hours": hours, "logged_via": "Manual", "task_nature": "Work", "notes": WORK_NOTES}],
+		}).insert(ignore_permissions=True)
+
+	def test_a_session_from_midnight_still_overlaps(self):
+		"""Midnight reads back as timedelta(0), so a session from 00:00 once escaped the rule."""
+		day = self._past_day(1)
+		emp = self._make_user("overlap-midnight@example.com")
+		frappe.set_user(emp)
+		self._logged(emp, day, "00:00:00", "01:00:00", 1.0)
+		with self.assertRaises(frappe.ValidationError):
+			self._logged(emp, day, "00:30:00", "01:30:00", 1.0)
+		self._logged(emp, day, "01:00:00", "02:00:00", 1.0)
+
+	def test_the_refusal_names_readable_times(self):
+		"""A time typed as "14:34" was padded to "00014", which nobody can read."""
+		day = self._past_day(1)
+		emp = self._make_user("overlap-words@example.com")
+		frappe.set_user(emp)
+		self._logged(emp, day, "14:34:00", "14:36:00", 0.03)
+		with self.assertRaisesRegex(frappe.ValidationError, r"14:35.14:40.*14:34.14:36"):
+			self._logged(emp, day, "14:35", "14:40", 0.08)
+
+	def test_time_can_go_on_a_project_the_employee_cannot_open(self):
+		"""Every other way of logging time allows it, so parking does too."""
+		projects = frappe.get_all("Project", pluck="name", limit=1)
+		if not projects:
+			self.skipTest("No Project on this site")
+		emp = self._make_user("park-project@example.com")
+		frappe.set_user(emp)
+		self.assertFalse(frappe.has_permission("Project", "read", projects[0]))
+		parked = self._park()
+		res = parked_sessions.close_parked_session(
+			parked["park_id"], session_date=self._past_day(1), from_time="09:00", to_time="10:00", notes=WORK_NOTES, project=projects[0]
+		)
+		self.assertEqual(frappe.db.get_value("Planned Work Block", {"employee": emp}, "project"), projects[0], res)
+		parked = self._park(project=projects[0])
+		with self.assertRaises(frappe.ValidationError):
+			parked_sessions.close_parked_session(
+				parked["park_id"], session_date=self._past_day(2), from_time="09:00", to_time="10:00", notes=WORK_NOTES, project="No such project"
+			)
+
 	def test_park_switch_resume_and_close_with_overlap_guard(self):
 		day = self._past_day(3)
 		emp = self._make_user("park-flow@example.com")

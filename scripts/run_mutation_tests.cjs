@@ -1355,6 +1355,8 @@ runMutationTest('The Projects page keeps its own tab styles', SRC('src/views/Pro
   (code) => code.replace("import { TAB, INDICATOR, COUNT, tabTone, countTone } from '../utils/materialTab.js';", "const TAB = 'px-3'; const INDICATOR = ''; const COUNT = ''; const tabTone = () => ''; const countTone = () => '';"), 'node scripts/check_dialog_popovers.cjs', 'import TAB and INDICATOR from utils/materialTab.js');
 
 const SR = 'node scripts/check_session_restore.mjs';
+runMutationTest('A failed park sends the session back as an ordinary save', SRC('src/composables/useWorkstationParked.js'),
+  (code) => code.replace('syncActiveSession(true, true);', 'syncActiveSession(true);'), SR, 'a park or resume that failed');
 runMutationTest('A page load evicts an overnight session again', SRC('src/composables/useWorkstationSessionSync.js'),
   (code) => code.replace('    const elapsed = Math.max(0, Math.max(serverElapsed, localElapsed));\n', "    const elapsed = Math.max(0, Math.max(serverElapsed, localElapsed));\n    if (elapsed >= 6 * 3600) { markSessionEnded(); postJSON('sync_active_session', { session_data: null }).catch(() => {}); return false; }\n"), SR, 'never clears the server');
 runMutationTest('A day-old session is silently ignored again', SRC('src/composables/useWorkstationSessionSync.js'),

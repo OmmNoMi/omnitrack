@@ -46,6 +46,10 @@ for (const [ev, what] of [["confirm-working", "keep it running"], ["adjust", "ad
 need(!/\$emit\('(stop|discard)/.test(modal), "InactivityGovernorModal.vue: never stops or discards the running session from one press");
 need(/label="Keep working"\s+data-autofocus/.test(modal), "InactivityGovernorModal.vue: Keep working is the answer focus starts on");
 
+// The server may have stopped the session before a park or resume failed: it is kept on purpose
+const parked = read("src/composables/useWorkstationParked.js");
+need((parked.match(/syncActiveSession\(true, true\)/g) || []).length === 3 && !/syncActiveSession\(true\)/.test(parked), "useWorkstationParked.js: a park or resume that failed sends the session back as kept (resumed), or the server refuses it as ended");
+
 if (problems.length) {
   console.error("FAIL: a running session is kept until its person decides\n  " + problems.join("\n  "));
   process.exit(1);

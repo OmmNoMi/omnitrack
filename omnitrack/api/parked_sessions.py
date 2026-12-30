@@ -95,14 +95,14 @@ def _put_parked_tasks_on(block, session_tasks):
 	attach_session_tasks(block, new_tasks)
 
 
-def _validate_project_access(project, user):
+def _existing_project(project):
+	"""The project's name, or None. As for time logged any other way, it only has to exist:
+	an employee may log time on a project whose record they cannot open."""
 	clean = (project or "").strip() or None
 	if not clean:
 		return None
 	if not frappe.db.exists("Project", clean):
 		frappe.throw(_("Selected project {0} does not exist.").format(clean))
-	if not frappe.has_permission("Project", "read", clean, user=user):
-		frappe.throw(_("Not permitted to log time on project {0}.").format(clean), frappe.PermissionError)
 	return clean
 
 
@@ -189,7 +189,7 @@ def park_and_start_session(
 	"""Parks the currently running session without closing/losing it,
 	and immediately starts a fresh active session for the urgent task."""
 	user = _require_team_user()
-	clean_project = _validate_project_access(new_project, user)
+	clean_project = _existing_project(new_project)
 	cur = _parse_session_payload(current_session)
 	now_dt = now_datetime()
 	now_ms = _now_ms(now_dt)
@@ -297,7 +297,7 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 			et += timedelta(days=1)
 		hours = max(0.02, round((et - st).total_seconds() / 3600.0, 2))
 
-		eff_project = _validate_project_access(project if project is not None else target.get("project"), user)
+		eff_project = _existing_project(project if project is not None else target.get("project"))
 		eff_nature = task_nature or target.get("task_nature") or "Work"
 
 		block_name = target.get("block_name")
