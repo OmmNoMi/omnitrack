@@ -34,7 +34,7 @@
           </p>
         </div>
 
-        <div class="flex items-center gap-1.5 shrink-0">
+        <div class="flex items-center flex-wrap gap-1.5">
           <Button
             variant="subtle"
             theme="blue"
@@ -222,6 +222,7 @@
 import { computed, reactive, ref } from "vue";
 import FDialog from "../../components/common/FDialog.vue";
 import { useWorkstationContext } from "../../composables/useWorkstationContext.js";
+import { spanMins } from "../../utils/clockTime.js";
 import { countSessionWords, minSessionWords } from "../../utils/sessionWords.js";
 import { composeWrapNote } from "../../utils/wrapNote.js";
 
@@ -274,11 +275,7 @@ export default {
 
     const computedDurationLabel = computed(() => {
       if (!closeForm.from_time || !closeForm.to_time) return "00:00:00";
-      const [fh, fm] = closeForm.from_time.split(":").map(Number);
-      const [th, tm] = closeForm.to_time.split(":").map(Number);
-      if (![fh, fm, th, tm].every(Number.isFinite)) return "00:00:00";
-      let mins = (th * 60 + tm) - (fh * 60 + fm);
-      if (mins <= 0) mins += 24 * 60;
+      const mins = spanMins(closeForm.from_time, closeForm.to_time);
       const h = Math.floor(mins / 60);
       const m = mins % 60;
       return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`;

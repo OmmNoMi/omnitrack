@@ -1,6 +1,7 @@
 # Copyright (c) 2026, OmmNoMi Automation LLP and contributors
 # For license information, please see license.txt
 
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -73,6 +74,38 @@ class TestParkedAndOverlap(FrappeTestCase):
 
 	def _past_day(self, days=1):
 		return (now_datetime() - timedelta(days=days)).strftime("%Y-%m-%d")
+
+	def test_actions_refuse_a_plain_link(self):
+		"""Every action that changes something accepts POST only."""
+		from frappe import allowed_http_methods_for_whitelisted_func as allowed
+
+		readers = {"get_parked_sessions"}
+		here = {fn for fn in allowed if fn.__module__ == parked_sessions.__name__}
+		self.assertTrue(here)
+		for fn in here:
+			if fn.__name__ not in readers:
+				self.assertEqual(allowed[fn], ["POST"], fn.__name__)
+
+	def test_only_a_session_that_is_running_can_be_parked(self):
+		now = int(time.time() * 1000)
+		day = 24 * 60 * 60 * 1000
+		for start in (None, "", "soon", 0, -1, now - 32 * day, now + 2 * day):
+			with self.assertRaises(frappe.ValidationError, msg=start):
+				parked_sessions.park_current_session({"start_time_ms": start, "notes": "x"})
+		for not_a_session in ("[1, 2]", "{", '"x"', "7"):
+			with self.assertRaises(frappe.ValidationError, msg=not_a_session):
+				parked_sessions.park_current_session(not_a_session)
+		self.assertEqual(parked_sessions.get_parked_sessions(), [])
+		# A computer whose clock runs a few hours ahead can still park
+		item = parked_sessions.park_current_session({"start_time_ms": now + 3 * 60 * 60 * 1000, "notes": "x"})
+		self.assertTrue(item)
+		self.assertEqual(len(parked_sessions.get_parked_sessions()), 1)
+
+	def test_parking_more_than_can_be_kept_is_refused(self):
+		now = int(time.time() * 1000)
+		with self.assertRaises(frappe.ValidationError):
+			parked_sessions.park_current_session({"start_time_ms": now - 60_000, "notes": "word " * 13_000})
+		self.assertEqual(parked_sessions.get_parked_sessions(), [])
 
 	def test_overlap_blocked_and_touching_allowed(self):
 		day = self._past_day(1)

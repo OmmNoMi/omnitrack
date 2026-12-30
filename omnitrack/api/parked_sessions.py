@@ -21,6 +21,11 @@ from omnitrack.utils.session_lines import compose_wrap_note
 
 PARKED_DEFAULT_KEY = "omnitrack_parked_sessions"
 PARKED_LOCK_PREFIX = "omnitrack:parked_lock:"
+# A forgotten stopwatch is asked about after a day, and can still be parked for a month
+DAY_MS = 24 * 60 * 60 * 1000
+MAX_RUNNING_MS = 31 * DAY_MS
+# A default is a TEXT column, 65,535 bytes: past that nothing more can be kept
+MAX_PARKED_BYTES = 60_000
 
 
 def _parked_lock(user):
@@ -39,9 +44,9 @@ def _parse_session_payload(current_session):
 	if isinstance(current_session, str):
 		try:
 			current_session = json.loads(current_session)
-		except Exception:
+		except ValueError:
 			current_session = {}
-	return dict(current_session or {})
+	return dict(current_session) if isinstance(current_session, dict) else {}
 
 
 def _site_tz():
@@ -59,9 +64,13 @@ def _build_parked_item(cur, now_dt):
 	tz = _site_tz()
 	now_ms = _now_ms(now_dt)
 	try:
-		start_ms = int(cur.get("start_time_ms") or now_ms)
-	except (TypeError, ValueError):
-		start_ms = now_ms
+		start_ms = int(cur.get("start_time_ms") or 0)
+	except (TypeError, ValueError, OverflowError):
+		start_ms = 0
+	# The browser sends this. A time no session can have started at would be parked as years of work
+	if not now_ms - MAX_RUNNING_MS <= start_ms <= now_ms + DAY_MS:
+		frappe.throw(_("There is no running session to park."))
+	start_ms = min(start_ms, now_ms)  # a browser clock that runs ahead
 	elapsed_secs = max(0, int((now_ms - start_ms) / 1000))
 	started_dt = datetime.fromtimestamp(start_ms / 1000.0, tz=tz).replace(tzinfo=None)
 	return {
@@ -120,7 +129,10 @@ def _load_parked(user, for_update=False):
 def _save_parked(user, items):
 	"""Kept in the database, as the running session is (sync_active_session): worked time that has
 	not been logged yet must outlive a cache flush and never expire on its own."""
-	frappe.db.set_default(PARKED_DEFAULT_KEY, json.dumps(items), parent=user)
+	value = json.dumps(items)
+	if len(value.encode()) > MAX_PARKED_BYTES:
+		frappe.throw(_("Too much is parked already. Close or discard a parked session first."))
+	frappe.db.set_default(PARKED_DEFAULT_KEY, value, parent=user)
 	frappe.db.commit()
 
 
@@ -158,7 +170,7 @@ def get_parked_sessions():
 	return _load_parked(user)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def park_current_session(current_session=None):
 	"""Parks the currently running session and stops the active clock
 	without auto-starting a new session."""
@@ -179,7 +191,7 @@ def park_current_session(current_session=None):
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def park_and_start_session(
 	current_session=None,
 	new_title="Urgent Task",
@@ -215,7 +227,7 @@ def park_and_start_session(
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def resume_parked_session(park_id, current_session=None):
 	"""Resumes a parked session as the active session.
 	If another session is currently running, parks it first so nothing is lost."""
@@ -264,7 +276,7 @@ def resume_parked_session(park_id, current_session=None):
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def close_parked_session(park_id, session_date=None, from_time=None, to_time=None, notes=None, project=None, task_nature=None):
 	"""Finalizes and logs a parked session into a Planned Work Block.
 	Enforces temporal governance, project/block ownership, and
@@ -349,7 +361,7 @@ def close_parked_session(park_id, session_date=None, from_time=None, to_time=Non
 		}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def discard_parked_session(park_id):
 	user = _require_team_user()
 	with _parked_lock(user):
