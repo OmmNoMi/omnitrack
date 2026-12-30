@@ -129,20 +129,22 @@ if (q.virtualRoom.value.active_huddle) problems.push(`${file}: a live ending end
 
 // Another tab of mine: one that only closed leaves this one in the room, one that left takes it along
 for (const stillIn of [true, false]) {
-  globalThis.fetch = async () => ({ json: async () => ({ message: { is_in_room: stillIn } }) });
+  let participants = [{ user: "me@x" }];
+  globalThis.fetch = async () => ({ json: async () => ({ message: { is_in_room: participants.length > 0 || stillIn, participants } }) });
   q.applyVirtualRoomPayload({ is_in_room: true });
   posted.length = 0;
-  await live.omnitrack_virtual_room_update({ participants: [{ user: "me@x" }] });
+  await live.omnitrack_virtual_room_update({});
   if (posted.length) problems.push(`${file}: someone still on the list has nothing to put right`);
-  await live.omnitrack_virtual_room_update({ participants: [] });
+  participants = [];
+  await live.omnitrack_virtual_room_update({});
   if (posted.length !== (stillIn ? 1 : 0) || q.virtualRoom.value.is_in_room !== stillIn) {
     problems.push(`${file}: a second tab follows a Leave, and stays when the other only closed`);
   }
 }
 
-globalThis.fetch = async () => ({ json: async () => ({ message: { is_in_room: true } }) });
+globalThis.fetch = async () => ({ json: async () => ({ message: { is_in_room: true, participants: [{ user: "me@x" }] } }) });
 q.applyVirtualRoomPayload({ is_in_room: false });
-await live.omnitrack_virtual_room_update({ participants: [{ user: "me@x" }] });
+await live.omnitrack_virtual_room_update({});
 if (!q.virtualRoom.value.is_in_room) problems.push(`${file}: a second tab follows a Join`);
 
 if (problems.length) {

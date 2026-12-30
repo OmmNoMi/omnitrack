@@ -1465,6 +1465,10 @@ runMutationTest('The list search helper focuses nothing', SRC('src/utils/popover
   (code) => code.replace('if (box) box.focus();', 'if (box) return;'), FF, 'focusListSearch focuses the search box');
 runMutationTest('A dialog opens its date picker on open again', SRC('src/components/common/FDialog.vue'),
   (code) => code.replace(' && !opensOnFocus(el))', ')'), FF, 'skips a field that opens a popup');
+runMutationTest('A long form scrolls its own buttons out of sight again', SRC('src/components/common/FDialog.vue'),
+  (code) => code.replace('class="sticky z-10 ', 'class="'), FF, 'stay in sight while a long form scrolls');
+runMutationTest('The pinned buttons cover the focused field', SRC('src/components/common/FDialog.vue'),
+  (code) => code.replace(' scroll-pb-20', ''), FF, 'never cover the focused field');
 runMutationTest('The Due picker loses its name', SRC('src/components/dialogs/TaskFormDialog.vue'),
   (code) => code.replace("{ 'aria-label': 'Due', 'aria-haspopup': 'dialog' }", "{ 'aria-haspopup': 'dialog' }"), FF, 'has no aria-label');
 runMutationTest('The day field\'s name goes back on the DatePicker, which drops it', SRC('src/components/common/DayTimeFields.vue'),
@@ -1856,9 +1860,11 @@ runMutationTest('A reload stays out of the room for a minute', ROOMJS,
 runMutationTest('The end of any huddle ends mine', ROOMJS,
   (code) => code.replace('active_huddle: withoutHuddle("active_huddle", huddle)', 'active_huddle: null'), HDC, 'must not end another');
 runMutationTest('A second tab puts someone back who left', ROOMJS,
-  (code) => code.replace('if (!listed && virtualRoom.value.is_in_room) beat();', 'if (!listed) beat();'), HDC, 'a second tab follows a Leave');
+  (code) => code.replace('if (is_in_room && !participants.some(', 'if (!participants.some('), HDC, 'a second tab follows a Leave');
 runMutationTest('A second tab misses a Join in the first', ROOMJS,
-  (code) => code.replace('if (listed === virtualRoom.value.is_in_room) return;', 'if (listed || !virtualRoom.value.is_in_room) return;'), HDC, 'a second tab follows a Join');
+  (code) => code.replace(/(omnitrack_virtual_room_update", async[^\n]*\n)\s*await refreshVirtualRoom\(\);/, '$1'), HDC, 'a second tab follows a Join');
+runMutationTest('Every change in the room makes each page answer', ROOMJS,
+  (code) => code.replace('if (is_in_room && !participants.some((p) => p.user === currentUser?.value)) beat();', 'if (is_in_room) beat();'), HDC, 'has nothing to put right');
 runMutationTest('Cancel presets a reason again', SRC('src/stores/workBlockStore.js'),
   (code) => code.replace("cancelForm.value = { reason: '', notes: '' };", "cancelForm.value = { reason: 'Internal Priority Shift', notes: '' };"), DR, 'starts with no reason');
 runMutationTest('Cancel offers a reason the server refuses', SRC('src/stores/workBlockStore.js'),

@@ -7,7 +7,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime, nowdate
-from omnitrack.api import meet, virtual_room
+from omnitrack.api import meet, meet_attendance, virtual_room
 from omnitrack.api.workstation import get_workstation_data
 
 
@@ -103,7 +103,7 @@ class TestMeet(FrappeTestCase):
 	def _make_project(self, suffix, customer=None):
 		company = frappe.db.get_value("Company", {}, "name")
 		if not company:
-			comp = frappe.get_doc({"doctype": "Company", "company_name": f"MeetTestCo-{suffix}", "abbr": f"MT{suffix[:3].upper()}", "default_currency": "INR"}).insert(ignore_permissions=True)
+			comp = frappe.get_doc({"doctype": "Company", "company_name": f"MeetTestCo-{suffix}", "abbr": f"MT{suffix[:3].upper()}", "default_currency": "INR", "country": "India"}).insert(ignore_permissions=True)
 			company = comp.name
 			self.created_companies.append(company)
 		prj = frappe.get_doc({
@@ -659,3 +659,14 @@ class TestMeet(FrappeTestCase):
 		self.created_blocks.extend(res["blocks"])
 		block = frappe.get_doc("Planned Work Block", res["blocks"][0])
 		self.assertEqual((str(block.start_time), block.meet_timezone), ("10:00:00", "America/New_York"))
+		# A block with no zone of its own uses the site's, so the field names no country
+		self.assertFalse(frappe.get_meta("Planned Work Block").get_field("meet_timezone").default)
+
+	def test_only_the_link_preview_answers_a_get(self):
+		# Changes the setting, so POST only
+		allowed = frappe.allowed_http_methods_for_whitelisted_func
+		here = [fn for fn in allowed if fn.__module__ in (meet.__name__, meet_attendance.__name__)]
+		self.assertGreaterEqual(len(here), 8)
+		for fn in here:
+			if fn.__name__ != "preview_meet_link":
+				self.assertEqual(allowed[fn], ["POST"], fn.__name__)

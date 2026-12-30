@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **The room's live event no longer lists who is in it.** It went to every desk user, project clients included. Each open page now asks the server, which answers only those who may see the room.
+- **A block you planned yourself and called "Huddle: ..." is not cancelled** by the clean-up of unused huddles. Only blocks a huddle made are.
+- **Room and huddle actions** accept POST only.
+- **A dialog's buttons stay in sight.** On a laptop screen the Meet form ended above "Schedule Meet", with nothing to show there was more below. In every dialog the buttons now stay at the bottom while the form scrolls.
+- **A Meet no longer assumes India time.** The time zone field was filled with `Asia/Kolkata` on every site, so elsewhere a block without its own zone showed the wrong hour when edited. It now uses the site's time zone.
+- **Meet actions** (schedule, answer, personal link, copying time to others) accept POST only.
 - **A Meet that was cancelled, or that you were taken out of, can no longer be accepted** from a page opened before.
 - **The Start and End time boxes have a name** for screen readers, in every dialog that asks for a time.
 - **Huddles stay alive and say what happened**: every poll restarted the heartbeat, so people dropped out of a huddle they were still in. The tab gets its own title back afterwards, and whoever invited hears when the invite is declined or runs out. A huddle past midnight is kept on both days.

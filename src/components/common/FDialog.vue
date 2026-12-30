@@ -1,7 +1,7 @@
 <template>
   <Dialog v-model="open" :options="{ size: dialogSize }" :disable-outside-click-to-close="!dismissible">
     <template #body>
-      <div ref="panel" class="max-h-[85vh] overflow-y-auto bg-surface-modal p-5 sm:p-6 space-y-4" :aria-label="title || ariaLabel || undefined" @keydown.esc="keepEscape" @focus.capture="noteFocus" @pointerdown="noteFocus">
+      <div ref="panel" class="max-h-[85vh] overflow-y-auto scroll-pb-20 bg-surface-modal p-5 sm:p-6 space-y-4" :aria-label="title || ariaLabel || undefined" @keydown.esc="keepEscape" @focus.capture="noteFocus" @pointerdown="noteFocus">
         <div v-if="title || $slots.header || $slots['header-icon']" class="flex items-start justify-between gap-3">
           <slot name="header">
             <div class="flex items-center gap-3 min-w-0">
@@ -19,7 +19,8 @@
 
         <slot />
 
-        <div v-if="$slots.actions || $slots.footer" class="pt-2">
+        <!-- Stays in sight while a long form scrolls under it -->
+        <div v-if="$slots.actions || $slots.footer" class="sticky z-10 -bottom-5 sm:-bottom-6 -mx-5 sm:-mx-6 -mb-5 sm:-mb-6 px-5 sm:px-6 pt-3 pb-5 sm:pb-6 bg-surface-modal">
           <slot name="actions"><slot name="footer" /></slot>
         </div>
       </div>

@@ -175,15 +175,12 @@ export function useWorkstationVirtualRoom(w) {
   const bindVirtualRoomLive = (live) => {
     // Events sent while the socket was down are gone, so ask once it is up (again)
     live.on("connect", () => refreshVirtualRoom());
-    live.on("omnitrack_virtual_room_update", async (data) => {
-      if (!Array.isArray(data?.participants)) return;
-      virtualRoom.value = { ...virtualRoom.value, participants: data.participants };
-      // The list and this tab disagree on whether I am in: another tab of mine joined, left or closed.
-      // The server knows which. After a close this tab still counts, so it puts me back.
-      const listed = data.participants.some((p) => p.user === currentUser?.value);
-      if (listed === virtualRoom.value.is_in_room) return;
+    // The event names nobody, since clients on the desk hear it too: the page asks who is in now
+    live.on("omnitrack_virtual_room_update", async () => {
       await refreshVirtualRoom();
-      if (!listed && virtualRoom.value.is_in_room) beat();
+      const { participants = [], is_in_room } = virtualRoom.value;
+      // Another tab of mine closed: this one still counts, so it puts me back on the list
+      if (is_in_room && !participants.some((p) => p.user === currentUser?.value)) beat();
     });
     live.on("omnitrack_huddle_invite", (huddle) => {
       virtualRoom.value = { ...virtualRoom.value, pending_invite: huddle };

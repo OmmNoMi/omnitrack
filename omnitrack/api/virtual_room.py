@@ -70,12 +70,10 @@ def _load_participants():
 	return {uid: info for uid, info in _load_presence().items() if not info.get("tab_closed")}
 
 
-def _broadcast_room_update(participants):
+def _broadcast_room_update():
+	"""Tells open pages to ask again. It reaches every desk user, clients too, so it carries no names."""
 	try:
-		frappe.publish_realtime(
-			"omnitrack_virtual_room_update",
-			{"participants": list(participants.values())},
-		)
+		frappe.publish_realtime("omnitrack_virtual_room_update", {})
 	except Exception:
 		pass
 
@@ -232,7 +230,7 @@ def get_virtual_room_status():
 	return get_virtual_room_payload(user)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_virtual_room_settings(room_name=None, room_url=None):
 	if not _can_edit_room(frappe.session.user):
 		frappe.throw(_("Only OmniTrack Managers or Admins can update the room link."), frappe.PermissionError)
@@ -246,7 +244,7 @@ def update_virtual_room_settings(room_name=None, room_url=None):
 	return get_virtual_room_payload(frappe.session.user)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def join_virtual_room():
 	user = frappe.session.user
 	if user == "Guest" or is_project_client(user):
@@ -264,12 +262,11 @@ def join_virtual_room():
 	profile = _user_profile(user)
 	entry = {**profile, "joined_at": joined_at, "last_seen": now_iso}
 	frappe.cache().hset(PRESENCE_HASH_KEY, user, json.dumps(entry))
-	participants = _load_participants()
-	_broadcast_room_update(participants)
+	_broadcast_room_update()
 	return get_virtual_room_payload(user)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def leave_virtual_room(tab_closed=0):
 	"""Leave the room. A closing tab only steps out: a reload looks the same to the browser, and the
 	person may have another tab open. The next heartbeat brings them back, or the entry runs out."""
@@ -283,12 +280,11 @@ def leave_virtual_room(tab_closed=0):
 			frappe.cache().hset(PRESENCE_HASH_KEY, user, json.dumps({**entry, "last_seen": now_iso, "tab_closed": 1}))
 	else:
 		frappe.cache().hdel(PRESENCE_HASH_KEY, user)
-	participants = _load_participants()
-	_broadcast_room_update(participants)
+	_broadcast_room_update()
 	return get_virtual_room_payload(user)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def heartbeat_virtual_room():
 	user = frappe.session.user
 	if user == "Guest" or is_project_client(user):
@@ -310,11 +306,11 @@ def heartbeat_virtual_room():
 	frappe.cache().hset(PRESENCE_HASH_KEY, user, json.dumps(entry))
 	participants = _load_participants()
 	if not was_shown:
-		_broadcast_room_update(participants)
+		_broadcast_room_update()
 	return {"ok": True, "count": len(participants)}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, topic="", project=None, task=None, meet_url=None):
 	initiator = frappe.session.user
 	if initiator == "Guest" or is_project_client(initiator):
@@ -427,7 +423,7 @@ def _create_huddle_block(owner, partner, duration_mins, topic, start_dt, end_dt,
 	return block
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def respond_huddle_invite(huddle_id, accept=True):
 	user = frappe.session.user
 	with _huddle_lock(huddle_id):
@@ -524,7 +520,7 @@ def _huddle_blocks(huddle):
 	return [frappe.get_doc("Planned Work Block", n) for n in names if n and frappe.db.exists("Planned Work Block", n)]
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def extend_huddle(huddle_id, extra_mins=10):
 	user = frappe.session.user
 	with _huddle_lock(huddle_id):
@@ -560,7 +556,7 @@ def extend_huddle(huddle_id, extra_mins=10):
 		return huddle
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def end_huddle(huddle_id, save_timesheet=True):
 	user = frappe.session.user
 	with _huddle_lock(huddle_id):
@@ -639,7 +635,13 @@ def close_expired_huddle_blocks(now_dt=None):
 	now_dt = now_dt or now_datetime()
 	open_blocks = frappe.get_all(
 		"Planned Work Block",
-		filters={"status": ["in", ["In Progress", "Planned"]], "work_item_label": ["like", "Huddle:%"]},
+		filters={
+			"status": ["in", ["In Progress", "Planned"]],
+			"work_item_label": ["like", "Huddle:%"],
+			# What _create_huddle_block writes: a block someone planned and named "Huddle: ..." is theirs
+			"unplanned": 1,
+			"deliverable_notes": ["like", "Timed Huddle (%"],
+		},
 		fields=["name", "work_date", "start_time", "end_time", "actual_hours", "meet_attendance"],
 		limit=200,
 	)

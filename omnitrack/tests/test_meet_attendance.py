@@ -7,10 +7,11 @@ minutes are never recorded twice, whichever way they arrive."""
 import time
 from datetime import datetime, timedelta
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import flt, now_datetime
+from frappe.utils import flt, get_system_timezone, now_datetime
 from omnitrack import importer
 from omnitrack.api import analytics, attendance, meet, meet_attendance, planner, stopwatch, timesheet, virtual_room, workstation
 from omnitrack.api.timesheet import append_session_rows
@@ -104,7 +105,7 @@ class TestMeetAttendance(FrappeTestCase):
 
 	def _timer(self, user, started):
 		"""A stopwatch of theirs, running since `started`."""
-		ms = started.timestamp() * 1000 if started else 0
+		ms = started.replace(tzinfo=ZoneInfo(get_system_timezone())).timestamp() * 1000 if started else 0
 		return patch.object(meet_attendance, "read_active_session", side_effect=lambda u: {"startTime": ms} if u == user and ms else None)
 
 	def _rows(self, user):

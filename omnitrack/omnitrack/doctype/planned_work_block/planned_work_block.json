@@ -335,8 +335,7 @@
     {
       "fieldname": "meet_timezone",
       "fieldtype": "Data",
-      "label": "Meet Timezone",
-      "default": "Asia/Kolkata"
+      "label": "Meet Timezone"
     },
     {
       "fieldname": "meet_recurrence",
@@ -432,5 +431,5 @@
     }
   ],
   "icon": "calendar",
-  "modified": "2026-12-09 02:21:00.000000"
+  "modified": "2026-12-30 22:40:00.000000"
 }

@@ -198,7 +198,7 @@ def preview_meet_link(project=None, custom_url=None, custom_dial_in=None):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def save_personal_meet_url(join_url="", dial_in=""):
 	user = _require_team_user()
 	clean_url = clean_link(join_url)
@@ -424,7 +424,7 @@ def _set_meet_people(doc, blocks, replies, guests):
 		})
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def schedule_meet(
 	title="",
 	work_date=None,
@@ -724,7 +724,7 @@ def _tell_about_change(person, kind, host, slot, more_dates):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 @retry_on_clash
 def rsvp_meet(block_name, status="Accepted", cancel_reason=None):
 	user = _require_team_user()
@@ -847,7 +847,7 @@ def cancel_meet(block_name, following=False):
 	return {"ok": True, "cancelled_dates": len(dates), "notified": sorted(first_by_user)}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cross_file_meet_session(block_name, from_time, to_time, notes, target_users=None):
 	"""One write-up, multiple timesheets: copies the Meet write-up & session onto
 	other participants' linked blocks at approval_status='Pending Approval'.
