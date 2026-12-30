@@ -26,7 +26,7 @@
       </div>
     </div>
 
-    <!-- Header Controls: Virtual Room, Stopwatch & Menu (Pure Frappe UI) -->
+    <!-- Header Controls: team room, Stopwatch & Menu (Pure Frappe UI) -->
     <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <!-- Virtual Co-Working Room / Active Huddle pill: compact icon+count on mobile, Room/Huddle on desktop -->
       <Button
@@ -110,13 +110,13 @@ export default {
     hasProjects: { type: Boolean, default: false },
     virtualRoomCount: { type: Number, default: 0 },
     virtualRoomInRoom: { type: Boolean, default: false },
-    virtualRoomName: { type: String, default: "Virtual Room" },
+    virtualRoomName: { type: String, default: "Co-Work Room" },
     activeHuddleCountdown: { type: String, default: "" }
   },
   emits: ["go-dashboard", "toggle-focus", "open-raven", "enable-notifications", "navigate", "open-virtual-room"],
   computed: {
     virtualRoomLabel() {
-      return this.virtualRoomCount > 0 ? `Virtual Room (${this.virtualRoomCount} active)` : "Virtual Room";
+      return this.virtualRoomCount > 0 ? `${this.virtualRoomName} (${this.virtualRoomCount} active)` : this.virtualRoomName;
     },
     virtualRoomTooltip() {
       return this.virtualRoomCount > 0

@@ -64,6 +64,33 @@ r.applyVirtualRoomPayload({ active_huddle: running });
 await r.extendHuddle(10);
 if (toasts.length !== 1 || r.virtualRoomError.value) problems.push(`${file}: with the dialog closed a refusal is a toast`);
 
+// Every poll applies a payload. Restarting the timers each time put the next heartbeat off for
+// ever, so people dropped out of the room while still in it.
+const realInterval = globalThis.setInterval;
+const started = [];
+globalThis.setInterval = (fn, ms) => { started.push(ms); return started.length; };
+let said = [];
+const p = { postJSON: async () => ({ huddle_id: "h2", status: "pending" }), showToast: (m) => { said.push(m); }, fetchWorkstationData: async () => {} };
+console.warn = () => {};
+useWorkstationVirtualRoom(p);
+console.warn = warn;
+document.title = "Workstation";
+for (let i = 0; i < 3; i++) p.applyVirtualRoomPayload({ is_in_room: true, active_huddle: running });
+if (started.filter((ms) => ms === 60000).length !== 1) problems.push(`${file}: a poll must not restart the heartbeat`);
+if (started.filter((ms) => ms === 1000).length !== 1) problems.push(`${file}: a poll must not restart the countdown`);
+if (document.title === "Workstation") problems.push(`${file}: a running huddle shows in the tab title`);
+p.applyVirtualRoomPayload({ active_huddle: null });
+if (document.title !== "Workstation") problems.push(`${file}: the tab gets its own title back after a huddle`);
+globalThis.setInterval = realInterval;
+
+// The person who invited hears what became of it, without live events
+p.pendingSentHuddle.value = { huddle_id: "h2", declined_names: [] };
+p.applyVirtualRoomPayload({ sent_invite: { huddle_id: "h2", status: "declined", declined_names: ["Asha"] } });
+if (said.pop() !== "Asha declined the huddle" || p.pendingSentHuddle.value) problems.push(`${file}: a declined invite must be said`);
+p.pendingSentHuddle.value = { huddle_id: "h2" };
+p.applyVirtualRoomPayload({ sent_invite: null });
+if (said.pop() !== "Nobody answered, so the invite has ended" || p.pendingSentHuddle.value) problems.push(`${file}: an invite that ran out must be said`);
+
 if (problems.length) {
   console.error("Huddle countdown:\n" + problems.map((p) => `  - ${p}`).join("\n"));
   process.exit(1);

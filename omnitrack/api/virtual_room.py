@@ -4,6 +4,7 @@
 import json
 import uuid
 from datetime import datetime, timedelta
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -16,8 +17,9 @@ PRESENCE_HASH_KEY = "omnitrack:virtual_room:participants_hash"
 HUDDLE_KEY_PREFIX = "omnitrack:huddle:"
 USER_HUDDLE_PREFIX = "omnitrack:huddle_user:"
 INVITE_KEY_PREFIX = "omnitrack:huddle_invite:"
+SENT_KEY_PREFIX = "omnitrack:huddle_sent:"
 HUDDLE_LOCK_PREFIX = "omnitrack:huddle_lock:"
-PRESENCE_TTL_SECONDS = 600  # 10 minutes without heartbeat expires presence
+PRESENCE_TTL_SECONDS = 180  # three missed heartbeats: the tab was closed
 HUDDLE_TTL_SECONDS = 14400  # 4 hours max active huddle TTL
 INVITE_TTL_SECONDS = 120    # 2 minutes invite window
 ADMIN_ROLES = ("System Manager", "OmniTrack Admin", "OmniTrack Manager")
@@ -96,6 +98,17 @@ def _get_huddle(huddle_id):
 		return None
 
 
+def _clean_link(url):
+	"""A link people will be sent to: a web address with a host, or nothing."""
+	clean = (url or "").strip()
+	if not clean:
+		return ""
+	parsed = urlparse(clean)
+	if parsed.scheme not in ("https", "http") or not parsed.netloc:
+		frappe.throw(_("The link must be a full web address, such as https://meet.google.com/abc-defg-hij."))
+	return clean
+
+
 def _site_epoch_ms(site_dt):
 	"""A site-time moment as epoch milliseconds, so a browser in any timezone counts to the same end."""
 	return int(get_datetime(site_dt).replace(tzinfo=ZoneInfo(get_system_timezone())).timestamp() * 1000)
@@ -127,6 +140,14 @@ def _get_pending_invite_for_user(user):
 	return huddle
 
 
+def _get_sent_invite_for_user(user):
+	"""The invite this person sent, until someone accepts it, everyone declines or it runs out."""
+	huddle = _get_huddle(_decode(frappe.cache().get_value(f"{SENT_KEY_PREFIX}{user}")))
+	if not huddle or huddle.get("status") not in ("pending", "declined"):
+		return None
+	return huddle
+
+
 def get_virtual_room_payload(user=None):
 	user = user or frappe.session.user
 	if user == "Guest" or is_project_client(user):
@@ -141,6 +162,7 @@ def get_virtual_room_payload(user=None):
 		"is_in_room": user in participants,
 		"active_huddle": _get_active_huddle_for_user(user),
 		"pending_invite": _get_pending_invite_for_user(user),
+		"sent_invite": _get_sent_invite_for_user(user),
 	}
 
 
@@ -155,11 +177,9 @@ def get_virtual_room_status():
 @frappe.whitelist()
 def update_virtual_room_settings(room_name=None, room_url=None):
 	if not _can_edit_room(frappe.session.user):
-		frappe.throw(_("Only OmniTrack Managers or Admins can update the Virtual Room link."), frappe.PermissionError)
+		frappe.throw(_("Only OmniTrack Managers or Admins can update the room link."), frappe.PermissionError)
 
-	clean_url = (room_url or "").strip()
-	if clean_url and not (clean_url.startswith("https://") or clean_url.startswith("http://")):
-		frappe.throw(_("Google Meet URL must start with https:// or http://"))
+	clean_url = _clean_link(room_url)
 
 	clean_name = (room_name or "").strip() or DEFAULT_ROOM_NAME
 	frappe.db.set_single_value("OmniTrack Settings", "virtual_room_name", clean_name)
@@ -247,8 +267,11 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	if not targets:
 		frappe.throw(_("Select at least one teammate to invite."))
 	for u in targets:
-		if not frappe.db.exists("User", u):
+		found = frappe.db.get_value("User", u, ["enabled", "user_type"], as_dict=True)
+		if not found:
 			frappe.throw(_("Selected teammate {0} does not exist.").format(u))
+		if not found.enabled or found.user_type != "System User" or is_project_client(u):
+			frappe.throw(_("{0} is not an active teammate, so they cannot be invited.").format(u))
 		if not can_access_user_data(u, initiator):
 			frappe.throw(_("Not authorized to invite {0}.").format(u), frappe.PermissionError)
 
@@ -271,9 +294,7 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 	target_profiles = [_user_profile(u) for u in targets]
 
 	settings_url = frappe.db.get_single_value("OmniTrack Settings", "virtual_room_url") or ""
-	resolved_meet_url = (meet_url or "").strip() or settings_url
-	if resolved_meet_url and not (resolved_meet_url.startswith("https://") or resolved_meet_url.startswith("http://")):
-		frappe.throw(_("Meet URL must start with https:// or http://"))
+	resolved_meet_url = _clean_link(meet_url) or settings_url
 
 	huddle = {
 		"huddle_id": huddle_id,
@@ -284,6 +305,8 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 		"target_users": targets,
 		"target_names": [p["full_name"] for p in target_profiles],
 		"accepted_users": [],
+		"declined_users": [],
+		"declined_names": [],
 		"participant_blocks": {},
 		"duration_mins": mins,
 		"topic": (topic or "").strip() or "Quick Huddle",
@@ -294,6 +317,7 @@ def send_huddle_invite(target_user=None, target_users=None, duration_mins=15, to
 		"created_at": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
 	}
 	_save_huddle(huddle)
+	frappe.cache().set_value(f"{SENT_KEY_PREFIX}{initiator}", huddle_id, expires_in_sec=INVITE_TTL_SECONDS)
 	for u in targets:
 		frappe.cache().set_value(
 			f"{INVITE_KEY_PREFIX}{u}", huddle_id, expires_in_sec=INVITE_TTL_SECONDS
@@ -352,8 +376,11 @@ def respond_huddle_invite(huddle_id, accept=True):
 
 		if not accepted:
 			targets = huddle.get("target_users") or [huddle.get("target_user")]
-			if len(targets) <= 1 and huddle.get("status") == "pending":
-				huddle["status"] = "declined"
+			if huddle.get("status") == "pending":
+				huddle["declined_users"] = [*(huddle.get("declined_users") or []), user]
+				huddle["declined_names"] = [*(huddle.get("declined_names") or []), _user_profile(user)["full_name"]]
+				if set(targets) <= set(huddle["declined_users"]):
+					huddle["status"] = "declined"
 				_save_huddle(huddle)
 				try:
 					frappe.publish_realtime("omnitrack_huddle_declined", huddle, user=huddle["initiator"])
@@ -362,7 +389,11 @@ def respond_huddle_invite(huddle_id, accept=True):
 			return huddle
 
 		now_dt = now_datetime()
-		end_dt = now_dt + timedelta(minutes=int(huddle["duration_mins"]))
+		if huddle.get("status") == "active":
+			# Someone who comes in late shares the end everyone else sees
+			end_dt = max(get_datetime(huddle["ends_at"]), now_dt + timedelta(minutes=1))
+		else:
+			end_dt = now_dt + timedelta(minutes=int(huddle["duration_mins"]))
 		blocks = dict(huddle.get("participant_blocks") or {})
 		accepted_users = list(dict.fromkeys(huddle.get("accepted_users") or []))
 
@@ -393,6 +424,9 @@ def respond_huddle_invite(huddle_id, accept=True):
 		if user not in accepted_users:
 			accepted_users.append(user)
 
+		# Each person's time counts from when they came in
+		huddle["joined_at"] = {huddle["initiator"]: huddle["started_at"], **(huddle.get("joined_at") or {})}
+		huddle["joined_at"].setdefault(user, now_dt.strftime("%Y-%m-%d %H:%M:%S"))
 		huddle["participant_blocks"] = blocks
 		huddle["accepted_users"] = accepted_users
 		_save_huddle(huddle)
@@ -407,6 +441,15 @@ def respond_huddle_invite(huddle_id, accept=True):
 				pass
 
 		return huddle
+
+
+def _logged_span(from_dt, to_dt):
+	"""At least a minute, and never reaching back past midnight to get it."""
+	if (to_dt - from_dt).total_seconds() < 60:
+		from_dt = max(to_dt - timedelta(minutes=1), to_dt.replace(hour=0, minute=0, second=0, microsecond=0))
+		if to_dt <= from_dt:
+			to_dt = from_dt + timedelta(minutes=1)
+	return from_dt, to_dt, round((to_dt - from_dt).total_seconds() / 3600.0, 2) or 0.02
 
 
 def _huddle_blocks(huddle):
@@ -462,24 +505,16 @@ def end_huddle(huddle_id, save_timesheet=True):
 			return {"ok": True, "already_closed": True}
 
 		now_dt = now_datetime()
-		started_dt = get_datetime(huddle.get("started_at") or now_dt)
-		if (now_dt - started_dt).total_seconds() < 60:
-			day_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-			started_dt = max(now_dt - timedelta(minutes=1), day_start)
-			if now_dt <= started_dt:
-				now_dt = started_dt + timedelta(minutes=1)
-		elapsed_secs = max(60, int((now_dt - started_dt).total_seconds()))
-		actual_hours = round(elapsed_secs / 3600.0, 2)
-		if actual_hours <= 0:
-			actual_hours = 0.02
+		started_dt, _end, actual_hours = _logged_span(get_datetime(huddle.get("started_at") or now_dt), now_dt)
 
 		should_save = str(save_timesheet).lower() in ("1", "true", "yes") if not isinstance(save_timesheet, bool) else save_timesheet
-		session_date = started_dt.strftime("%Y-%m-%d")
 		if should_save:
-			check_timesheet_date_permission(session_date, user=user)
+			check_timesheet_date_permission(started_dt.strftime("%Y-%m-%d"), user=user)
 
 		logged_blocks = []
 		session_marker = f"[huddle:{huddle_id}]"
+		person_of = {name: person for person, name in (huddle.get("participant_blocks") or {}).items()}
+		joined_at = huddle.get("joined_at") or {}
 		for block in _huddle_blocks(huddle):
 			if not should_save:
 				block.status = "Cancelled"
@@ -489,16 +524,19 @@ def end_huddle(huddle_id, save_timesheet=True):
 			if any(session_marker in (getattr(r, "notes", "") or "") for r in (block.sessions or [])):
 				continue
 
-			block.start_time = started_dt.strftime("%H:%M:%S")
-			block.end_time = now_dt.strftime("%H:%M:%S")
-			block.duration_hours = actual_hours
+			own_start, own_end, own_hours = _logged_span(
+				get_datetime(joined_at.get(person_of.get(block.name)) or started_dt), now_dt
+			)
+			block.start_time = own_start.strftime("%H:%M:%S")
+			block.end_time = own_end.strftime("%H:%M:%S")
+			block.duration_hours = own_hours
 			block.status = "Completed"
 			append_session_rows(
 				block,
-				session_date,
-				started_dt.strftime("%H:%M:%S"),
-				now_dt.strftime("%H:%M:%S"),
-				hours=actual_hours,
+				own_start.strftime("%Y-%m-%d"),
+				own_start.strftime("%H:%M:%S"),
+				own_end.strftime("%H:%M:%S"),
+				hours=own_hours,
 				notes=f"Huddle ({huddle.get('topic', 'Team Huddle')}) {session_marker}",
 				logged_via="Stopwatch",
 				task_nature="Work",
