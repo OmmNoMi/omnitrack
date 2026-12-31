@@ -744,7 +744,7 @@ runMutationTest('The live stopwatch keeps light red text on the dark page', path
 runMutationTest('The Overdue chip loses its dark selected colour', DAT,
   (code) => code.replace(`:class="attentionFilter === f.key ? 'dark:!bg-gray-700 dark:!text-white' : ''"`, `:class="attentionFilter === f.key ? 'dark:!bg-gray-600' : ''"`), 'node scripts/test_attention_filter_contrast.cjs', 'Overdue chip is grey');
 const BS = path.resolve(omnitrackDir,'omnitrack/utils/block_slot.py');
-const FACPY = path.resolve(omnitrackDir,'omnitrack/fac.py');
+const ACTIONSPY = path.resolve(omnitrackDir,'omnitrack/agent_actions.py');
 // block_slot.py reads times with frappe.utils, so these run on the bench's own Python
 const BST = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_block_slot`;
 runMutationTest("A block's dated start no longer sets its day", BS,
@@ -755,9 +755,9 @@ runMutationTest('A block runs across two days', BS,
   (code) => code.replace('getdate(add_days(start_day, 1)) and end <= start)', 'getdate(add_days(start_day, 1)))'), BST, 'test_a_block_sits_on_one_day');
 runMutationTest('A block with no length is booked', BS,
   (code) => code.replace('if start == end:', 'if False:'), BST, 'test_no_length_and_no_time_are_refused');
-runMutationTest('Planning drops the date in start_time again', FACPY,
+runMutationTest('Planning drops the date in start_time again', ACTIONSPY,
   (code) => code.replace('target_date = work_date or (days.pop() if days else nowdate())', 'target_date = work_date or nowdate()'), BST, 'test_plan_work_blocks_books_the_resolved_slot');
-runMutationTest("A quick task's block drops the date in block_start", FACPY,
+runMutationTest("A quick task's block drops the date in block_start", ACTIONSPY,
   (code) => code.replace('target_date = work_date or start_day or nowdate()', 'target_date = work_date or nowdate()'), BST, 'test_quick_create_task_checks_the_block_before_the_task');
 const TM = path.resolve(omnitrackDir,'omnitrack/utils/time_math.py');
 const TMT = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_time_math`;
@@ -945,7 +945,7 @@ runMutationTest('A DocType loses an activity option', SRC('omnitrack/omnitrack/d
   (code) => code.replace('"options": "Work\\nBreak\\nAway"', '"options": "Work\\nMeeting\\nBreak\\nAway"'), AK, 'options are not the kinds');
 runMutationTest('quick_timer_punch makes a planned-looking block', SRC('omnitrack/api/stopwatch.py'),
   (code) => code.replace('\t\tblock.unplanned = 1\n', ''), AK, 'quick_timer_punch must mark');
-runMutationTest('fac auto-create forgets the unplanned flag', SRC('omnitrack/fac.py'),
+runMutationTest('An assistant\'s auto-create forgets the unplanned flag', SRC('omnitrack/agent_actions.py'),
   (code) => code.replace('frappe.db.set_value("Planned Work Block", target_block, "unplanned", 1, update_modified=False)', 'pass'), AK, 'auto-create must mark');
 runMutationTest('KPIs read "Unplanned" from the activity again', SRC('src/composables/useDashboardKpis.js'),
   (code) => code.replace('&& !b.unplanned)', "&& !(b.task_nature || '').includes('Unplanned'))"), AK, 'planned hours must exclude');
@@ -1842,66 +1842,67 @@ runMutationTest('The Plan dialog never hears the refusal', SRC('src/components/d
 runMutationTest('A failed drag freezes the page with alert()', SRC('src/composables/useWorkstationPlannerDrag.js'),
   (code) => code.replace("showToast('Not moved. ' + extractErrorMessage(e, 'Try again.'), 'danger');", "alert('Could not reschedule block: ' + (e && e.message || e));"), DR, 'no browser confirm() or alert()');
 
-// The FAC (MCP) tools keep the page's rules (scripts/check_fac_tools.mjs)
-const FT_ = 'node scripts/check_fac_tools.mjs';
-runMutationTest('FAC log invents half an hour again', FACPY,
+// The actions an assistant takes keep the page's rules (scripts/check_agent_actions.mjs)
+const FT_ = 'node scripts/check_agent_actions.mjs';
+const FLOWPY = SRC('omnitrack/flow_tools.py');
+const FLT_ = 'node scripts/check_flow_tools.mjs';
+const FLT = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_flow_tools`;
+runMutationTest('Assistant: log invents half an hour again', ACTIONSPY,
   (code) => code.replace('\tif dur_hours <= 0:\n\t\tfrappe.throw(_("Not logged. Say how long: hours, or from_time and to_time."), frappe.ValidationError)\n', '\tif dur_hours <= 0:\n\t\tdur_hours = 0.5\n'), FT_, 'log_work_session invents no length');
-runMutationTest('FAC log puts a new block at 09:00 again', FACPY,
+runMutationTest('Assistant: log puts a new block at 09:00 again', ACTIONSPY,
   (code) => code.replace('\t\t\tstart_t = _time_str(from_time)\n', '\t\t\tstart_t = _time_str(from_time) if from_time else "09:00:00"\n'), FT_, 'no block is put at 09:00 or 10:00');
-runMutationTest('FAC log guesses a block with no task or project', FACPY,
+runMutationTest('Assistant: log guesses a block with no task or project', ACTIONSPY,
   (code) => code.replace('if match_existing_block and (task or project):', 'if match_existing_block:'), FT_, 'joins a block only by its task or project');
-runMutationTest('FAC log joins a cancelled block', FACPY,
+runMutationTest('Assistant: log joins a cancelled block', ACTIONSPY,
   (code) => code.replace('"status": ["not in", ("Cancelled", "Rescheduled")]', '"status": ["!=", "Rescheduled"]'), FT_, 'never joins a cancelled');
-runMutationTest('FAC log checks the window for the employee, not the asker', FACPY,
+runMutationTest('Assistant: log checks the window for the employee, not the asker', ACTIONSPY,
   (code) => code.replace('check_timesheet_date_permission(target_date, frappe.session.user)', 'check_timesheet_date_permission(target_date, target_user)'), FT_, 'for whoever is asking');
-runMutationTest('FAC quick task books a block with no start', FACPY,
+runMutationTest('Assistant: quick task books a block with no start', ACTIONSPY,
   (code) => code.replace('\t\tif not block_start:\n\t\t\tfrappe.throw(', '\t\tif not block_start:\n\t\t\tblock_start = "10:00:00"\n\t\tif False:\n\t\t\tfrappe.throw('), FT_, 'needs its start');
-runMutationTest('FAC start throws away a running session again', FACPY,
+runMutationTest('Assistant: start throws away a running session again', ACTIONSPY,
   (code) => code.replace('\t\tif running and running.get("status") == "active":\n', '\t\tif False:\n'), FT_, 'start refuses while a session runs');
-runMutationTest('FAC start saves its title twice again', FACPY,
+runMutationTest('Assistant: start saves its title twice again', ACTIONSPY,
   (code) => code.replace('"trackerNotes": title,', '"trackerNotes": raw_notes,'), FT_, 'keeps the title apart');
-runMutationTest('FAC start reads a bad time as now', FACPY,
+runMutationTest('Assistant: start reads a bad time as now', ACTIONSPY,
   (code) => code.replace('\t\t\t\tfrappe.throw(_("Not started. {0} is not a time; send HH:MM:SS.").format(start_time), frappe.ValidationError)\n', '\t\t\t\tstart_ms = None\n'), FT_, 'an unreadable start_time is refused');
-runMutationTest('FAC stop drops the session log again', FACPY,
+runMutationTest('Assistant: stop drops the session log again', ACTIONSPY,
   (code) => code.replace('compose_wrap_note(active.get("trackerNotes"), active.get("sessionNotesList"), notes)', 'notes'), FT_, 'stop saves the title, the log lines');
-runMutationTest('FAC stop saves on today, not the start day', FACPY,
+runMutationTest('Assistant: stop saves on today, not the start day', ACTIONSPY,
   (code) => code.replace('session_date=start_dt.strftime("%Y-%m-%d"),', 'session_date=nowdate(),'), FT_, 'the day the session started');
-runMutationTest('FAC stop moves the time onto a matched block', FACPY,
+runMutationTest('Assistant: stop moves the time onto a matched block', ACTIONSPY,
   (code) => code.replace('\t\t\tmatch_existing_block=False,\n', ''), FT_, 'never moves the time onto another block');
-runMutationTest('FAC switch drops the session log again', FACPY,
+runMutationTest('Assistant: switch drops the session log again', ACTIONSPY,
   (code) => code.replace('compose_wrap_note(active.get("trackerNotes"), active.get("sessionNotesList"), current_session_notes) if running else current_session_notes', 'current_session_notes'), FT_, 'switch saves the title');
-runMutationTest('FAC switch starts nothing in particular', FACPY,
+runMutationTest('Assistant: switch starts nothing in particular', ACTIONSPY,
   (code) => code.replace('\tif not (target_block or target_task):\n\t\tfrappe.throw(', '\tif False:\n\t\tfrappe.throw('), FT_, 'switch needs what comes next');
-runMutationTest('FAC add_note replaces the title again', FACPY,
+runMutationTest('Assistant: add_note replaces the title again', ACTIONSPY,
   (code) => code.replace('\t\tactive["sessionNotesList"] = lines\n', '\t\tactive["sessionNotesList"] = lines\n\t\tactive["trackerNotes"] = new_line\n'), FT_, 'never replaces the title');
-runMutationTest('FAC add_note is held to 3 characters again', FACPY,
+runMutationTest('Assistant: add_note is held to 3 characters again', ACTIONSPY,
   (code) => code.replace('\t\tmin_chars = get_min_log_line_chars()\n', '\t\tmin_chars = 3\n'), FT_, 'Minimum Characters per Log Line');
-runMutationTest('FAC add_note is not stamped newest', FACPY,
+runMutationTest('Assistant: add_note is not stamped newest', ACTIONSPY,
   (code) => code.replace('\t\tactive["linesRev"] = int(datetime.now().timestamp() * 1000)\n', ''), FT_, 'stamped newest');
-runMutationTest('FAC discard says success with nothing running', FACPY,
+runMutationTest('Assistant: discard says success with nothing running', ACTIONSPY,
   (code) => code.replace('frappe.throw(_("Nothing to discard: no session is running."), frappe.ValidationError)', 'return {"status": "success"}'), FT_, 'discard with nothing running');
-runMutationTest('FAC adjust moves sessions to today again', FACPY,
+runMutationTest('Assistant: adjust moves sessions to today again', ACTIONSPY,
   (code) => code.replace('\t\tsession_date=session_date or None,\n', '\t\tsession_date=session_date or nowdate(),\n'), FT_, 'adjust keeps the session');
-runMutationTest('FAC workspace keeps the log rules to itself', FACPY,
+runMutationTest('Assistant: workspace keeps the log rules to itself', ACTIONSPY,
   (code) => code.replace('\t\t"log_rules": get_log_rules(),\n', ''), FT_, 'returns log_rules');
-runMutationTest('FAC log rules leave out the payroll date', FACPY,
+runMutationTest('Assistant: log rules leave out the payroll date', ACTIONSPY,
   (code) => code.replace('"payroll_closed_through":', '"payroll":'), FT_, 'payroll_closed_through');
-runMutationTest('FAC schedule has no cancel', FACPY,
+runMutationTest('Assistant: schedule has no cancel', ACTIONSPY,
   (code) => code.replace('\telif act == "cancel":\n', '\telif act == "cancel_block_unused":\n'), FT_, "omnitrack_schedule cancels");
-runMutationTest('FAC schedule tool hides cancel', FACPY,
-  (code) => code.replace('"approve", "update", "get_block", "cancel"]', '"approve"]'), FT_, 'offers every action');
-runMutationTest('FAC cancel reason is any string again', FACPY,
-  (code) => code.replace('"cancel_reason": {"type": "string", "enum": CANCEL_REASONS, "description": "For \'cancel\': why, the person\'s pick."}', '"cancel_reason": {"type": "string", "description": "For \'cancel\': why."}'), FT_, "cancel_reason is the DocType's options");
-runMutationTest('FAC cancel needs no reason', FACPY,
-  (code) => code.replace('"required": ["block_name", "cancel_reason"]', '"required": ["block_name"]'), FT_, 'needs a block and a reason');
-runMutationTest('FAC update drops the cancel note', FACPY,
+runMutationTest('Assistant: the schedule tool hides cancel', FLOWPY,
+  (code) => code.replace('"approve", "update", "cancel")', '"approve", "update")'), FLT, 'dispatched but on no tool');
+runMutationTest('Assistant: the cancel reason is any string again', FLOWPY,
+  (code) => code.replace('"enum": agent_actions.CANCEL_REASONS, ', ''), FT_, "cancel_reason is the DocType's options");
+runMutationTest('Assistant: update drops the cancel note', ACTIONSPY,
   (code) => code.replace('\t\tcancel_note=cancel_note\n\t)\n\n\ndef cancel_work_block_reasons', '\t)\n\n\ndef cancel_work_block_reasons'), FT_, 'passes the note on');
-runMutationTest('FAC delete stops asking first', FACPY,
-  (code) => code.replace('"Ask the person first, naming the entry (its day, times and notes), and call only after their yes. "', '""'), FT_, 'OmniTrackDeleteWorkSessionTool tells the assistant to ask');
-runMutationTest('FAC tools tell the old two-day rule again', FACPY,
-  (code) => code.replace('"Only to move it to another day (YYYY-MM-DD); omit to keep its day."', '"Work date (YYYY-MM-DD). Regular users can only adjust today and yesterday."'), FT_, 'no outdated rule');
-runMutationTest('The cancel tool is not registered', SRC('omnitrack/hooks.py'),
-  (code) => code.replace('\t"omnitrack.fac.OmniTrackCancelWorkBlockTool",\n', ''), FT_, 'the cancel tool is registered');
+runMutationTest('Assistant: delete stops asking first', FLOWPY,
+  (code) => code.replace(': ask the person first, naming the entry)', ')'), FT_, 'asks first before discard and delete');
+runMutationTest('Assistant: cancel picks its own reason', FLOWPY,
+  (code) => code.replace(', and never pick the reason', ''), FT_, 'asks first before a cancel');
+runMutationTest('Assistant: the tools tell the old two-day rule again', FLOWPY,
+  (code) => code.replace("for 'adjust' only to move it to another day.", "for 'adjust' only today and yesterday."), FT_, 'no outdated rule');
 runMutationTest('A past block is cancelled again', SRC('omnitrack/api/planner.py'),
   (code) => code.replace('\tif block_date < today:\n\t\tfrappe.throw(', '\tif False:\n\t\tfrappe.throw('), FT_, 'a past block is not cancelled');
 runMutationTest('Any cancel reason is taken', SRC('omnitrack/api/planner.py'),
@@ -1910,8 +1911,8 @@ runMutationTest('A recording block is cancelled', SRC('omnitrack/api/planner.py'
   (code) => code.replace('active.get("status") == "active" and active.get("trackerBlockName") == doc.name:', 'False:'), FT_, 'a block a session records on');
 runMutationTest('update_work_block skips the cancel checks', SRC('omnitrack/api/planner.py'),
   (code) => code.replace('\tif status == "Cancelled":\n\t\t_check_cancellable(doc, cancel_reason)\n', ''), FT_, 'checks every cancel');
-runMutationTest('The FAC guide tells the old 3-character rule', SRC('docs/OMNITRACK_FAC_INTEGRATION.md'),
-  (code) => code.replace('at least **Minimum Words per Session** (default 15) words.', 'at least 3 characters.'), FT_, 'the FAC guide');
+runMutationTest('The Flow guide tells the old 3-character rule', SRC('docs/OMNITRACK_FLOW_INTEGRATION.md'),
+  (code) => code.replace('at least 15 words per session', 'at least 3 characters'), FT_, 'OMNITRACK_FLOW_INTEGRATION.md: no outdated rule');
 runMutationTest('JS composeWrapNote keeps a blank line', SRC('src/utils/wrapNote.js'),
   (code) => code.replace(/\.filter\(Boolean\)/, '.filter((x) => x !== undefined)'), FT_, 'as compose_wrap_note does');
 runMutationTest('Python compose_wrap_note keeps a blank line', SRC('omnitrack/utils/session_lines.py'),
@@ -1986,13 +1987,13 @@ runMutationTest('Carrying tasks over lands in the past again', SRC('omnitrack/ap
   (code) => code.replace('\tcheck_plan_date(target_date, start_at, end_at)', '\tpass'), PW, 'reschedule_unfinished_tasks: check_plan_date');
 runMutationTest('Carrying tasks over keeps a slot already over', SRC('omnitrack/api/tasks.py'),
   (code) => code.replace('\t\tif plan_refusal(target_date, start_at, end_at):\n', '\t\tif False:\n'), PW, 'carries to tomorrow');
-runMutationTest('The logged-time flag is never cleared', SRC('omnitrack/fac.py'),
+runMutationTest('The logged-time flag is never cleared', SRC('omnitrack/agent_actions.py'),
   (code) => code.replace('\t\t\tfinally:\n\t\t\t\tfrappe.flags.omnitrack_block_for_logged_time = False\n', '\t\t\tfinally:\n\t\t\t\tpass\n'), PW, 'cleared in finally');
 runMutationTest('Another caller books a block for logged time', SRC('omnitrack/api/stopwatch.py'),
-  (code) => code + '\n\ndef _sneak():\n\tfrappe.flags.omnitrack_block_for_logged_time = True\n', PW, 'only fac.log_work_session');
-runMutationTest('The FAC plan tool plans the past again', SRC('omnitrack/fac.py'),
+  (code) => code + '\n\ndef _sneak():\n\tfrappe.flags.omnitrack_block_for_logged_time = True\n', PW, 'only agent_actions.log_work_session');
+runMutationTest('The plan tool plans the past again', SRC('omnitrack/agent_actions.py'),
   (code) => code.replace('\t\tcheck_plan_date(target_date, s_time, e_time)', '\t\tpass'), PW, 'plan_work_blocks');
-runMutationTest('The FAC plan tool tells the old rule', SRC('omnitrack/fac.py'),
+runMutationTest('The plan tool tells the old rule', SRC('omnitrack/flow_tools.py'),
   (code) => code.replace('A plan is for time still to come: refused for an earlier day', 'Cannot plan in the past: refused for an earlier day'), PW, 'tells the assistant the rule');
 runMutationTest('The Plan dialog saves a refused day', SRC('src/components/dialogs/PlanWorkBlockDialog.vue'),
   (code) => code.replace('if (this.dayRefusal) return false;', ''), PW, 'Save waits');
@@ -2372,37 +2373,40 @@ runMutationTest('A refused save is said on every try', WSYNC,
 runMutationTest('A different session is never taken', SRC('src/utils/sessionLines.js'),
   (code) => code.replace('return differs && starts.some(', 'return differs || starts.some('), SID, 'never had is still taken');
 
-// The Frappe Flow tools stay optional, wired in, ask before every change and roll back a refusal
+// The Frappe Flow tools come from Frappe's hooks, ask before every change and go with the app
 // (scripts/check_flow_tools.mjs, omnitrack/tests/test_flow_tools.py)
-const FLOWPY = SRC('omnitrack/flow_tools.py');
-const FLT_ = 'node scripts/check_flow_tools.mjs';
-const FLT = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_flow_tools`;
 runMutationTest('Frappe Flow becomes a required app', SRC('omnitrack/hooks.py'),
   (code) => code.replace('after_install = "omnitrack.install.after_install"\n', 'required_apps = ["flow"]\nafter_install = "omnitrack.install.after_install"\n'), FLT_, 'never a required app');
-runMutationTest('fac.py imports Flow outright', FACPY,
-  (code) => code.replace('import frappe\n', 'import frappe\nfrom flow import Tool\n'), FLT_, 'imports flow outside');
-runMutationTest('A migrate no longer syncs Flow', SRC('omnitrack/install.py'),
-  (code) => code.replace('\t_ensure_flow()\n\ndef before_uninstall', '\ndef before_uninstall'), FLT_, 'after_migrate syncs Flow');
-runMutationTest('Uninstall leaves OmniTrack rows in Flow', SRC('omnitrack/hooks.py'),
+runMutationTest('agent_actions.py imports Flow', ACTIONSPY,
+  (code) => code.replace('import frappe\n', 'import frappe\nfrom frappe.flow import Tool\n'), FLT_, 'imports Flow outside');
+runMutationTest('The old separate flow app is imported', FLOWPY,
+  (code) => code.replace('from frappe.flow import', 'from flow import'), FLT_, 'the old separate flow app');
+runMutationTest('The old assistant app comes back', SRC('omnitrack/hooks.py'),
+  (code) => code + 'fac_tools = ["omnitrack.agent_actions.get_fac_tools"]\n', FLT_, 'the old assistant app');
+runMutationTest('A Flow tool is not listed', SRC('omnitrack/hooks.py'),
+  (code) => code.replace('\t"omnitrack.flow_tools.schedule",\n', ''), FLT_, 'the schedule tool is listed');
+runMutationTest('The Flow agent is not listed', SRC('omnitrack/hooks.py'),
+  (code) => code.replace('flow_agents = ["omnitrack.flow_tools.agents"]', ''), FLT_, 'the agent is listed');
+runMutationTest('Uninstall is not registered', SRC('omnitrack/hooks.py'),
   (code) => code.replace('before_uninstall = "omnitrack.install.before_uninstall"\n', ''), FLT_, 'before_uninstall is registered');
-runMutationTest('A broken Flow stops a migrate', SRC('omnitrack/install.py'),
-  (code) => code.replace('\texcept Exception:\n\t\tfrappe.log_error(title="OmniTrack: Frappe Flow sync failed")', '\texcept ImportError:\n\t\tfrappe.log_error(title="OmniTrack: Frappe Flow sync failed")'), FLT_, 'never stops install or migrate');
+runMutationTest('Uninstall takes rows an admin made', SRC('omnitrack/install.py'),
+  (code) => code.replace(', "is_system_generated": 1}', '}'), FLT, 'test_uninstall_takes_out_our_rows_and_only_ours');
+runMutationTest('Uninstall leaves our tools on other agents', SRC('omnitrack/install.py'),
+  (code) => code.replace('\t\tfrappe.db.delete("Flow Agent Tool", {"tool": ("in", tools)})\n', '\t\tpass\n'), FLT, 'test_uninstall_takes_out_our_rows_and_only_ours');
 runMutationTest('The schedule tool runs without asking', FLOWPY,
-  (code) => code.replace('omnitrack_schedule_run, True,', 'omnitrack_schedule_run, False,'), FLT_, 'omnitrack_schedule_run waits for the person');
+  (code) => code.replace('\tfunc=run_schedule,\n\trequires_confirmation=True,', '\tfunc=run_schedule,'), FLT_, 'the schedule tool waits for the person');
 runMutationTest('The lookup can stop a session', FLOWPY,
   (code) => code.replace('\t"status": ("session", "status"),\n', '\t"status": ("session", "status"),\n\t"stop": ("session", "stop"),\n'), FLT_, "never runs the write 'stop'");
-runMutationTest('The Flow Tool row stops asking', FLOWPY,
-  (code) => code.replace('"requires_confirmation": int(spec["requires_confirmation"]),', '"requires_confirmation": 0,'), FLT_, 'the Flow Tool row keeps asking');
-runMutationTest('A refused Flow write keeps what it wrote', FLOWPY,
-  (code) => code.replace('\t\tif not ended:\n\t\t\tfrappe.db.rollback(save_point=save_point)\n', ''), FLT, 'test_a_refused_write_is_rolled_back_and_raised');
-runMutationTest('A Flow write rolls back to a savepoint a commit already ended', FLOWPY,
-  (code) => code.replace('\t\tif not ended:\n\t\t\tfrappe.db.rollback(', '\t\tif True:\n\t\t\tfrappe.db.rollback('), FLT, 'test_after_a_commit_the_gone_savepoint_is_left_alone');
+runMutationTest('The lookup drops a write value without a word', FLOWPY,
+  (code) => code.replace('\tif extra:\n', '\tif False:\n'), FLT, 'test_the_lookup_refuses_write_values');
+runMutationTest('Unticking a checklist item is lost', FLOWPY,
+  (code) => code.replace('if v is not None and v != ""}\n\n\ndef _run', 'if v}\n\n\ndef _run'), FLT, 'test_a_write_reaches_its_dispatcher');
 runMutationTest('The Approve question cuts the notes short', FLOWPY,
-  (code) => code.replace('\treturn str(v)\n', '\treturn str(v)[:40]\n'), FLT, 'test_confirm_prompt_says_what_happens_and_shows_the_notes_in_full');
-runMutationTest('A migrate re-enables a Flow tool the admin turned off', FLOWPY,
-  (code) => code.replace('\t\t\t"is_system_generated": 1,\n\t\t}\n', '\t\t\t"is_system_generated": 1,\n\t\t\t"enabled": 1,\n\t\t}\n'), FLT, 'test_an_existing_tool_is_refreshed_but_keeps_its_enabled_box');
-runMutationTest('Uninstall deletes an OmniTrack agent someone else made', FLOWPY,
-  (code) => code.replace('\tif frappe.db.get_value("Flow Agent", AGENT_TITLE, "is_system_generated"):\n', '\tif True:\n'), FLT, 'test_uninstall_keeps_an_agent_someone_else_made');
+  (code) => code.replace('\treturn str(v)\n', '\treturn str(v)[:40]\n'), FLT, 'test_the_notes_are_shown_in_full');
+runMutationTest('The agent is made without a model', FLOWPY,
+  (code) => code.replace('\tif not model:\n\t\treturn []\n', ''), FLT, 'test_no_agent_without_an_enabled_model');
+runMutationTest('A tool takes a value its dispatcher does not', FLOWPY,
+  (code) => code.replace('TASK_PROPERTIES = {\n', 'TASK_PROPERTIES = {\n\t"colour": {"type": "string"},\n'), FLT, 'test_every_parameter_is_one_the_dispatcher_takes');
 
 // Summary Report
 console.log('\n===========================================================');

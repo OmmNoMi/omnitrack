@@ -21,7 +21,7 @@ _spec = importlib.util.spec_from_file_location("block_slot", os.path.join(APP_DI
 block_slot_mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(block_slot_mod)
 block_slot = block_slot_mod.block_slot
-FAC = open(os.path.join(APP_DIR, "fac.py")).read()
+ACTIONS = open(os.path.join(APP_DIR, "agent_actions.py")).read()
 PLANNER = open(os.path.join(APP_DIR, "api", "planner.py")).read()
 CONTROLLER = open(os.path.join(APP_DIR, "omnitrack", "doctype", "planned_work_block", "planned_work_block.py")).read()
 
@@ -101,7 +101,7 @@ class TestBlockSlot(unittest.TestCase):
 		self.assertNotIn("self.start_time, self.end_time = start, end", body)
 
 	def test_plan_work_blocks_books_the_resolved_slot(self):
-		body = FAC[FAC.index("def plan_work_blocks"):FAC.index("def log_work_session")]
+		body = ACTIONS[ACTIONS.index("def plan_work_blocks"):ACTIONS.index("def log_work_session")]
 		self.assertRegex(body, r"slots\.append\(block_slot\(item\.get\(\"start_time\"\), item\.get\(\"end_time\"\), work_date\)\)")
 		self.assertIn('target_date = work_date or (days.pop() if days else nowdate())', body)
 		self.assertRegex(body, r"if len\(days\) > 1:\s*frappe\.throw")
@@ -111,7 +111,7 @@ class TestBlockSlot(unittest.TestCase):
 		self.assertNotRegex(body, r"s_time = item\.get\(\"start_time\"\)")
 
 	def test_quick_create_task_checks_the_block_before_the_task(self):
-		body = FAC[FAC.index("def quick_create_task"):]
+		body = ACTIONS[ACTIONS.index("def quick_create_task"):]
 		body = body[:body.index("\n@frappe.whitelist()")]
 		self.assertLess(body.index("split_stamp(block_start"), body.index('frappe.new_doc("Task")'))
 		self.assertIn("target_date = work_date or start_day or nowdate()", body)

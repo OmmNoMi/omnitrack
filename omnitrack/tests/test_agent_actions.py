@@ -7,47 +7,13 @@ import frappe
 from frappe.utils import add_days, nowdate
 
 
-class TestOmniTrackFAC(unittest.TestCase):
+class TestAgentActions(unittest.TestCase):
 	def setUp(self):
 		self.user = frappe.session.user
 
-	def test_get_fac_tools_schema_validity(self):
-		"""Verifies that all OmniTrack tools have compliant MCP schemas across granular and consolidated modes."""
-		from omnitrack.fac import get_fac_tools
-
-		# 1. Granular Mode (all domain tools)
-		granular_tools = get_fac_tools(consolidated=False)
-		self.assertIsInstance(granular_tools, list)
-		self.assertGreaterEqual(len(granular_tools), 21)
-
-		required_tool_names = {
-			"omnitrack_get_my_workspace",
-			"omnitrack_plan_work_blocks",
-			"omnitrack_log_work_session",
-			"omnitrack_quick_create_task",
-			"omnitrack_quick_timer_action",
-			"omnitrack_get_eod_reconciliation",
-		}
-		found_names = {t["name"] for t in granular_tools}
-		for r_name in required_tool_names:
-			self.assertIn(r_name, found_names)
-			tool_def = next(t for t in granular_tools if t["name"] == r_name)
-			self.assertIn("description", tool_def)
-			self.assertIn("inputSchema", tool_def)
-			self.assertIn("handler", tool_def)
-			self.assertTrue(callable(tool_def["handler"]))
-			self.assertEqual(tool_def["inputSchema"].get("type"), "object")
-
-		# 2. Consolidated Mode (3 polymorphic tools)
-		consolidated_tools = get_fac_tools(consolidated=True)
-		self.assertIsInstance(consolidated_tools, list)
-		self.assertEqual(len(consolidated_tools), 3)
-		cons_names = {t["name"] for t in consolidated_tools}
-		self.assertEqual(cons_names, {"omnitrack_session", "omnitrack_schedule", "omnitrack_workspace"})
-
 	def test_past_plan_work_blocks_locked(self):
 		"""Invariant 1: Historical plan commitments (work_date < today) cannot be created."""
-		from omnitrack.fac import plan_work_blocks
+		from omnitrack.agent_actions import plan_work_blocks
 
 		past_date = str(add_days(nowdate(), -2))
 		sample_blocks = [
@@ -63,7 +29,7 @@ class TestOmniTrackFAC(unittest.TestCase):
 
 	def test_mandatory_session_notes(self):
 		"""Invariant 2: a logged Work Session needs notes of at least Minimum Words per Session words."""
-		from omnitrack.fac import log_work_session
+		from omnitrack.agent_actions import log_work_session
 
 		with self.assertRaises(Exception):
 			log_work_session(
@@ -80,8 +46,8 @@ class TestOmniTrackFAC(unittest.TestCase):
 			)
 
 	def test_nothing_is_assumed(self):
-		"""The FAC tools never invent a length, a start time, a next task or a cancel reason."""
-		from omnitrack.fac import cancel_work_block, log_work_session, quick_create_task, switch_timer
+		"""The actions never invent a length, a start time, a next task or a cancel reason."""
+		from omnitrack.agent_actions import cancel_work_block, log_work_session, quick_create_task, switch_timer
 
 		notes = "Reviewed the quarterly vendor contracts and wrote up the renewal terms for the finance team today"
 		with self.assertRaises(frappe.ValidationError):
@@ -95,7 +61,7 @@ class TestOmniTrackFAC(unittest.TestCase):
 
 	def test_log_rules_in_workspace(self):
 		"""get_my_workspace tells the assistant the log window, the payroll lock and the minimums."""
-		from omnitrack.fac import get_my_workspace
+		from omnitrack.agent_actions import get_my_workspace
 
 		rules = get_my_workspace()["log_rules"]
 		for key in ("log_days_back", "payroll_closed_through", "can_log_from", "min_session_words", "min_log_line_chars", "rules"):
@@ -103,28 +69,27 @@ class TestOmniTrackFAC(unittest.TestCase):
 
 	def test_cancel_reasons_match_the_doctype(self):
 		"""The tool schemas offer exactly Planned Work Block.cancel_reason's options."""
-		from omnitrack.fac import CANCEL_REASONS, OmniTrackCancelWorkBlockTool, cancel_work_block_reasons
+		from omnitrack.agent_actions import CANCEL_REASONS, cancel_work_block_reasons
 
 		self.assertEqual(CANCEL_REASONS, cancel_work_block_reasons())
-		self.assertEqual(OmniTrackCancelWorkBlockTool().inputSchema["properties"]["cancel_reason"]["enum"], CANCEL_REASONS)
 
 	def test_empty_task_subject_rejected(self):
 		"""Verifies that tasks cannot be created with blank subjects."""
-		from omnitrack.fac import quick_create_task
+		from omnitrack.agent_actions import quick_create_task
 
 		with self.assertRaises(Exception):
 			quick_create_task(subject="   ")
 
 	def test_invalid_timer_action_rejected(self):
 		"""Verifies that timer action enforces valid state transitions."""
-		from omnitrack.fac import quick_timer_action
+		from omnitrack.agent_actions import quick_timer_action
 
 		with self.assertRaises(Exception):
 			quick_timer_action(action="pause_video")
 
 	def test_get_my_workspace_structure(self):
 		"""Verifies the structure returned by get_my_workspace for LLM context."""
-		from omnitrack.fac import get_my_workspace
+		from omnitrack.agent_actions import get_my_workspace
 
 		ws = get_my_workspace()
 		self.assertIn("user", ws)
@@ -140,7 +105,7 @@ class TestOmniTrackFAC(unittest.TestCase):
 
 	def test_get_eod_reconciliation_structure(self):
 		"""Verifies that EOD reconciliation returns structured audit data."""
-		from omnitrack.fac import get_eod_reconciliation
+		from omnitrack.agent_actions import get_eod_reconciliation
 
 		eod = get_eod_reconciliation()
 		self.assertIn("user", eod)
@@ -150,7 +115,7 @@ class TestOmniTrackFAC(unittest.TestCase):
 
 	def test_logged_via_normalization(self):
 		"""Verifies that arbitrary logged_via labels normalize to valid select options."""
-		from omnitrack.fac import log_work_session
+		from omnitrack.agent_actions import log_work_session
 
 		# Test that invalid notes still fail before DB insert
 		with self.assertRaises(Exception):
@@ -167,102 +132,9 @@ class TestOmniTrackFAC(unittest.TestCase):
 		# Administrator access is always permitted
 		self.assertTrue(can_access_user_data("standard_employee@example.com", session_user="Administrator"))
 
-	def test_assistant_tools_hook_registered(self):
-		"""Verifies that hooks.py assistant_tools contains all 22 BaseTool classes."""
-		import omnitrack.hooks as hooks
-		self.assertTrue(hasattr(hooks, "assistant_tools"))
-		expected_classes = [
-			"omnitrack.fac.OmniTrackGetMyWorkspaceTool",
-			"omnitrack.fac.OmniTrackPlanWorkBlocksTool",
-			"omnitrack.fac.OmniTrackLogWorkSessionTool",
-			"omnitrack.fac.OmniTrackQuickCreateTaskTool",
-			"omnitrack.fac.OmniTrackQuickTimerActionTool",
-			"omnitrack.fac.OmniTrackStartTimerTool",
-			"omnitrack.fac.OmniTrackStopTimerTool",
-			"omnitrack.fac.OmniTrackDiscardTimerTool",
-			"omnitrack.fac.OmniTrackGetTimerStatusTool",
-			"omnitrack.fac.OmniTrackGetEODReconciliationTool",
-			"omnitrack.fac.OmniTrackSwitchTimerTool",
-			"omnitrack.fac.OmniTrackRescheduleBlockTool",
-			"omnitrack.fac.OmniTrackExtendActiveBlockTool",
-			"omnitrack.fac.OmniTrackAdjustWorkSessionTool",
-			"omnitrack.fac.OmniTrackDeleteWorkSessionTool",
-			"omnitrack.fac.OmniTrackGetAssignedTasksTool",
-			"omnitrack.fac.OmniTrackExecuteTaskWorkflowTool",
-			"omnitrack.fac.OmniTrackAttachTasksToBlockTool",
-			"omnitrack.fac.OmniTrackCompleteBlockTaskTool",
-			"omnitrack.fac.OmniTrackGetPlanVsActualTool",
-			"omnitrack.fac.OmniTrackApproveWorkBlocksTool",
-			"omnitrack.fac.OmniTrackCancelWorkBlockTool",
-		]
-		self.assertEqual(len(hooks.assistant_tools), 22)
-		for c_path in expected_classes:
-			self.assertIn(c_path, hooks.assistant_tools)
-
-	def test_basetool_subclasses_instantiation(self):
-		"""Verifies that all 22 BaseTool classes can be instantiated and provide correct metadata."""
-		from omnitrack.fac import (
-			OmniTrackGetMyWorkspaceTool,
-			OmniTrackPlanWorkBlocksTool,
-			OmniTrackLogWorkSessionTool,
-			OmniTrackQuickCreateTaskTool,
-			OmniTrackQuickTimerActionTool,
-			OmniTrackStartTimerTool,
-			OmniTrackStopTimerTool,
-			OmniTrackDiscardTimerTool,
-			OmniTrackGetTimerStatusTool,
-			OmniTrackGetEODReconciliationTool,
-			OmniTrackSwitchTimerTool,
-			OmniTrackRescheduleBlockTool,
-			OmniTrackExtendActiveBlockTool,
-			OmniTrackAdjustWorkSessionTool,
-			OmniTrackDeleteWorkSessionTool,
-			OmniTrackGetAssignedTasksTool,
-			OmniTrackExecuteTaskWorkflowTool,
-			OmniTrackAttachTasksToBlockTool,
-			OmniTrackCompleteBlockTaskTool,
-			OmniTrackGetPlanVsActualTool,
-			OmniTrackApproveWorkBlocksTool,
-			OmniTrackCancelWorkBlockTool,
-		)
-		tool_classes = [
-			OmniTrackGetMyWorkspaceTool,
-			OmniTrackPlanWorkBlocksTool,
-			OmniTrackLogWorkSessionTool,
-			OmniTrackQuickCreateTaskTool,
-			OmniTrackQuickTimerActionTool,
-			OmniTrackStartTimerTool,
-			OmniTrackStopTimerTool,
-			OmniTrackDiscardTimerTool,
-			OmniTrackGetTimerStatusTool,
-			OmniTrackGetEODReconciliationTool,
-			OmniTrackSwitchTimerTool,
-			OmniTrackRescheduleBlockTool,
-			OmniTrackExtendActiveBlockTool,
-			OmniTrackAdjustWorkSessionTool,
-			OmniTrackDeleteWorkSessionTool,
-			OmniTrackGetAssignedTasksTool,
-			OmniTrackExecuteTaskWorkflowTool,
-			OmniTrackAttachTasksToBlockTool,
-			OmniTrackCompleteBlockTaskTool,
-			OmniTrackGetPlanVsActualTool,
-			OmniTrackApproveWorkBlocksTool,
-			OmniTrackCancelWorkBlockTool,
-		]
-		self.assertEqual(len(tool_classes), 22)
-		for cls in tool_classes:
-			inst = cls()
-			self.assertTrue(inst.name.startswith("omnitrack_"))
-			self.assertTrue(len(inst.description) > 10)
-			self.assertIsInstance(inst.inputSchema, dict)
-			self.assertEqual(inst.inputSchema.get("type"), "object")
-			meta = inst.get_metadata()
-			self.assertEqual(meta["name"], inst.name)
-			self.assertEqual(meta["source_app"], "omnitrack")
-
 	def test_timer_lifecycle_helpers(self):
 		"""Verifies dedicated timer functions: start_timer, get_timer_status, discard_timer."""
-		from omnitrack.fac import start_timer, get_timer_status, discard_timer
+		from omnitrack.agent_actions import start_timer, get_timer_status, discard_timer
 
 		# Start session
 		res = start_timer(notes="Unit test running focus session")
@@ -283,7 +155,7 @@ class TestOmniTrackFAC(unittest.TestCase):
 
 	def test_analytics_and_task_helpers(self):
 		"""Verifies get_assigned_tasks_data and get_plan_vs_actual_analytics."""
-		from omnitrack.fac import get_assigned_tasks_data, get_plan_vs_actual_analytics
+		from omnitrack.agent_actions import get_assigned_tasks_data, get_plan_vs_actual_analytics
 
 		tasks_res = get_assigned_tasks_data()
 		self.assertIn("employee", tasks_res)

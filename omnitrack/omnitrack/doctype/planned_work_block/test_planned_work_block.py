@@ -23,7 +23,7 @@ def _block(**kw):
 
 
 def _book_for_logged_time(**kw):
-	"""Books a block to hold time a test then logs on it, as fac.log_work_session does: a plan
+	"""Books a block to hold time a test then logs on it, as agent_actions.log_work_session does: a plan
 	is for time still to come, so a block for an hour already past today is booked this way."""
 	from omnitrack.api import book_work_block
 

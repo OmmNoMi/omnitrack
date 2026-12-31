@@ -194,7 +194,6 @@ def after_install():
 	_ensure_workspaces()
 	_ensure_workspace_sidebar()
 	_ensure_desktop_icon()
-	_ensure_flow()
 
 def after_migrate():
 	_ensure_roles()
@@ -204,23 +203,25 @@ def after_migrate():
 	_ensure_workspaces()
 	_ensure_workspace_sidebar()
 	_ensure_desktop_icon()
-	_ensure_flow()
 
 def before_uninstall():
-	from omnitrack.flow_tools import remove_flow_rows
-
-	remove_flow_rows()
+	_remove_flow_rows()
 
 
-def _ensure_flow():
-	"""OmniTrack's tools and agent in Frappe Flow, when Flow is installed. Flow is new and its
-	API may move: a failure here is logged and never stops a migrate."""
-	try:
-		from omnitrack.flow_tools import sync_flow
-
-		sync_flow()
-	except Exception:
-		frappe.log_error(title="OmniTrack: Frappe Flow sync failed")
+def _remove_flow_rows():
+	"""Frappe adds an app's Flow tools and agent on migrate but does not take them out with the
+	app, and a tool whose code is gone breaks every agent that has it."""
+	if not frappe.db.exists("DocType", "Flow Tool"):
+		return
+	ours = {"name": ("like", "omnitrack/%"), "is_system_generated": 1}
+	tools = frappe.get_all("Flow Tool", filters=ours, pluck="name")
+	agents = frappe.get_all("Flow Agent", filters=ours, pluck="name")
+	if tools:
+		# off the agents an admin added them to as well
+		frappe.db.delete("Flow Agent Tool", {"tool": ("in", tools)})
+	for doctype, names in (("Flow Agent", agents), ("Flow Tool", tools)):
+		for name in names:
+			frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
 
 
 def _ensure_roles():

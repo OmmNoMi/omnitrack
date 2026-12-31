@@ -1,45 +1,32 @@
 # Copyright (c) 2026, OmmNoMi Automation LLP and contributors
 # For license information, please see license.txt
 
-"""OmniTrack's tools for Frappe Flow, the agent Frappe ships.
+"""OmniTrack in Frappe Flow, the agent framework inside Frappe.
 
-Flow is optional. Without it this module still imports and every sync is a no-op.
+`hooks.py` lists the four tools under `flow_tools` and `agents` under `flow_agents`; Frappe writes
+them to the site after every migrate and app install. Nothing else imports this module, so on a
+Frappe without Flow it is never loaded.
 
-The tools are thin wrappers over the same dispatchers the FAC (MCP) tools use
-(`fac.omnitrack_session`, `fac.omnitrack_schedule`, `fac.omnitrack_workspace`). Every rule the
-page keeps (the log window, the payroll lock, nothing assumed, a session saved as the page saves
-it) lives in those functions, so it holds here with no second copy. Schemas and descriptions
-come from the FAC tool classes for the same reason.
+The tools are thin wrappers over the dispatchers in `agent_actions.py`. Every rule the page keeps
+(the log window, the payroll lock, nothing assumed, a session saved as the page saves it) lives in
+those functions, so it holds here with no second copy.
 
-Flow asks the person before a tool runs only when the whole tool is marked
-`requires_confirmation`, so reads and writes are split:
+- `lookup` only reads, and runs without asking.
+- `session`, `schedule` and `tasks` change data: Flow shows the person what will be saved (notes
+  in full) and waits for Approve.
 
-- `omnitrack_lookup` only reads, and runs without asking.
-- `omnitrack_session`, `omnitrack_schedule` and `omnitrack_tasks` change data, and Flow shows
-  the person what will be saved (notes in full) and waits for Approve.
-
-Flow catches a tool's exception and hands its text to the model, and the request then goes on
-and commits. A refused write is therefore rolled back to a savepoint here, so a refusal changes
-nothing, as it does on the page.
+A refusal is a plain `frappe.throw`: Flow rolls the call back and gives the model its text.
 """
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import frappe
 from frappe import _
+from frappe.flow import Agent, Tool, ToolContext
 
-from omnitrack import fac
-
-try:
-	from flow import Tool
-except Exception:  # Flow is not installed
-	Tool = None
-
-AGENT_TITLE = "OmniTrack"
-AGENT_MAX_ITERATIONS = 12
+from omnitrack import agent_actions
 
 # Read actions: the lookup tool runs these, and only these, without asking
 LOOKUP_ACTIONS = {
@@ -64,16 +51,12 @@ SESSION_WRITES = ("start", "stop", "discard", "add_note", "switch", "log", "adju
 SCHEDULE_WRITES = ("plan", "reschedule", "extend", "approve", "update", "cancel")
 TASK_WRITES = ("quick_create_task", "task_workflow", "attach_tasks", "complete_task")
 
-# The FAC dispatchers each tool routes to, looked up when called
+# The dispatcher in agent_actions each tool routes to, looked up when called
 DISPATCHERS = {
 	"session": "omnitrack_session",
 	"schedule": "omnitrack_schedule",
 	"workspace": "omnitrack_workspace",
 }
-
-
-def _dispatcher(which):
-	return getattr(fac, DISPATCHERS[which])
 
 
 # ------------------------------------------------------------------------------
@@ -82,50 +65,11 @@ def _dispatcher(which):
 
 def _refuse_action(tool_name, action, allowed):
 	hint = ""
-	if action in LOOKUP_ACTIONS and tool_name != "omnitrack_lookup":
-		hint = " " + _("'{0}' only reads: use omnitrack_lookup.").format(action)
+	if action in LOOKUP_ACTIONS and tool_name != "lookup":
+		hint = " " + _("'{0}' only reads: use the lookup tool.").format(action)
 	frappe.throw(
 		_("{0} cannot do '{1}'. Choose one of: {2}.").format(tool_name, action, ", ".join(allowed)) + hint
 	)
-
-
-def _quiet(fn, *a, **kw):
-	"""Run a tool; if it is refused, drop the pop-up message the refusal queued.
-
-	Flow hands the exception's text to the model and the request then ends normally, so a
-	frappe.throw message left in message_log would also open a dialog behind the chat.
-	"""
-	message_count = len(frappe.local.message_log or [])
-	try:
-		return fn(*a, **kw)
-	except Exception:
-		if frappe.local.message_log:
-			del frappe.local.message_log[message_count:]
-		raise
-
-
-def _run_write(dispatcher, action, args):
-	"""Run a write; if it is refused, undo whatever it wrote.
-
-	Flow turns the exception into text for the model and the request still commits, so without
-	the savepoint a refusal halfway through would keep its first writes. A commit or a full
-	rollback inside the write ends the transaction and the savepoint with it, so it is rolled
-	back to (or released) only when neither ran.
-	"""
-	save_point = "omnitrack_flow_" + frappe.generate_hash(length=10)
-	ended = []
-	frappe.db.savepoint(save_point)
-	frappe.db.before_commit.add(lambda: ended.append("commit"))
-	frappe.db.before_rollback.add(lambda: ended.append("rollback"))
-	try:
-		result = dispatcher(action=action, **args)
-	except Exception:
-		if not ended:
-			frappe.db.rollback(save_point=save_point)
-		raise
-	if not ended:
-		frappe.db.release_savepoint(save_point)
-	return result
 
 
 def _clean(args):
@@ -133,54 +77,40 @@ def _clean(args):
 	return {k: v for k, v in args.items() if v is not None and v != ""}
 
 
-def _lookup(action, **kwargs):
+def _run(which, action, args):
+	return getattr(agent_actions, DISPATCHERS[which])(action=action, **args)
+
+
+def _write(tool_name, which, allowed, action, args):
+	act = str(action or "").strip().lower()
+	if act not in allowed:
+		_refuse_action(tool_name, act, allowed)
+	return _run(which, act, _clean(args))
+
+
+def run_lookup(action: str, *, ctx: ToolContext, **kwargs: Any) -> Any:
 	act = str(action or "").strip().lower()
 	if act not in LOOKUP_ACTIONS:
-		_refuse_action("omnitrack_lookup", act, list(LOOKUP_ACTIONS))
+		_refuse_action("lookup", act, list(LOOKUP_ACTIONS))
 	allowed = LOOKUP_ARGS[act]
-	extra = sorted(k for k, v in _clean(kwargs).items() if k not in allowed)
+	args = _clean(kwargs)
+	extra = sorted(k for k in args if k not in allowed)
 	if extra:
-		frappe.throw(_("omnitrack_lookup '{0}' takes only {1}, not {2}.").format(act, ", ".join(allowed), ", ".join(extra)))
-	which, fac_action = LOOKUP_ACTIONS[act]
-	args = {k: v for k, v in _clean(kwargs).items() if k in allowed}
-	return _dispatcher(which)(action=fac_action, **args)
+		frappe.throw(_("lookup '{0}' takes only {1}, not {2}.").format(act, ", ".join(allowed), ", ".join(extra)))
+	which, target = LOOKUP_ACTIONS[act]
+	return _run(which, target, args)
 
 
-def omnitrack_lookup_run(action: str, **kwargs: Any) -> Any:
-	return _quiet(_lookup, action, **kwargs)
+def run_session(action: str, *, ctx: ToolContext, **kwargs: Any) -> Any:
+	return _write("session", "session", SESSION_WRITES, action, kwargs)
 
 
-def _session(action, **kwargs):
-	act = str(action or "").strip().lower()
-	if act not in SESSION_WRITES:
-		_refuse_action("omnitrack_session", act, SESSION_WRITES)
-	return _run_write(_dispatcher("session"), act, _clean(kwargs))
+def run_schedule(action: str, *, ctx: ToolContext, **kwargs: Any) -> Any:
+	return _write("schedule", "schedule", SCHEDULE_WRITES, action, kwargs)
 
 
-def omnitrack_session_run(action: str, **kwargs: Any) -> Any:
-	return _quiet(_session, action, **kwargs)
-
-
-def _schedule(action, **kwargs):
-	act = str(action or "").strip().lower()
-	if act not in SCHEDULE_WRITES:
-		_refuse_action("omnitrack_schedule", act, SCHEDULE_WRITES)
-	return _run_write(_dispatcher("schedule"), act, _clean(kwargs))
-
-
-def omnitrack_schedule_run(action: str, **kwargs: Any) -> Any:
-	return _quiet(_schedule, action, **kwargs)
-
-
-def _tasks(action, **kwargs):
-	act = str(action or "").strip().lower()
-	if act not in TASK_WRITES:
-		_refuse_action("omnitrack_tasks", act, TASK_WRITES)
-	return _run_write(_dispatcher("workspace"), act, _clean(kwargs))
-
-
-def omnitrack_tasks_run(action: str, **kwargs: Any) -> Any:
-	return _quiet(_tasks, action, **kwargs)
+def run_tasks(action: str, *, ctx: ToolContext, **kwargs: Any) -> Any:
+	return _write("tasks", "workspace", TASK_WRITES, action, kwargs)
 
 
 # ------------------------------------------------------------------------------
@@ -239,31 +169,73 @@ def confirm_prompt(args: dict) -> str:
 # The tools
 # ------------------------------------------------------------------------------
 
-def _schema(fac_cls, actions, keep=None):
-	"""The FAC tool's schema, its action list cut to `actions` (and properties to `keep`)."""
-	schema = copy.deepcopy(fac_cls().inputSchema)
-	props = schema["properties"]
-	props["action"]["enum"] = list(actions)
-	if keep is not None:
-		schema["properties"] = {k: v for k, v in props.items() if k == "action" or k in keep}
-	schema["additionalProperties"] = False
-	return schema
+LOOKUP_PROPERTIES = {
+	"employee": {"type": "string", "description": "Target employee email."},
+	"work_date": {"type": "string", "description": "Target date (YYYY-MM-DD)."},
+	"from_date": {"type": "string", "description": "Analytics start date (YYYY-MM-DD)."},
+	"to_date": {"type": "string", "description": "Analytics end date (YYYY-MM-DD)."},
+	"status": {"type": "string", "description": "For 'get_tasks': only tasks in this status."},
+	"block_name": {"type": "string", "description": "For 'get_block': the Planned Work Block ID (e.g. PWB-2026-12440)."},
+}
 
-
-def _lookup_schema():
-	props = {"action": {
+SESSION_PROPERTIES = {
+	"notes": {
 		"type": "string",
-		"enum": list(LOOKUP_ACTIONS),
-		"description": "What to read.",
-	}}
-	for cls in (fac.OmniTrackWorkspaceTool, fac.OmniTrackScheduleTool, fac.OmniTrackSessionTool):
-		for key, prop in cls().inputSchema["properties"].items():
-			if key != "action" and key not in props and any(key in a for a in LOOKUP_ARGS.values()):
-				props[key] = copy.deepcopy(prop)
-	props["status"] = {"type": "string", "description": "For 'get_tasks': only tasks in this status."}
-	props["block_name"] = {"type": "string", "description": "For 'get_block': the Planned Work Block ID (e.g. PWB-2026-12440)."}
-	return {"type": "object", "required": ["action"], "properties": props, "additionalProperties": False}
+		"description": (
+			"Audit-ready accomplishment notes (required for 'stop', 'add_note', 'log'). "
+			"Format professionally for any industry: include workstream/client context, concise bulleted deliverables "
+			"or milestones accomplished, and outcomes (minimum 15 words by default; configured in OmniTrack Settings)."
+		)
+	},
+	"block_name": {"type": "string", "description": "Target Planned Work Block ID (e.g. PWB-2026-12440)."},
+	"project": {"type": "string", "description": "ERPNext Project ID."},
+	"task": {"type": "string", "description": "ERPNext Task ID."},
+	"hours": {"type": "number", "description": "Duration in decimal hours (e.g. 1.25, 2.5, 4.0; for manual log or adjustment)."},
+	"from_time": {"type": "string", "description": "Start time (HH:MM:SS)."},
+	"to_time": {"type": "string", "description": "End time (HH:MM:SS)."},
+	"session_date": {"type": "string", "description": "Date of work (YYYY-MM-DD) for 'log'; for 'adjust' only to move it to another day."},
+	"session_name": {"type": "string", "description": "Child session row ID (for 'adjust' or 'delete')."},
+	"start_time": {"type": "string", "description": "For 'start': when it began (HH:MM:SS), if earlier than now."},
+	"target_block": {"type": "string", "description": "New target block ID (for 'switch' action)."},
+	"nature": {"type": "string", "description": "The activity: 'Work', 'Break' or 'Away' (default 'Work')."},
+	"employee": {"type": "string", "description": "Target employee email (defaults to current user)."},
+}
 
+SCHEDULE_PROPERTIES = {
+	"blocks": {"type": "array", "description": "List of block objects with start_time, end_time, project, task, deliverable_notes."},
+	"block_name": {"type": "string", "description": "Target block ID to reschedule or extend."},
+	"new_date": {"type": "string", "description": "Target date for reschedule (YYYY-MM-DD)."},
+	"new_start_time": {"type": "string", "description": "New start time (HH:MM:SS)."},
+	"new_end_time": {"type": "string", "description": "New end time (HH:MM:SS)."},
+	"extend_minutes": {"type": "integer", "description": "Minutes to extend (default 30)."},
+	"work_date": {"type": "string", "description": "Work date (YYYY-MM-DD)."},
+	"block_names": {"type": "array", "items": {"type": "string"}, "description": "List of block IDs for approval."},
+	"comments": {"type": "string", "description": "Manager review comments ('approve'), or the new deliverable notes ('update')."},
+	"cancel_reason": {"type": "string", "enum": agent_actions.CANCEL_REASONS, "description": "For 'cancel': why, the person's pick."},
+	"cancel_note": {"type": "string", "description": "For 'cancel': optional, the person's own words."},
+	"employee": {"type": "string", "description": "Target employee email."},
+}
+
+TASK_PROPERTIES = {
+	"subject": {"type": "string", "description": "Task title/summary (for quick_create_task)."},
+	"project": {"type": "string", "description": "Project ID."},
+	"priority": {"type": "string", "description": "Priority ('Low', 'Medium', 'High', 'Urgent')."},
+	"expected_time": {"type": "number", "description": "Estimated hours."},
+	"description": {"type": "string", "description": "Task description."},
+	"book_block": {"type": "boolean", "description": "True to book a block for the task too; needs block_start and block_end (or expected_time)."},
+	"block_start": {"type": "string", "description": "Start of the booked block (HH:MM:SS), as the person says; nothing is assumed."},
+	"block_end": {"type": "string", "description": "End of the booked block (HH:MM:SS); else expected_time sets its length."},
+	"doctype": {"type": "string", "description": "DocType ('Task' or 'ToDo')."},
+	"docname": {"type": "string", "description": "Document ID for workflow transition."},
+	"workflow_action": {"type": "string", "description": "State transition to apply (e.g. 'Start Work', 'Close Task')."},
+	"block_name": {"type": "string", "description": "Planned Work Block ID for checklist attachment."},
+	"task_refs": {"type": "array", "items": {"type": "string"}, "description": "List of task references to attach."},
+	"new_task_subjects": {"type": "array", "items": {"type": "string"}, "description": "Checklist items to create."},
+	"task_ref": {"type": "string", "description": "Checklist item reference to complete."},
+	"completed": {"type": "boolean", "description": "True for completed, False for pending."},
+	"work_date": {"type": "string", "description": "Target date (YYYY-MM-DD)."},
+	"employee": {"type": "string", "description": "Target employee email."},
+}
 
 LOOKUP_DESCRIPTION = (
 	"Reads OmniTrack, changing nothing. "
@@ -275,7 +247,7 @@ LOOKUP_DESCRIPTION = (
 )
 WRITE_NOTE = (
 	" The person is shown what you send and approves it before it runs; "
-	"reads ('status', 'get_block', 'get_workspace') are on omnitrack_lookup."
+	"reads ('status', 'get_block', 'get_workspace') are on the lookup tool."
 )
 TASKS_DESCRIPTION = (
 	"Changes Tasks and a block's checklist. "
@@ -285,82 +257,80 @@ TASKS_DESCRIPTION = (
 	"'attach_tasks' (adds task references or new checklist items to a block), "
 	"'complete_task' (marks a checklist item done, or not done with completed=false)."
 )
-
-SPECS = [
-	# slug, title, description, schema, function, asks first
-	("omnitrack_lookup", "OmniTrack Lookup", LOOKUP_DESCRIPTION, _lookup_schema, omnitrack_lookup_run, False),
-	(
-		"omnitrack_session", "OmniTrack Session",
-		lambda: fac.OmniTrackSessionTool().description + WRITE_NOTE,
-		lambda: _schema(fac.OmniTrackSessionTool, SESSION_WRITES),
-		omnitrack_session_run, True,
-	),
-	(
-		"omnitrack_schedule", "OmniTrack Schedule",
-		lambda: fac.OmniTrackScheduleTool().description + WRITE_NOTE,
-		lambda: _schema(fac.OmniTrackScheduleTool, SCHEDULE_WRITES),
-		omnitrack_schedule_run, True,
-	),
-	(
-		"omnitrack_tasks", "OmniTrack Tasks", TASKS_DESCRIPTION,
-		lambda: _schema(fac.OmniTrackWorkspaceTool, TASK_WRITES, keep=(
-			"subject", "project", "priority", "expected_time", "description", "book_block", "block_start",
-			"block_end", "work_date", "doctype", "docname", "workflow_action", "block_name",
-			"task_refs", "new_task_subjects", "task_ref", "completed", "employee",
-		)),
-		omnitrack_tasks_run, True,
-	),
-]
+SESSION_DESCRIPTION = (
+	"Unified tracker for live stopwatch sessions and logged Work Sessions. "
+	"Actions: 'start' (starts a session; refused while one runs), 'stop' (saves the running session: title, log lines, then notes as the last line), "
+	"'discard' (throws it away unsaved: ask the person first), "
+	"'add_note' (adds a log line), 'switch' (saves the running session and starts target_block or task), "
+	"'log' (records finished work: hours or from_time/to_time; nothing is assumed), 'adjust' (a logged session's time or notes; it keeps its day unless session_date moves it), "
+	"'delete' (a logged session, per OmniTrack Settings > allow_session_deletion: ask the person first, naming the entry). "
+	"Dates: an employee's last log_days_back days (default 15, today is day 1), a manager any day, nobody on or before payroll_closed_through. "
+	"Notes are the person's own words: at least 15 words per session and 10 characters per log line by default (log_rules). Never invent them; a refusal saves nothing (a refused stop or switch leaves the session running), say why to the person."
+) + WRITE_NOTE
+SCHEDULE_DESCRIPTION = (
+	"Manages Planned Work Blocks and commitments. "
+	"Actions: 'plan' (batch schedules work blocks for a day), 'reschedule' (moves an unworked block to a new date/time; the original stays, marked Rescheduled), "
+	"'extend' (extends scheduled end of active block by minutes), 'approve' (manager approval for employee blocks), "
+	"'update' (a block's date, times or deliverable notes), "
+	"'cancel' (cancels a block for the person's cancel_reason: ask them first, naming the block, and never pick the reason; "
+	"refused for a past block, one already cancelled, or one a session is recording on). "
+	"A plan is for time still to come: refused for an earlier day, a day on or before Payroll Closed Through, or a slot today that has already ended. "
+	"Time already worked is logged with the session tool, not planned."
+) + WRITE_NOTE
 
 
-def _text(x):
-	return x() if callable(x) else x
+def _schema(actions, properties, action_description):
+	return {
+		"type": "object",
+		"required": ["action"],
+		"properties": {
+			"action": {"type": "string", "enum": list(actions), "description": action_description},
+			**properties,
+		},
+		"additionalProperties": False,
+	}
 
 
-def tool_specs():
-	"""Each tool as plain data: what Flow's rows and the tests read."""
-	return [
-		{
-			"slug": slug,
-			"title": title,
-			"description": _text(desc),
-			"parameters": schema(),
-			"func": func,
-			"requires_confirmation": asks,
-		}
-		for slug, title, desc, schema, func, asks in SPECS
-	]
-
-
-def _build(spec):
-	if Tool is None:
-		return spec["func"]  # never resolved: Flow is what reads these
-	return Tool(
-		name=spec["slug"],
-		description=spec["description"],
-		parameters=spec["parameters"],
-		func=spec["func"],
-		requires_confirmation=spec["requires_confirmation"],
-		confirm_prompt=confirm_prompt if spec["requires_confirmation"] else None,
-	)
-
-
-# Flow Tool rows point their import_path here: omnitrack.flow_tools.<slug>
-_BUILT = {spec["slug"]: _build(spec) for spec in tool_specs()}
-omnitrack_lookup = _BUILT["omnitrack_lookup"]
-omnitrack_session = _BUILT["omnitrack_session"]
-omnitrack_schedule = _BUILT["omnitrack_schedule"]
-omnitrack_tasks = _BUILT["omnitrack_tasks"]
-TOOL_SLUGS = list(_BUILT)
+# Flow names each row omnitrack/<name>; the model calls it omnitrack__<name>
+lookup = Tool(
+	name="lookup",
+	description=LOOKUP_DESCRIPTION,
+	parameters=_schema(LOOKUP_ACTIONS, LOOKUP_PROPERTIES, "What to read."),
+	func=run_lookup,
+)
+session = Tool(
+	name="session",
+	description=SESSION_DESCRIPTION,
+	parameters=_schema(SESSION_WRITES, SESSION_PROPERTIES, "Session or stopwatch operation to execute."),
+	func=run_session,
+	requires_confirmation=True,
+	confirm_prompt=confirm_prompt,
+)
+schedule = Tool(
+	name="schedule",
+	description=SCHEDULE_DESCRIPTION,
+	parameters=_schema(SCHEDULE_WRITES, SCHEDULE_PROPERTIES, "Scheduling operation to execute."),
+	func=run_schedule,
+	requires_confirmation=True,
+	confirm_prompt=confirm_prompt,
+)
+tasks = Tool(
+	name="tasks",
+	description=TASKS_DESCRIPTION + WRITE_NOTE,
+	parameters=_schema(TASK_WRITES, TASK_PROPERTIES, "Task or checklist operation to execute."),
+	func=run_tasks,
+	requires_confirmation=True,
+	confirm_prompt=confirm_prompt,
+)
 
 
 # ------------------------------------------------------------------------------
-# The Flow rows: tools and the OmniTrack agent
+# The agent
 # ------------------------------------------------------------------------------
 
 AGENT_INSTRUCTIONS = """You help people track their work in OmniTrack: planned work blocks, live work sessions, logged time and tasks.
 
-Before you log, adjust or plan anything, call omnitrack_lookup with action 'get_workspace' and read log_rules: how many days back a person may log, the payroll lock (nothing on or before payroll_closed_through) and the note minimums.
+Before you log, adjust or plan anything, call the lookup tool with action 'get_workspace' and read log_rules: how many days back a person may log, the payroll lock (nothing on or before payroll_closed_through) and the note minimums.
 
 Notes are the person's own words. Never write, pad or improve them. If the notes are too short, say how many words are missing and ask for more.
 
@@ -373,102 +343,19 @@ When a tool refuses, nothing was saved. Tell the person the reason in plain word
 A person sees and changes only their own work unless they are an OmniTrack manager."""
 
 
-def flow_ready():
-	"""Flow is installed on this site and its DocTypes are there."""
-	return (
-		Tool is not None
-		and "flow" in frappe.get_installed_apps()
-		and bool(frappe.db.exists("DocType", "Flow Tool"))
-	)
-
-
-def sync_flow_tools():
-	"""Upsert one Flow Tool row per OmniTrack tool. Like Flow's own builtins, an existing row
-	takes db.set_value (FlowTool.validate keeps import_path immutable), and its description and
-	requires_confirmation are reset every migrate: a write tool always asks first. Its enabled
-	box is the admin's and is left alone."""
-	for spec in tool_specs():
-		import_path = f"omnitrack.flow_tools.{spec['slug']}"
-		values = {
-			"import_path": import_path,
-			"description": spec["description"],
-			"requires_confirmation": int(spec["requires_confirmation"]),
-			"is_system_generated": 1,
-		}
-		if frappe.db.exists("Flow Tool", spec["slug"]):
-			frappe.db.set_value("Flow Tool", spec["slug"], values)
-		else:
-			frappe.get_doc({
-				"doctype": "Flow Tool",
-				"slug": spec["slug"],
-				"title": spec["title"],
-				"type": "Imported",
-				"enabled": 1,
-				**values,
-			}).insert(ignore_permissions=True)
-
-
-def sync_flow_agent(model=None):
-	"""The OmniTrack agent, picked in Flow's panel. Made once an enabled Flow Model exists;
-	after that its instructions follow this file and any missing tool is added back. The model
-	and anything else the admin set are left alone. Flow's own agent is never touched."""
-	model = model or frappe.db.get_value("Flow Model", {"enabled": 1}, "name")
+def agents():
+	"""The OmniTrack agent, for the `flow_agents` hook. An agent needs a model, so there is none
+	until the site has an enabled one; the next migrate then adds it."""
+	model = frappe.db.get_value("Flow Model", {"enabled": 1}, "name")
 	if not model:
-		return
-	if not frappe.db.exists("Flow Agent", AGENT_TITLE):
-		frappe.get_doc({
-			"doctype": "Flow Agent",
-			"title": AGENT_TITLE,
-			"model": model,
-			"instructions": AGENT_INSTRUCTIONS,
-			"max_iterations": AGENT_MAX_ITERATIONS,
-			"tools": [{"tool": slug} for slug in TOOL_SLUGS],
-			"enabled": 1,
-			"is_system_generated": 1,
-		}).insert(ignore_permissions=True)
-		return
-	doc = frappe.get_doc("Flow Agent", AGENT_TITLE)
-	if not doc.is_system_generated:
-		return  # someone else's agent that happens to share the name
-	doc.instructions = AGENT_INSTRUCTIONS
-	have = {row.tool for row in doc.tools}
-	for slug in TOOL_SLUGS:
-		if slug not in have:
-			doc.append("tools", {"tool": slug})
-	doc.save(ignore_permissions=True)
-
-
-def sync_flow(model=None):
-	"""Everything OmniTrack puts into Flow. A no-op without Flow."""
-	if not flow_ready():
-		return
-	sync_flow_tools()
-	sync_flow_agent(model)
-
-
-def after_app_install(app_name):
-	"""Flow installed after OmniTrack: add the tools now, not at the next migrate."""
-	if app_name == "flow":
-		sync_flow()
-
-
-def on_flow_model_update(doc, method=None):
-	"""The first enabled Flow Model is when the OmniTrack agent can exist."""
-	if doc.get("enabled") and flow_ready() and not frappe.db.exists("Flow Agent", AGENT_TITLE):
-		sync_flow(doc.name)
-
-
-def remove_flow_rows():
-	"""On uninstall: take out everything OmniTrack put into Flow, so no agent is left pointing
-	at a module that is gone. Flow refuses to delete system rows through the document, so this
-	goes to the tables, as Frappe's own uninstall does."""
-	if not frappe.db.exists("DocType", "Flow Tool"):
-		return
-	# Our tools on any agent, including ones an admin added them to
-	frappe.db.delete("Flow Agent Tool", {"tool": ("in", TOOL_SLUGS)})
-	if frappe.db.get_value("Flow Agent", AGENT_TITLE, "is_system_generated"):
-		for child in ("Flow Agent Tool", "Flow Agent Knowledge Base"):
-			if frappe.db.exists("DocType", child):
-				frappe.db.delete(child, {"parent": AGENT_TITLE, "parenttype": "Flow Agent"})
-		frappe.db.delete("Flow Agent", {"name": AGENT_TITLE})
-	frappe.db.delete("Flow Tool", {"name": ("in", TOOL_SLUGS)})
+		return []
+	return [
+		Agent(
+			name="assistant",
+			model=model,
+			description="Plans work blocks, runs and logs work sessions, and moves tasks in OmniTrack.",
+			instructions=AGENT_INSTRUCTIONS,
+			tools=[lookup, session, schedule, tasks],
+			max_iterations=12,
+		)
+	]

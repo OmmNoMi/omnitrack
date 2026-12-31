@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// OmniTrack's Frappe Flow tools stay wired, optional and safe. Flow is replacing FAC as the way an
-// assistant reaches OmniTrack (docs/OMNITRACK_FLOW_INTEGRATION.md), so it is held to the same rules:
-//   - Flow is optional: the app installs, migrates and imports without it;
-//   - the tools and agent appear on install, on migrate, when Flow is installed later and when its
-//     first model is enabled, and go away on uninstall;
+// OmniTrack reaches Frappe Flow Frappe's own way, and asks before it changes anything:
+//   - the tools and the agent are listed in Frappe's hooks (flow_tools, flow_agents); Frappe writes
+//     and refreshes the rows, so OmniTrack has no sync of its own;
+//   - only flow_tools.py imports Flow, so the app still loads on a Frappe without it;
 //   - only the lookup runs without asking; every tool that changes data waits for the person;
-//   - a refused write is rolled back, because Flow commits the request after a tool fails.
+//   - uninstall takes our rows out, which Frappe leaves behind;
+//   - the old assistant app's hooks and tool classes do not come back.
 // The behaviour is tested in omnitrack/tests/test_flow_tools.py; this guards the wiring around it.
 import fs from "node:fs";
 import path from "node:path";
@@ -16,15 +16,6 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 const problems = [];
 const need = (file, src, re, what) => { if (!re.test(src)) problems.push(`${file}: ${what}`); };
 const forbid = (file, src, re, what) => { if (re.test(src)) problems.push(`${file}: ${what}`); };
-// A top-level Python function or class, up to the next one
-const pyBlock = (src, head) => {
-  const i = src.indexOf(head);
-  if (i < 0) return "";
-  const rest = src.slice(i + head.length);
-  const m = rest.match(/\n(?:@frappe\.whitelist\(\)\n)?(?:def |class |[A-Z_]+ = )/);
-  return head + (m ? rest.slice(0, m.index) : rest);
-};
-
 const FT = "omnitrack/flow_tools.py";
 const ft = read(FT);
 const HK = "omnitrack/hooks.py";
@@ -32,57 +23,43 @@ const hooks = read(HK);
 const IN = "omnitrack/install.py";
 const install = read(IN);
 
-// 1. Flow is optional
-need(FT, ft, /try:\n\tfrom flow import Tool\nexcept Exception:[^\n]*\n\tTool = None/, "flow is imported inside try, with Tool = None when it is missing");
-forbid(HK, hooks, /^\s*required_apps\s*=.*flow/m, "Frappe Flow is never a required app");
-for (const dir of ["omnitrack"]) {
-  const walk = (d) => fs.readdirSync(path.join(root, d), { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? (e.name === "__pycache__" || e.name === "tests" ? [] : walk(path.join(d, e.name))) : e.name.endsWith(".py") ? [path.join(d, e.name)] : []);
-  for (const f of walk(dir)) {
-    if (f === FT) continue;
-    // Anywhere else, a bare "import flow" would break the app on a site without Flow
-    forbid(f, read(f), /^(?:from flow(?:\.| )|import flow\b)/m, "imports flow outside flow_tools.py (only flow_tools.py may, inside try)");
-  }
+// 1. Frappe's hooks, and nothing of our own beside them
+const listed = (hooks.match(/^flow_tools = \[([\s\S]*?)^\]/m) || ["", ""])[1];
+const objects = [...ft.matchAll(/^([a-z_]+) = Tool\(\n([\s\S]*?)^\)/gm)];
+if (!objects.length) problems.push(`${FT}: defines no Tool`);
+for (const [, name] of objects) {
+  need(HK, listed, new RegExp(`"omnitrack\\.flow_tools\\.${name}"`), `the ${name} tool is listed in flow_tools`);
 }
-need(FT, pyBlock(ft, "def flow_ready("), /Tool is not None/, "flow_ready needs Flow's Tool");
-need(FT, pyBlock(ft, "def flow_ready("), /"flow" in frappe\.get_installed_apps\(\)/, "flow_ready needs Flow installed on this site");
-need(FT, pyBlock(ft, "def flow_ready("), /frappe\.db\.exists\("DocType", "Flow Tool"\)/, "flow_ready needs the Flow Tool DocType");
-need(FT, pyBlock(ft, "def sync_flow("), /if not flow_ready\(\):\n\t\treturn\n\tsync_flow_tools\(\)/, "sync_flow does nothing without Flow");
-need(FT, pyBlock(ft, "def on_flow_model_update("), /flow_ready\(\)/, "an enabled model syncs only when Flow is ready");
-need(FT, pyBlock(ft, "def remove_flow_rows("), /if not frappe\.db\.exists\("DocType", "Flow Tool"\):\n\t\treturn/, "uninstall without Flow touches no Flow table");
-need(IN, pyBlock(install, "def _ensure_flow("), /try:[\s\S]*sync_flow\(\)[\s\S]*except Exception:\n\t\tfrappe\.log_error\(/, "a failed Flow sync is logged and never stops install or migrate");
+need(HK, hooks, /^flow_agents = \["omnitrack\.flow_tools\.agents"\]/m, "the agent is listed in flow_agents");
+forbid(HK, hooks, /^\s*required_apps\s*=.*flow/m, "Flow is part of Frappe, never a required app");
+const walk = (d) => fs.readdirSync(path.join(root, d), { withFileTypes: true }).flatMap((e) =>
+  e.isDirectory() ? (e.name === "__pycache__" || e.name === "tests" ? [] : walk(path.join(d, e.name))) : e.name.endsWith(".py") ? [path.join(d, e.name)] : []);
+for (const f of walk("omnitrack")) {
+  const src = read(f);
+  if (f !== FT) forbid(f, src, /^\s*(?:from|import) (?:frappe\.flow|omnitrack\.flow_tools)\b|^\s*from omnitrack import .*\bflow_tools\b/m, "imports Flow outside flow_tools.py (the app must load without it)");
+  forbid(f, src, /^\s*(?:from|import) flow\b/m, "imports the old separate flow app; use frappe.flow");
+  forbid(f, src, /"doctype": "Flow (?:Tool|Agent)"|new_doc\("Flow (?:Tool|Agent)"/, "writes Flow rows by hand; Frappe does it from the hooks");
+  forbid(f, src, /frappe_assistant_core|assistant_tools|fac_tools|BaseTool/, "goes back to the old assistant app; its tools are in flow_tools.py");
+}
 
-// 2. Wired in, and cleaned up
-need(IN, pyBlock(install, "def after_install("), /_ensure_flow\(\)/, "after_install syncs Flow");
-need(IN, pyBlock(install, "def after_migrate("), /_ensure_flow\(\)/, "after_migrate syncs Flow");
-need(IN, pyBlock(install, "def before_uninstall("), /remove_flow_rows\(\)/, "before_uninstall removes OmniTrack's Flow rows");
+// 2. Only the lookup runs without asking
+for (const [, name, body] of objects) {
+  if (name === "lookup") { forbid(FT, body, /requires_confirmation/, "the lookup is the one tool that runs without asking"); continue; }
+  need(FT, body, /^\trequires_confirmation=True,/m, `the ${name} tool waits for the person (requires_confirmation)`);
+  need(FT, body, /^\tconfirm_prompt=confirm_prompt,/m, `the ${name} tool shows the person what will be saved`);
+}
+forbid(FT, ft, /auto_approve=True/, "the agent never approves for the person");
+const lookup = (ft.match(/^LOOKUP_ACTIONS = \{[\s\S]*?^\}/m) || [""])[0];
+for (const [, list] of ft.matchAll(/^[A-Z]+_WRITES = \(([^)]*)\)/gm)) {
+  for (const [, action] of list.matchAll(/"([a-z_]+)"/g)) forbid(FT, lookup, new RegExp(`"${action}"`), `the lookup never runs the write '${action}'`);
+}
+
+// 3. Cleaned up on uninstall
 need(HK, hooks, /^before_uninstall = "omnitrack\.install\.before_uninstall"/m, "before_uninstall is registered");
-need(HK, hooks, /^after_app_install = "omnitrack\.flow_tools\.after_app_install"/m, "Flow installed later gets the tools (after_app_install)");
-need(HK, hooks, /"Flow Model": \{\n\t\t"on_update": "omnitrack\.flow_tools\.on_flow_model_update"/, "the first enabled Flow Model creates the agent");
-need(FT, pyBlock(ft, "def after_app_install("), /if app_name == "flow":/, "after_app_install acts only for Flow");
-
-// 3. Only the lookup runs without asking
-const specs = pyBlock(ft, "SPECS = [");
-need(FT, specs, /\("omnitrack_lookup", "OmniTrack Lookup", LOOKUP_DESCRIPTION, _lookup_schema, omnitrack_lookup_run, False\)/, "the lookup is the one tool that runs without asking");
-for (const fn of ["omnitrack_session_run", "omnitrack_schedule_run", "omnitrack_tasks_run"]) {
-  need(FT, specs, new RegExp(`${fn}, True,`), `${fn} waits for the person (requires_confirmation)`);
-}
-const lookup = pyBlock(ft, "LOOKUP_ACTIONS = {");
-const writes = [pyBlock(ft, "SESSION_WRITES = ("), pyBlock(ft, "SCHEDULE_WRITES = ("), pyBlock(ft, "TASK_WRITES = (")].join("\n");
-for (const [, action] of writes.matchAll(/"([a-z_]+)"/g)) {
-  forbid(FT, lookup, new RegExp(`"${action}"`), `the lookup never runs the write '${action}'`);
-}
-need(FT, pyBlock(ft, "def _build("), /confirm_prompt=confirm_prompt if spec\["requires_confirmation"\]/, "a tool that asks shows the person what will be saved");
-need(FT, pyBlock(ft, "def sync_flow_tools("), /"requires_confirmation": int\(spec\["requires_confirmation"\]\)/, "the Flow Tool row keeps asking (Flow reads it from the row, not the code)");
-
-// 4. A refused write changes nothing
-const run = pyBlock(ft, "def _run_write(");
-need(FT, run, /frappe\.db\.savepoint\(/, "a write runs inside a savepoint");
-need(FT, run, /frappe\.db\.rollback\(save_point=/, "a refused write rolls back to the savepoint");
-need(FT, run, /before_commit\.add\(/, "a commit inside the write is noticed (the savepoint is gone after it)");
+need(IN, install, /def before_uninstall\(\):\n\t_remove_flow_rows\(\)/, "before_uninstall removes OmniTrack's Flow rows");
 
 if (problems.length) {
   console.error("FAIL: Flow tools:\n  " + problems.join("\n  "));
   process.exit(1);
 }
-console.log("OK: the Flow tools stay optional, appear and go with the app, ask before every change and roll back a refusal");
+console.log("OK: the Flow tools come from Frappe's hooks, ask before every change and go with the app");

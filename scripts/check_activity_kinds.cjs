@@ -10,7 +10,7 @@
  *    task_nature options of Planned Work Block and OmniTrack Work Session (default Work).
  * 2. Python to_kind and JS toKind map the same inputs, legacy values included, the same way.
  * 3. Planned Work Block has a read-only `unplanned` Check, and every path that makes a block
- *    for unplanned time sets it: quick_timer_punch, its pairing partner, fac auto-create.
+ *    for unplanned time sets it: quick_timer_punch, its pairing partner, agent_actions auto-create.
  * 4. Plan-vs-actual reads the flag: the dashboard KPIs, the day timeline, analytics PAI and
  *    the workstation PACI never look for "Unplanned" in the activity.
  * 5. No legacy activity value is written anywhere in the app (src/, omnitrack/), and the
@@ -105,7 +105,7 @@ if (!unplannedField || unplannedField.fieldtype !== 'Check' || !unplannedField.r
 const must = (rel, re, why) => { if (!re.test(read(rel))) fail(`${rel}: ${why}`); };
 must('omnitrack/api/stopwatch.py', /\bblock\.unplanned = 1\b/, 'quick_timer_punch must mark the block it makes as unplanned');
 must('omnitrack/api/stopwatch.py', /\bp_doc\.unplanned = 1\b/, "the punch's pairing partner block must be unplanned too");
-must('omnitrack/fac.py', /set_value\("Planned Work Block", target_block, "unplanned", 1/, 'log_work_session auto-create must mark its block unplanned');
+must('omnitrack/agent_actions.py', /set_value\("Planned Work Block", target_block, "unplanned", 1/, 'log_work_session auto-create must mark its block unplanned');
 
 // 4. Plan-vs-actual reads the flag
 must('src/composables/useDashboardKpis.js', /&& !b\.unplanned\)/, 'planned hours must exclude b.unplanned blocks');

@@ -20,7 +20,7 @@ task_parity = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(task_parity)
 CONTROLLER = open(os.path.join(APP_DIR, "omnitrack", "doctype", "planned_work_block", "planned_work_block.py")).read()
 PLANNER = open(os.path.join(APP_DIR, "api", "planner.py")).read()
-FAC = open(os.path.join(APP_DIR, "fac.py")).read()
+ACTIONS = open(os.path.join(APP_DIR, "agent_actions.py")).read()
 
 NEHA, NOMESH = "neha@example.com", "nomesh@example.com"
 
@@ -69,7 +69,7 @@ class TestTaskParity(unittest.TestCase):
 		self.assertEqual(self.gaps([("Task", "TASK-1", "Open")], {"TASK-1": {NOMESH}}, is_copy=True), (["TASK-1"], []))
 
 	def test_every_saved_block_is_checked(self):
-		"""In the controller, so the UI, FAC, attach and edit paths all pass through it."""
+		"""In the controller, so the UI, assistant, attach and edit paths all pass through it."""
 		self.assertIn("\t\tself.sync_primary_task()\n\t\tself.put_person_on_tasks()\n", CONTROLLER)
 		body = body_of(CONTROLLER, "put_person_on_tasks")
 		# Frappe's own Assign To: it checks the caller may read the task and keeps other assignees
@@ -89,7 +89,7 @@ class TestTaskParity(unittest.TestCase):
 
 	def test_the_result_says_who_was_added(self):
 		self.assertIn('"added_to_tasks": doc.flags.added_to_tasks or [],', PLANNER)
-		self.assertIn('"added_to_tasks": res.get("added_to_tasks") or [],', FAC)
+		self.assertIn('"added_to_tasks": res.get("added_to_tasks") or [],', ACTIONS)
 
 	def test_create_assigned_work_permission_defense(self):
 		"""Users without Task docperm must not crash with PermissionError when creating work."""

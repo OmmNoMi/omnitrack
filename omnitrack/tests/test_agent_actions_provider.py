@@ -5,33 +5,16 @@ import unittest
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from omnitrack.fac import (
-	get_fac_tools,
-	get_consolidated_fac_tools,
+from omnitrack.agent_actions import (
 	omnitrack_session,
 	omnitrack_schedule,
 	omnitrack_workspace,
 )
 
 
-class TestFACProvider(IntegrationTestCase):
+class TestAgentActionDispatchers(IntegrationTestCase):
 	def setUp(self):
 		self.user = frappe.session.user
-
-	def test_hooks_declaration(self):
-		"""Verifies that OmniTrack properly declares fac_tools in hooks."""
-		hooks = frappe.get_hooks("fac_tools")
-		self.assertIn("omnitrack.fac.get_fac_tools", hooks)
-
-	def test_get_fac_tools_consolidated(self):
-		"""Verifies that get_fac_tools returns the 3 high-signal consolidated tools."""
-		tools = get_fac_tools(consolidated=True)
-		self.assertIsInstance(tools, list)
-		names = {t["name"] for t in tools}
-		self.assertEqual(len(names), 3)
-		self.assertIn("omnitrack_session", names)
-		self.assertIn("omnitrack_schedule", names)
-		self.assertIn("omnitrack_workspace", names)
 
 	def test_omnitrack_session_status(self):
 		"""Verifies omnitrack_session executes status action."""

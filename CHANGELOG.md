@@ -11,10 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The history importer runs from the command line only** (`bench omnitrack-import-historical`, `bench omnitrack-verify-migration`), covered by `omnitrack/tests/test_importer_access.py`.
 
 ### Added
-- **Frappe Flow support** (`omnitrack/flow_tools.py`). On a site with Flow, OmniTrack adds four Flow Tools and an OmniTrack agent: `omnitrack_lookup` reads and runs without asking; `omnitrack_session`, `omnitrack_schedule` and `omnitrack_tasks` change data and show the person what will be saved, notes in full, before they run. They call the same functions as the FAC tools, so every rule holds. A refused write is rolled back to a savepoint, because Flow commits the request after a tool fails. Synced on install, migrate, when Flow is installed later and when its first model is enabled; removed on uninstall. Flow stays optional. FAC keeps working and will be retired later (docs/OMNITRACK_FLOW_INTEGRATION.md).
-- **`omnitrack/tests/test_flow_tools.py`** (24 tests, in `test:fixtures`), **`scripts/check_flow_tools.mjs`** (in `test:static`) and 13 mutants in `run_mutation_tests.cjs`.
+- **Frappe Flow support** (`omnitrack/flow_tools.py`), through Frappe's own `flow_tools` and `flow_agents` hooks: `omnitrack/lookup` reads and runs without asking; `omnitrack/session`, `omnitrack/schedule` and `omnitrack/tasks` change data and show the person what will be saved, notes in full, before they run. `omnitrack/assistant` is an agent with all four, added once the site has an enabled Flow Model. Uninstall takes the rows out. See docs/OMNITRACK_FLOW_INTEGRATION.md.
+- **`omnitrack/tests/test_flow_tools.py`** (in `test:fixtures`) and **`scripts/check_flow_tools.mjs`** (in `test:static`), with mutants in `run_mutation_tests.cjs`.
 
 ### Removed
+- **The Frappe Assistant Core (FAC) tools**, their hooks and guide. Frappe Flow replaces them; the actions behind them are in `omnitrack/agent_actions.py`. Desktop apps that connected through FAC should use Frappe's own MCP server (`/api/v2/mcp`) instead.
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
