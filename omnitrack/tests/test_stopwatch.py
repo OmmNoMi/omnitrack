@@ -2,16 +2,18 @@
 # For license information, please see license.txt
 
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import flt, nowdate
+from frappe.utils import add_days, flt, get_datetime, nowdate
 
+from omnitrack.api.timesheet import _session_window
 from omnitrack.api import (
 	get_active_session,
 	get_workstation_data,
 	log_work_session,
+	quick_timer_punch,
 	switch_active_session,
 	sync_active_session,
 )
@@ -106,9 +108,36 @@ class TestStopwatch(FrappeTestCase):
 			from_time="11:00:00",
 			to_time="12:30:00",
 			hours=1.5,
-			notes="Item 1\nItem 2"
+			notes="Read the client brief twice, wrote the open questions down, and sent the team lead a clear reply today"
 		)
 		self.assertIsNone(get_active_session())
+
+	def test_a_past_entry_added_by_hand_keeps_the_timer(self):
+		"""Adding an earlier session while the stopwatch runs once deleted the running one."""
+		today = nowdate()
+		b = _block(work_date=today, start_time="00:10:00", end_time="00:50:00").insert()
+		start_ms = int(time.time() * 1000)
+		sync_active_session({"startTime": start_ms, "trackerNotes": "Live focus", "status": "active"})
+		past = {"from_time": "00:10:00", "to_time": "00:20:00", "notes": "Read the whole client brief twice, wrote down open questions and sent a clear reply to the team lead today", "keep_active_session": 1}
+		log_work_session(block_name=b.name, session_date=today, **past)
+		self.assertEqual(int(get_active_session()["startTime"]), start_ms)
+		past.update(from_time="00:20:00", to_time="00:30:00")
+		quick_timer_punch(action="stop", work_date=today, **past)
+		self.assertEqual(int(get_active_session()["startTime"]), start_ms)
+		# Stop still ends it
+		past.update(from_time="00:30:00", to_time="00:40:00", keep_active_session=0)
+		quick_timer_punch(action="stop", work_date=today, **past)
+		self.assertIsNone(get_active_session())
+
+	def test_a_night_block_is_not_missed_while_it_runs(self):
+		block = _block(work_date=add_days(nowdate(), -1), start_time="22:00:00", end_time="02:00:00")
+		morning = get_datetime(f"{nowdate()} 01:00:00")
+		with patch("frappe.utils.now_datetime", return_value=morning):
+			block.roll_up_sessions()
+		self.assertNotEqual(block.status, "Missed")
+		with patch("frappe.utils.now_datetime", return_value=get_datetime(f"{nowdate()} 02:01:00")):
+			block.roll_up_sessions()
+		self.assertEqual(block.status, "Missed")
 
 	def test_active_session_is_never_deleted_by_a_read(self):
 		"""A session that ran past a day is returned so the person can decide, and stays stored."""
@@ -191,6 +220,16 @@ class TestStopwatch(FrappeTestCase):
 			active = get_active_session()
 			self.assertEqual(active.get("trackerBlockName"), block_a.name)
 			self.assertEqual(int(active.get("startTime")), start_ms)
+
+	def test_a_session_starting_at_midnight_has_a_window(self):
+		"""00:00 comes back from the database as timedelta(0), which is falsy."""
+		row = frappe._dict(session_date="2026-10-08", from_time=timedelta(0), to_time=timedelta(hours=1))
+		start, end = _session_window(row)
+		self.assertEqual((str(start), str(end)), ("2026-10-08 00:00:00", "2026-10-08 01:00:00"))
+		session = frappe.new_doc("OmniTrack Work Session")
+		session.update(row)
+		session.validate()
+		self.assertEqual(session.hours, 1)
 
 	def test_multi_device_clock_skew_and_future_tolerance(self):
 		"""Ensures get_active_session does not prematurely evict sessions with near-future/skewed start times."""

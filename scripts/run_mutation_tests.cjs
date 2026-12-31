@@ -686,7 +686,7 @@ runMutationTest('The Log is saved as one run-on note', WSM,
 runMutationTest('Editing a session loses its lines', WSM,
   (code) => code.replace("log: logLines(session.notes || '', ", "log: splitNotes(session.notes || '', "), EW, 'opens its notes as Log lines');
 runMutationTest("A free entry files under the running session's Project", WSM,
-  (code) => code.replace('      project: f.project || null\n    });', '      project: selectedProject.value || null\n    });'), EW, "entry's own Project");
+  (code) => code.replace('      project: f.project || null,\n      keep_active_session: 1', '      project: selectedProject.value || null,\n      keep_active_session: 1'), EW, "entry's own Project");
 // A waiting solid button greys out legibly, not pale blue under white
 runMutationTest('A waiting Add session goes pale blue', SCP,
   (code) => code.replace(":class=\"[DISABLED_SOLID, 'enabled:!bg-blue-700", ":class=\"['enabled:!bg-blue-700"), DP, 'Add session waits in DISABLED_SOLID');
@@ -1132,6 +1132,11 @@ runMutationTest('An overnight end lands on its start day', SRC('src/utils/timesh
 runMutationTest('A day with only a running session says Nothing planned', SRC('src/views/DashboardView.vue'),
   (code) => code.replace('<div v-if="dayFocusBlocks.length > 0 || dayTimeline" class="space-y-4">', '<div v-if="dayFocusBlocks.length > 0" class="space-y-4">'), DH, 'whenever the day has anything on it');
 
+const NB = 'node scripts/check_night_blocks.mjs';
+runMutationTest('A night block is over before it starts', SRC('src/utils/blockWindow.js'),
+  (code) => code.replace('e: s + spanMins(block.start_time, block.end_time)', 'e: toMin(block.end_time)'), NB, 'a night block at 23:00');
+runMutationTest('A night block is over once midnight passes', SRC('src/utils/blockWindow.js'),
+  (code) => code.replace('(fromLastNight ? 1440 : 0)', '0'), NB, 'at 01:00 the next morning');
 const RS = 'node scripts/check_reschedule.mjs';
 runMutationTest('A missed plan cannot be rescheduled', SRC('src/App.vue'),
   (code) => code.replace('(isOpenPlan(b) || isMissedPlan(b))', 'isOpenPlan(b)'), RS, 'isBlockReschedulable');

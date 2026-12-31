@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import frappe
 from frappe import _
 from frappe.utils import (
+	cint,
 	flt,
 	getdate,
 	nowdate,
@@ -63,12 +64,14 @@ def quick_timer_punch(action="stop", duration_seconds=0, project=None, task=None
 					  deliverable_notes=None, work_nature=None,
 					  duration_hours=None, notes=None, task_nature=None,
 					  from_time=None, to_time=None, work_date=None,
-					  output_metrics=None, pairing_partner=None, session_tasks=None):
+					  output_metrics=None, pairing_partner=None, session_tasks=None,
+					  keep_active_session=0):
 	"""
 	Quick Stopwatch Punch API from Desktop / Mobile HUD / Workstation.
 	Creates/Completes a Planned Work Block and triggers attendance synthesis.
 	Supports adjusted and backdated start/end datetimes, quantitative output metrics,
 	and collaborative pairing sessions with mirrored partner timesheets.
+	``keep_active_session``: this is a past entry added by hand, so a running session goes on.
 	"""
 	user = frappe.session.user
 	today = nowdate()
@@ -212,7 +215,8 @@ def quick_timer_punch(action="stop", duration_seconds=0, project=None, task=None
 
 		# Auto-clear any in-flight active session across devices
 		try:
-			sync_active_session(None)
+			if not cint(keep_active_session):
+				sync_active_session(None)
 		except Exception:
 			pass
 		frappe.db.commit()

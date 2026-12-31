@@ -264,11 +264,11 @@ export function useWorkstationSessionModals(opts) {
       return afterSave('Work session saved', res);
     }
     if (f.mode === 'add' && block) {
-      return afterSave('Work session added', await postJSON('log_work_session', { block_name: block.name, ...times }));
+      return afterSave('Work session added', await postJSON('log_work_session', { block_name: block.name, ...times, keep_active_session: 1 }));
     }
     const mins = spanMins(f.from_time, f.to_time);
     // A free entry is filed under the Project and Activity picked in its own box, never the
-    // running session's
+    // running session's, and that session keeps running
     await postJSON('quick_timer_punch', {
       action: 'stop',
       work_date: f.session_date,
@@ -280,7 +280,8 @@ export function useWorkstationSessionModals(opts) {
       task_nature: f.nature || 'Work',
       deliverable_notes: notes,
       notes,
-      project: f.project || null
+      project: f.project || null,
+      keep_active_session: 1
     });
     afterSave('Work session added');
   };

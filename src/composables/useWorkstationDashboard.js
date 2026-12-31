@@ -2,6 +2,7 @@ import { ref, computed, watch, nextTick } from "vue";
 import { useDashboardDayNav } from "./useDashboardDayNav.js";
 import { toKind } from "../utils/activity.js";
 import { countedHours } from "../utils/countedHours.js";
+import { blockWindowOn } from "../utils/blockWindow.js";
 import { useDashboardKpis } from "./useDashboardKpis.js";
 import { useDashboardConcludedGrid } from "./useDashboardConcludedGrid.js";
 
@@ -123,16 +124,8 @@ export function useWorkstationDashboard({
       if (list.some(x => x.name === b.name)) return;
       if (isBlockCompleted(b) || b.status === 'Cancelled' || b.status === 'Rescheduled' || b.status === 'Missed') return;
       const todayStr = todayDate.value || getLocalTodayISO();
-      if (selectedDashboardDate.value === todayStr && b.start_time && b.end_time) {
-        const nowMins = nowMinute.value;
-        const [sh, sm] = b.start_time.split(':').map(Number);
-        const [eh, em] = b.end_time.split(':').map(Number);
-        const sMins = sh * 60 + (sm || 0);
-        const eMins = eh * 60 + (em || 0);
-        if (nowMins >= sMins && nowMins <= eMins) {
-          list.push(b);
-        }
-      }
+      const span = selectedDashboardDate.value === todayStr ? blockWindowOn(b, todayStr) : null;
+      if (span && nowMinute.value >= span.s && nowMinute.value <= span.e) list.push(b);
     });
     return list;
   });
@@ -153,9 +146,8 @@ export function useWorkstationDashboard({
     if (_isPastDay()) return true;
     const isToday = selectedDashboardDate.value === todayDate.value;
     if (isToday) {
-      const endMin = _minsOf(b.end_time);
-      const nowMins = nowMinute.value;
-      if (endMin > 0 && endMin <= nowMins && (!isTracking.value || trackerBoundBlock.value?.name !== b.name) && !isBlockInNow(b)) return true;
+      const span = blockWindowOn(b, todayDate.value);
+      if (span && span.e <= nowMinute.value && (!isTracking.value || trackerBoundBlock.value?.name !== b.name) && !isBlockInNow(b)) return true;
     }
     return false;
   };
@@ -172,7 +164,7 @@ export function useWorkstationDashboard({
     const nextFuture = upcoming.find(b => _minsOf(b.start_time) >= nowMins);
     if (nextFuture) return nextFuture;
 
-    const currentWindow = upcoming.find(b => _minsOf(b.end_time) > nowMins);
+    const currentWindow = upcoming.find(b => blockWindowOn(b, selectedDashboardDate.value)?.e > nowMins);
     return currentWindow || null;
   });
 
@@ -189,7 +181,7 @@ export function useWorkstationDashboard({
       const m = diff % 60;
       return m > 0 ? `Starts in ${h}h ${m}m` : `Starts in ${h}h`;
     }
-    const endMin = _minsOf(b.end_time);
+    const endMin = blockWindowOn(b, selectedDashboardDate.value)?.e ?? -1;
     if (endMin > nowMins) {
       const rem = endMin - nowMins;
       return `In progress · ${rem}m left`;
@@ -322,8 +314,7 @@ export function useWorkstationDashboard({
     if (date && date < today) return pill('Missed', 'bg-rose-50 text-rose-700', 'bg-rose-950/70 text-rose-300');
     if (date && date > today) return pill('Upcoming', 'bg-gray-100 text-gray-600', 'bg-gray-800 text-gray-300');
     const nowMin = (() => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); })();
-    const startMin = _minsOf(b.start_time);
-    const endMin = _minsOf(b.end_time);
+    const { s: startMin, e: endMin } = blockWindowOn(b, today) || { s: -1, e: -1 };
     if (endMin > startMin && nowMin >= startMin && nowMin < endMin) return pill('Now', 'bg-blue-50 text-blue-700', 'bg-blue-950/70 text-blue-300');
     if (endMin > startMin && nowMin >= endMin) return pill('Overdue', 'bg-amber-50 text-amber-700', 'bg-amber-950/70 text-amber-300');
     return pill('Today', 'bg-gray-100 text-gray-600', 'bg-gray-800 text-gray-300');
