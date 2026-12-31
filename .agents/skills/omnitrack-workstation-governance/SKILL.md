@@ -139,30 +139,25 @@ OmniTrack decouples internal time tracking from ERPNext `Timesheet` documents vi
 
 ## 6. Manager Delegation & Permission Scoping
 
-Every OmniTrack FAC tool supports the `employee` parameter (User email or Employee ID).
+Every OmniTrack Flow tool takes the `employee` parameter (User email or Employee ID).
 - When a Manager or Administrator passes `employee="user@example.com"`, OmniTrack routes the operation through `_resolve_planner_user()` and checks `can_access_user_data()`.
 - This allows managers to:
   - Plan work blocks for direct reports.
   - Review team timelines.
-  - Sign off on completed blocks using `omnitrack_approve_work_blocks(block_names=[...], employee=...)`.
+  - Sign off on completed blocks with the schedule tool: `action="approve"`, `block_names`, `employee`.
 
 ---
 
-## 7. OmniTrack FAC Tool Cheatsheet (21 Tools)
+## 7. OmniTrack Flow Tool Cheatsheet
 
-| Tool Name | Key Arguments | Purpose |
+Four tools in Frappe Flow, each taking an `action`. Details: `docs/OMNITRACK_FLOW_INTEGRATION.md`.
+
+| Tool | Actions | Asks first |
 | :--- | :--- | :--- |
-| `omnitrack_book_work_block` | `work_date`, `from_time`, `to_time`, `task_nature`, `subject`, `employee` | Book a work block (`🎯 Planned` or `⚠️ Unplanned`). |
-| `omnitrack_start_timer` | `work_block`, `task`, `deliverable_note`, `employee` | Start live stopwatch session. |
-| `omnitrack_stop_timer` | `deliverable_note`, `employee` | Conclude active session, record `to_time`, append row. |
-| `omnitrack_log_work_session` | `work_block`, `session_date`, `from_time`, `to_time`, `notes`, `employee` | Log manual completed session row. |
-| `omnitrack_get_active_session` | `employee` | Inspect running timer and live `sessionNotesList`. |
-| `omnitrack_get_daily_planner` | `work_date`, `employee` | Fetch day's planned blocks, logged sessions, and adherence. |
-| `omnitrack_approve_work_blocks` | `block_names`, `approval_notes`, `employee` | Sign off on work blocks and synthesize timesheets if mode is `On Approval`. |
-| `omnitrack_update_work_block` | `block_name`, `...fields`, `employee` | Update editable fields on today/future blocks. |
-| `omnitrack_delete_work_block` | `block_name`, `employee` | Delete unstarted block (blocked for past dates). |
-| `omnitrack_list_team_members` | `limit` | List active team members, user IDs, and roles. |
-| `omnitrack_get_team_overview` | `work_date` | View cross-team work block allocations and status. |
+| `omnitrack/lookup` | `get_workspace` (with `log_rules`), `get_tasks`, `status`, `get_block`, `analytics`, `eod_reconcile` | No |
+| `omnitrack/session` | `start`, `stop`, `discard`, `add_note`, `switch`, `log`, `adjust`, `delete` | Yes |
+| `omnitrack/schedule` | `plan`, `reschedule`, `extend`, `approve`, `update`, `cancel` | Yes |
+| `omnitrack/tasks` | `quick_create_task`, `task_workflow`, `attach_tasks`, `complete_task` | Yes |
 
 ---
 

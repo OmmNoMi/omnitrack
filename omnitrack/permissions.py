@@ -148,7 +148,7 @@ def plan_refusal(work_date, start_time=None, end_time=None):
 	"""Rule: a plan is for time still to come. A block is planned or moved to today or later,
 	never onto a day payroll has closed, and today never into a slot that has already ended (an
 	end before its start is the next morning). Time already worked is logged, not planned: the
-	blocks made to hold logged time (quick_timer_punch, fac.log_work_session) never come here.
+	blocks made to hold logged time (quick_timer_punch, agent_actions.log_work_session) never come here.
 	Returns why not, or None. src/utils/planWindow.js gives the dialogs the same answer."""
 	day = getdate(work_date or nowdate())
 	today = getdate(nowdate())

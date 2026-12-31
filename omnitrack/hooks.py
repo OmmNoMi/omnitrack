@@ -26,8 +26,6 @@ app_include_css = "omnitrack.bundle.css"
 after_install = "omnitrack.install.after_install"
 after_migrate = "omnitrack.install.after_migrate"
 before_uninstall = "omnitrack.install.before_uninstall"
-# Frappe Flow installed after OmniTrack: add OmniTrack's tools to it straight away
-after_app_install = "omnitrack.flow_tools.after_app_install"
 
 # Document Events
 # ---------------
@@ -49,10 +47,6 @@ doc_events = {
 	"Timesheet": {
 		"validate": "omnitrack.permissions.validate_timesheet_permission",
 		"on_trash": "omnitrack.permissions.validate_timesheet_trash_event"
-	},
-	# Frappe Flow (optional): the first enabled model is when the OmniTrack agent can exist
-	"Flow Model": {
-		"on_update": "omnitrack.flow_tools.on_flow_model_update"
 	}
 }
 
@@ -96,32 +90,14 @@ scheduler_events = {
 
 commands = ["omnitrack.commands.commands"]
 
-# Frappe Assistant Core (FAC) MCP Tools Integration
-# -------------------------------------------------
-# Being replaced by Frappe Flow (omnitrack/flow_tools.py); kept until FAC is removed.
-# A change to a tool goes into both. See docs/OMNITRACK_FLOW_INTEGRATION.md.
-assistant_tools = [
-	"omnitrack.fac.OmniTrackGetMyWorkspaceTool",
-	"omnitrack.fac.OmniTrackPlanWorkBlocksTool",
-	"omnitrack.fac.OmniTrackLogWorkSessionTool",
-	"omnitrack.fac.OmniTrackQuickCreateTaskTool",
-	"omnitrack.fac.OmniTrackQuickTimerActionTool",
-	"omnitrack.fac.OmniTrackStartTimerTool",
-	"omnitrack.fac.OmniTrackStopTimerTool",
-	"omnitrack.fac.OmniTrackDiscardTimerTool",
-	"omnitrack.fac.OmniTrackGetTimerStatusTool",
-	"omnitrack.fac.OmniTrackGetEODReconciliationTool",
-	"omnitrack.fac.OmniTrackSwitchTimerTool",
-	"omnitrack.fac.OmniTrackRescheduleBlockTool",
-	"omnitrack.fac.OmniTrackExtendActiveBlockTool",
-	"omnitrack.fac.OmniTrackAdjustWorkSessionTool",
-	"omnitrack.fac.OmniTrackDeleteWorkSessionTool",
-	"omnitrack.fac.OmniTrackGetAssignedTasksTool",
-	"omnitrack.fac.OmniTrackExecuteTaskWorkflowTool",
-	"omnitrack.fac.OmniTrackAttachTasksToBlockTool",
-	"omnitrack.fac.OmniTrackCompleteBlockTaskTool",
-	"omnitrack.fac.OmniTrackGetPlanVsActualTool",
-	"omnitrack.fac.OmniTrackApproveWorkBlocksTool",
-	"omnitrack.fac.OmniTrackCancelWorkBlockTool",
+# Frappe Flow
+# -----------
+# Frappe writes these to the site after every migrate and app install: the tools for any agent to
+# attach, and OmniTrack's own agent. See docs/OMNITRACK_FLOW_INTEGRATION.md.
+flow_tools = [
+	"omnitrack.flow_tools.lookup",
+	"omnitrack.flow_tools.session",
+	"omnitrack.flow_tools.schedule",
+	"omnitrack.flow_tools.tasks",
 ]
-fac_tools = "omnitrack.fac.get_fac_tools"
+flow_agents = ["omnitrack.flow_tools.agents"]

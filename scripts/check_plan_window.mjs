@@ -65,18 +65,18 @@ if (!/check_plan_date\(target_date, start_at, end_at\)/.test(carry)) problems.pu
 if (!/if plan_refusal\(target_date, start_at, end_at\):\s*target_date = getdate\(frappe\.utils\.add_days\(nowdate\(\), 1\)\)/.test(carry))
   problems.push("omnitrack/api/tasks.py reschedule_unfinished_tasks: a default day whose slot is over carries to tomorrow");
 
-if (!/for _day, s_time, e_time in slots:\s*check_plan_date\(target_date, s_time, e_time\)/.test(bodyOf("omnitrack/fac.py", "plan_work_blocks")))
-  problems.push("omnitrack/fac.py plan_work_blocks: every block is checked with check_plan_date before any is booked");
-if (!/A plan is for time still to come: refused for an earlier day, a day on or before Payroll Closed Through, or a slot today that has already ended\./.test(read("omnitrack/fac.py"))) problems.push("omnitrack/fac.py: the plan tool tells the assistant the rule");
+if (!/for _day, s_time, e_time in slots:\s*check_plan_date\(target_date, s_time, e_time\)/.test(bodyOf("omnitrack/agent_actions.py", "plan_work_blocks")))
+  problems.push("omnitrack/agent_actions.py plan_work_blocks: every block is checked with check_plan_date before any is booked");
+if (!/A plan is for time still to come: refused for an earlier day, a day on or before Payroll Closed Through, or a slot today that has already ended\./.test(read("omnitrack/flow_tools.py"))) problems.push("omnitrack/flow_tools.py: the schedule tool tells the assistant the rule");
 
 // 4. Only the assistant's logging books a block for time already worked, and lets go after
 const flagged = [];
-for (const f of ["omnitrack/fac.py", "omnitrack/api/planner.py", "omnitrack/api/stopwatch.py", "omnitrack/api/timesheet.py", "omnitrack/api/tasks.py"]) {
+for (const f of ["omnitrack/agent_actions.py", "omnitrack/api/planner.py", "omnitrack/api/stopwatch.py", "omnitrack/api/timesheet.py", "omnitrack/api/tasks.py"]) {
   if (fs.existsSync(path.join(root, f)) && /omnitrack_block_for_logged_time = True/.test(read(f))) flagged.push(f);
 }
-if (flagged.join() !== "omnitrack/fac.py") problems.push(`only fac.log_work_session books a block for logged time (set in: ${flagged.join(", ") || "nowhere"})`);
-if (!/frappe\.flags\.omnitrack_block_for_logged_time = True\s*try:\s*bk_res = book_work_block\([\s\S]*?\)\s*finally:\s*frappe\.flags\.omnitrack_block_for_logged_time = False/.test(bodyOf("omnitrack/fac.py", "log_work_session")))
-  problems.push("omnitrack/fac.py log_work_session: the logged-time flag wraps only its book_work_block, and is cleared in finally");
+if (flagged.join() !== "omnitrack/agent_actions.py") problems.push(`only agent_actions.log_work_session books a block for logged time (set in: ${flagged.join(", ") || "nowhere"})`);
+if (!/frappe\.flags\.omnitrack_block_for_logged_time = True\s*try:\s*bk_res = book_work_block\([\s\S]*?\)\s*finally:\s*frappe\.flags\.omnitrack_block_for_logged_time = False/.test(bodyOf("omnitrack/agent_actions.py", "log_work_session")))
+  problems.push("omnitrack/agent_actions.py log_work_session: the logged-time flag wraps only its book_work_block, and is cleared in finally");
 
 // 5. The dialogs and the drag say why before anything is sent, with Save waiting
 const plan = "src/components/dialogs/PlanWorkBlockDialog.vue";

@@ -1,79 +1,64 @@
 # OmniTrack and Frappe Flow
 
-Frappe Flow is the agent Frappe ships for Desk: a chat panel that runs tools on the site, as the signed-in person, and asks before it changes anything. OmniTrack adds its own tools and an "OmniTrack" agent to it, so a person can plan blocks, run and log work sessions and move tasks by talking to it.
+Frappe Flow is the agent framework inside Frappe: a chat panel in Desk that runs tools on the site as the signed-in person, and asks before it changes anything. OmniTrack adds its own tools and an agent to it, so a person can plan blocks, run and log work sessions and move tasks by talking to it.
 
-Flow is replacing Frappe Assistant Core (FAC) as the way an assistant reaches OmniTrack. Both work today and both run the same functions. FAC will be removed once Flow has been in use for a while (see "Retiring FAC" below).
+Flow is the only way an assistant reaches OmniTrack. There is no separate assistant app to install.
 
-## What gets set up
+## What Frappe sets up
 
-Nothing to configure. When Flow and OmniTrack are on the same site, OmniTrack adds:
+OmniTrack lists its tools under `flow_tools` and its agent under `flow_agents` in `hooks.py`. Frappe writes them to the site after every migrate and app install, so OmniTrack has no sync code of its own.
 
 | Flow Tool | Changes data | Asks first | What it does |
 | --- | --- | --- | --- |
-| `omnitrack_lookup` | No | No | Today's workspace and log rules, assigned tasks, the running session, one block, analytics, the end-of-day check |
-| `omnitrack_session` | Yes | Yes | Start, stop, switch, add a note, discard, log past work, adjust, delete |
-| `omnitrack_schedule` | Yes | Yes | Plan, reschedule, extend, approve, update and cancel work blocks |
-| `omnitrack_tasks` | Yes | Yes | Create a task, apply a workflow action, attach tasks to a block, tick a checklist item |
+| `omnitrack/lookup` | No | No | Today's workspace and log rules, assigned tasks, the running session, one block, analytics, the end-of-day check |
+| `omnitrack/session` | Yes | Yes | Start, stop, switch, add a note, discard, log past work, adjust, delete |
+| `omnitrack/schedule` | Yes | Yes | Plan, reschedule, extend, approve, update and cancel work blocks |
+| `omnitrack/tasks` | Yes | Yes | Create a task, apply a workflow action, attach tasks to a block, tick a checklist item |
 
-and a Flow Agent called **OmniTrack** with those four tools and instructions on the rules below. The agent needs a model, so it is made once an enabled Flow Model exists. If Flow has no model yet, enabling the first one creates the agent.
+The agent is `omnitrack/assistant`, with those four tools and instructions on the rules below. Any other agent can use the tools too. Frappe locks the rows: in Desk an admin can switch the agent on or off and change its model, and switch a tool off, but cannot make a write tool run without asking.
 
-This happens:
-- on `bench migrate` and on install, when Flow is already there;
-- when Flow is installed after OmniTrack (`after_app_install`);
-- when the first Flow Model is enabled (the `Flow Model` `on_update` hook).
-
-Uninstalling OmniTrack takes out its four tools, and the OmniTrack agent if OmniTrack made it. An agent someone else made with the same name is left alone, and so is Flow's own agent.
-
-## Why reads and writes are separate tools
-
-Flow asks the person before a tool runs only when the whole tool is marked "requires confirmation". A tool that both read and wrote would either ask before every read or never ask before a write. So every read is on `omnitrack_lookup`, which never asks, and every write is on a tool that always asks. The lookup refuses a write action, and a write tool refuses a read with "use omnitrack_lookup".
-
-Before a write runs, Flow shows the person what will happen in plain words ("Stop the running session and save it", "Delete a logged session. This cannot be undone.") and every value the agent filled in, notes in full. The person sees the exact words that will be saved in their name, and approves or denies.
-
-Flow reads "requires confirmation" from the Flow Tool row, not from the code. Each migrate sets it back on the three write tools, so a write tool cannot be switched to run without asking. An admin can still disable a tool; migrate leaves the Enabled box alone.
-
-## The rules hold here too
-
-The Flow tools are thin wrappers over the same functions the FAC tools and the page use (`omnitrack/fac.py`, then the `omnitrack/api` modules). Every rule lives in those functions, so none of it is copied:
-
-- the log window (Settings, Log Days Back) and the payroll lock, for the signed-in person;
-- nothing assumed: no start time, length, next task or cancel reason is filled in;
-- a session is saved as the page saves it, on the day it started;
-- a block is cancelled only for one of its reasons, never in the past, never while a session records on it;
-- a person sees and changes only their own work unless they are an OmniTrack manager.
-
-Schemas and tool descriptions come from the FAC tool classes for the same reason, so a change to a rule in `fac.py` reaches both.
-
-## A refusal saves nothing
-
-Flow catches a tool's error and gives its text to the model, and the request then goes on and commits. Without care, a write refused halfway through would keep whatever it had written before the refusal. Each write therefore runs inside a savepoint and is rolled back to it when it fails. The refusal's text goes to the agent, which tells the person; it is not also shown as an error box on the page.
-
-Known limit: some OmniTrack writes commit part-way through (stopwatch, planner, timesheet and task functions). Once one of those has committed, the savepoint is gone and earlier writes in the same call cannot be undone. This is the same as on the page and through FAC today, and is tracked in ROADMAP.md.
+Uninstalling OmniTrack takes its rows out (`install.py`, `_remove_flow_rows`). Frappe does not do that for an app, and a tool whose code is gone breaks every agent that has it.
 
 ## Turning it on
 
-1. Install Flow on the site and add a Flow Model (provider, model and API key) in Flow's settings.
-2. Run `bench --site <site> migrate`, or just enable the model: the OmniTrack agent appears.
-3. In Desk, open the Flow panel and pick the OmniTrack agent.
+1. In Desk, add a Flow Provider with its key and a Flow Model, and enable the model.
+2. Run `bench --site <site> migrate`. An agent needs a model, so `omnitrack/assistant` is added by the first migrate after one is enabled. The tools are there without it.
+3. Open the Flow panel and pick the agent.
 
-If the tools or agent do not appear, check the Error Log for "OmniTrack: Frappe Flow sync failed". A failed sync is logged and never stops a migrate.
+If a tool or the agent is missing, look in the Error Log for "Flow Tool … skipped" or the agent's own entry. Frappe logs a definition it cannot write and carries on with the migrate.
+
+## Why reads and writes are separate tools
+
+Flow asks the person only when the whole tool is marked `requires_confirmation`. A tool that both read and wrote would either ask before every read or never ask before a write. So every read is on `lookup`, which never asks, and every write is on a tool that always asks. The lookup refuses a write, and a write tool refuses a read with "use the lookup tool".
+
+Before a write runs, Flow shows what will happen in plain words ("Stop the running session and save it", "Delete a logged session. This cannot be undone.") and every value the agent filled in, notes in full. The person sees the exact words that will be saved in their name, and approves or denies.
+
+## The rules hold here too
+
+The tools are thin wrappers over the dispatchers in `omnitrack/agent_actions.py`, which call the same `omnitrack/api` functions as the page. Every rule lives there, so none is copied:
+
+- the log window (Settings, Log Days Back) and the payroll lock, for the signed-in person;
+- a plan is for time still to come: not an earlier day, not a day on or before Payroll Closed Through, not a slot today that has already ended;
+- nothing assumed: no start time, length, next task or cancel reason is filled in;
+- notes are the person's own words, at least 15 words per session and 10 characters per log line unless Settings say otherwise;
+- a session is saved as the page saves it, on the day it started; a refused stop or switch leaves it running;
+- a session starts, or switches, only onto the person's own open block, on the day it is planned for;
+- extend moves the block it is given, or the block being timed, and says so when there is neither;
+- a block is cancelled only for one of its reasons, never in the past, never while a session records on it;
+- a person sees and changes only their own work unless they are an OmniTrack manager.
+
+When a tool refuses, Flow rolls the call back and gives the agent the reason, which it tells the person. One limit: some OmniTrack writes commit part-way through (stopwatch, planner, timesheet and task functions), and what was committed before a later refusal stays. The page has the same limit. It is tracked in ROADMAP.md.
 
 ## When a rule changes
 
-Change the function in `omnitrack/api` (or `fac.py`), the FAC tool text, and if the change adds or renames an action, the action lists at the top of `omnitrack/flow_tools.py`. The test `test_every_fac_action_is_on_exactly_one_flow_tool` fails until every FAC action is on exactly one Flow tool.
+Change the function in `omnitrack/api` or `agent_actions.py`, then the tool text in `flow_tools.py`, and this page. A new action goes on exactly one tool: a read in `LOOKUP_ACTIONS`, a write in one of the `*_WRITES` lists with its words in `_what`. `test_every_action_is_on_exactly_one_tool` fails until it is.
 
-Tests and guards:
-- `omnitrack/tests/test_flow_tools.py` (in `npm run test:fixtures`): routing, the read/write split, rollback, the Approve text, the Flow rows and the agent. It runs without Flow installed.
-- `scripts/check_flow_tools.mjs` (in `npm run test:static`): Flow stays optional, the hooks are wired, only the lookup runs without asking, a refusal is rolled back.
-- `scripts/run_mutation_tests.cjs`: 13 mutants for the above.
+- `omnitrack/tests/test_flow_tools.py` (in `npm run test:fixtures`): the tools as Frappe's own objects, the read/write split, routing, the Approve text, the agent and the uninstall. No site needed.
+- `scripts/check_flow_tools.mjs` (in `npm run test:static`): the hooks, Flow imported in one place, only the lookup runs without asking.
+- `scripts/check_agent_actions.mjs` (in `npm run test:static`): the actions keep the page's rules and the texts tell them.
 
-## Retiring FAC
+## Desktop apps and code editors
 
-1. Ship Flow support (this) and use it side by side with FAC.
-2. Once people have moved, drop the `assistant_tools` and `fac_tools` hooks and the FAC tool classes. Keep the three dispatchers (`omnitrack_session`, `omnitrack_schedule`, `omnitrack_workspace`) and the helpers they call, since the Flow tools run them. Move them out of `fac.py` into a module with a neutral name.
-3. Move the schemas and descriptions from the FAC classes into `flow_tools.py`, and retire `check_fac_tools.mjs` into `check_flow_tools.mjs`.
-4. Remove `docs/OMNITRACK_FAC_INTEGRATION.md`.
+Claude Desktop, Cursor, Antigravity and similar apps connect to Frappe's own MCP server, not to Flow: `https://<site>/api/v2/mcp`, switched on by System Settings > Enable MCP, signed in as a person with the Desk User role. That server offers Frappe's general tools (documents, and calling a whitelisted method), and does not list the four OmniTrack tools. Its `call_method` can call the functions in `omnitrack/agent_actions.py`, for example `omnitrack.agent_actions.get_my_workspace`, and the rules above still hold because they are checked there.
 
-## Not yet checked against a live Flow
-
-This was built from Flow's source, with its `Tool` type stood in by the tests. It has not been run on a site with Flow installed. Before release: install Flow on a throwaway site, migrate, and check that the agent appears, a lookup runs without asking, a stop shows the Approve text and saves, and a refused log (outside the window) saves nothing.
+Two differences from Flow: the Approve card is Flow's, so on this route asking first is up to the connected app; and the general document tools follow the person's Frappe permissions, not OmniTrack's action rules. This comes from reading Frappe's code and has not been tried with a connected app yet.

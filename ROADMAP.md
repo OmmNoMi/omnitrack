@@ -833,7 +833,7 @@ Phase 0 → Phase 1 (dashboard first, as proof) → Phase 2 splits → Phase 3 �
   The owner's real block PWB-2026-00320 was kept. On 2026-10-07 the owner reverted its approval (made at 2026-10-06 20:56 as Administrator during testing) back to Draft. Its logged 1.44h is unchanged, and Logged shows it as "Awaiting approval". Backup taken before: `sites/ommnomi.local/private/backups/20261006_013326-ommnomi_local-database.sql.gz`.
 - The "Collaborative Sprint" pairs point at each other through `paired_block`, so Frappe refused to delete either half. The script clears `paired_block` inside the same transaction first.
 - Done (2026-10-07, second pass, on the owner's go-ahead): deleted six never-worked Administrator plans booked on the fake ToDos: PWB-2026-00007 to 00011 and 00318 ("Draft Q4 logistics SOP", "Review cold-chain telemetry API"). Also deleted 28 OmniTrack Work Session rows whose blocks (PWB-2026-00194 to 00222) an old test had removed with a raw delete on 2026-09-25. Now 128 blocks and 11 ToDos remain. No child rows are orphaned and no block points at a missing ToDo. Logged for this week went from 8.0h to 2.5h.
-- Root cause to fix: these tests still write to the shared site and leave data behind. `tests/test_fac.py`, `test_collaborative_pairing.py`, and tests using `test1@example.com` (`test_timesheet_capture_perfection`, `test_block_notifications`, `test_temporal_governance`, `test_planned_work_block`) need tearDown cleanup with no commits, and should run on a throwaway site.
+- Root cause to fix: these tests still write to the shared site and leave data behind. `tests/test_agent_actions.py`, `test_collaborative_pairing.py`, and tests using `test1@example.com` (`test_timesheet_capture_perfection`, `test_block_notifications`, `test_temporal_governance`, `test_planned_work_block`) need tearDown cleanup with no commits, and should run on a throwaway site.
 - Duplicate real ToDos, probably a double import ("invite all users of otc", "review data mapping sheet", "create the articulation A12345"). Owner to decide.
 - Hardcoded fake people in code:
   - `api/workstation.py` adds a `standard_members` list (Alex Vance, Elena Rostova …) to the team, and its team query includes Guest and Website Users.
@@ -1352,11 +1352,13 @@ Open:
 - `src/components/dialogs/TaskWorkflowModal.vue` is still imported nowhere (see above). Delete it with the owner's go-ahead.
 - Server test for `update_work_block(cancel_note=…)` (the comment is added, escaped, only on Cancelled). Not run yet: ommnomi.local is the only site with OmniTrack.
 
-## The FAC tools keep the page's rules (2026-10-12)
+## The assistant's actions keep the page's rules (2026-10-12)
+
+These were Frappe Assistant Core (FAC) tools then. Since 2026-12-31 the same functions are in `omnitrack/agent_actions.py` and Frappe Flow runs them.
 
 The owner: what was done today must hold for the FAC-based OmniTrack tools too, so time can be run through an assistant (MCP via Frappe Assistant Core) as well as on the page.
 
-Done (`omnitrack/fac.py`):
+Done (now `omnitrack/agent_actions.py`):
 - `get_my_workspace` returns `log_rules`: `log_days_back`, `payroll_closed_through`, `can_log_from`, the note minimums and the rules in plain words, so an assistant knows the window before it tries.
 - Logging checks the window for whoever is asking, and assumes nothing. A missing length is refused; it used to log half an hour. A new block needs its start; it used to go at 09:00. With no task or project, time no longer goes on the day's first block. It never joins a cancelled or rescheduled block.
 - Booking a task's block needs its start and end (or length). It used to go at 10:00 for an hour.
@@ -1366,15 +1368,14 @@ Done (`omnitrack/fac.py`):
 - Discard with nothing running says so; it used to report success. It returns what was thrown away.
 - Adjust keeps the session's day; it used to move every session it touched to today.
 - Cancel is a tool (`omnitrack_cancel_work_block`, and `omnitrack_schedule` action `cancel`). It takes the DocType's reasons only, with an optional note. The server now refuses a past block, one already cancelled or rescheduled, and one a session records on, for the page and the assistant alike (`planner._check_cancellable`).
-- Delete, discard and cancel tell the assistant to ask the person first, naming the entry. No tool text tells the old rules (3 characters, today and yesterday). `docs/OMNITRACK_FAC_INTEGRATION.md` was rewritten to match.
-- Guarded by `check_fac_tools.mjs` (in `test:static`), `TestComposeWrapNote` (test:fixtures) and 36 mutants. The refusals were checked on ommnomi.local without saving anything.
+- Delete, discard and cancel tell the assistant to ask the person first, naming the entry. No tool text tells the old rules (3 characters, today and yesterday). The guide was rewritten to match.
+- Guarded by `check_agent_actions.mjs` (in `test:static`), `TestComposeWrapNote` (test:fixtures) and 36 mutants. The refusals were checked on ommnomi.local without saving anything.
 
 Open:
-- The end-of-day audit and `get_my_workspace` use a fixed 8-hour day (`fac.py`, `target_hrs = 8.0`). It belongs in OmniTrack Settings, or the employee's shift.
-- A blockless session stopped through FAC goes through `log_work_session`, not `quick_timer_punch` as on the page, so its ticked session tasks (`sessionTasks`) are not saved.
+- The end-of-day audit and `get_my_workspace` use a fixed 8-hour day (`agent_actions.py`, `target_hrs = 8.0`). It belongs in OmniTrack Settings, or the employee's shift.
+- A blockless session stopped through an assistant goes through `log_work_session`, not `quick_timer_punch` as on the page, so its ticked session tasks (`sessionTasks`) are not saved.
 - Stop rounds a session shorter than 3 minutes up to 0.05 hours. Check what the page does and match it.
-- `OmniTrackUpdateWorkBlockTool` and `OmniTrackGetWorkBlockTool` are in `get_fac_tools(consolidated=False)` but not in hooks' `assistant_tools`. Register them, or say why not.
-- The new `test_fac.py` cases (nothing assumed, log rules, cancel reasons) have not run: they need a site, and ommnomi.local is the only one with OmniTrack. Run them on a throwaway site with the owner's OK.
+- The new `test_agent_actions.py` cases (nothing assumed, log rules, cancel reasons) have not run: they need a site, and ommnomi.local is the only one with OmniTrack. Run them on a throwaway site with the owner's OK.
 
 ## Back closes what is open, then goes to Dashboard (issue #15, 2026-10-22)
 
@@ -1570,18 +1571,19 @@ Open:
 - Two production rows still hold the bad hours (342.5h and one more). Correcting them is a data change on ommnomi.in and needs the owner's yes.
 - Cmd+D and Cmd+E can still act on the page behind an open dialog. "/" and the letter shortcuts are fixed, these two are not.
 - One of the long sessions overlaps another on the same day (Oct 7). Check it once the hours are corrected.
-- Stop through the server path (`fac.py`) has no day-long check of its own. The new validation refuses the save there, but the person gets the error, not the Adjust box.
+- Stop through the server path (`agent_actions.py`) has no day-long check of its own. The new validation refuses the save there, but the person gets the error, not the Adjust box.
 - Plain `bench run-tests` stops on ommnomi.local before any OmniTrack test, because ERPNext's test records need setup data the site does not have. The new rule's tests pass with `--skip-before-tests` (10 of 10 in `test_planned_work_block`).
 - A tenant using a manager's view may one day need to log time for someone else. Today nobody can, and the dialog says it is your own.
 - The "Next day" toggle on End, and the 30-minute "still working?" rule, are still waiting for a decision.
 - The server still sends its "still working?" push from a stored copy that can lag the page by minutes. The page now ignores a push that its own rule does not agree with, but a closed tab or a phone can still get a push that is minutes early. The page could refresh that copy whenever a line is written, or the server could skip the push while the copy is recent.
 
-### Frappe Flow replaces FAC (2026-12-05)
+### Frappe Flow replaces FAC (2026-12-05, finished 2026-12-31)
 
-Done in the working tree (not yet committed): OmniTrack's tools and an OmniTrack agent in Frappe Flow (`omnitrack/flow_tools.py`, `docs/OMNITRACK_FLOW_INTEGRATION.md`). FAC still works alongside.
+The owner: use Frappe Flow only, and build on what Frappe already has. Done: the FAC tool classes, hooks and guide are gone; the actions moved to `omnitrack/agent_actions.py`; four tools and an agent reach Flow through Frappe's own `flow_tools` and `flow_agents` hooks; OmniTrack's own sync, savepoints and optional-app code are gone. The version before this targeted a separate `flow` app, so on a site with Frappe's built-in Flow it added nothing.
 
 Open:
-- **Check it against a live Flow.** Built from Flow's source with its `Tool` stood in by the tests; never run on a site with Flow. On a throwaway site: install Flow, add a model, migrate; then check the agent appears, a lookup runs without asking, a stop shows the Approve text and saves, a log outside the window is refused and saves nothing, and uninstalling OmniTrack leaves no OmniTrack rows in Flow.
-- **Writes that commit part-way cannot be fully undone.** `_run_write` rolls a refused write back to a savepoint, but several functions call `frappe.db.commit()` mid-way (`api/stopwatch.py`, `api/planner.py`, `api/timesheet.py`, `api/tasks.py`). After that commit the savepoint is gone, so a refusal later in the same call keeps the earlier writes. The page and FAC have the same gap. Each mid-way commit should either go (let the request commit) or come after every check that can refuse.
-- **Retire FAC** once people use Flow: drop the `assistant_tools` and `fac_tools` hooks and the FAC tool classes; move the three dispatchers and their helpers out of `fac.py` into a neutral module; move the schemas and descriptions into `flow_tools.py`; fold `check_fac_tools.mjs` into `check_flow_tools.mjs`; remove the FAC guide. Steps are in the Flow guide.
-- **Flow is new and may move.** The sync uses Flow's DocType and field names (Flow Tool, Flow Agent, Flow Agent Tool, Flow Model, `requires_confirmation`, `is_system_generated`). A Flow release that renames them makes the sync fail; it is logged as "OmniTrack: Frappe Flow sync failed" and never stops a migrate. Re-check on each Flow upgrade.
+- **Try approve and switch with a real model.** On 31 December 2026 two Gemini models (3.5 and 3.1 Flash Lite) ran the tools on a throwaway site (Frappe 16.60.2). They picked the right tool for plan, reschedule, cancel, log, adjust, new task, close task, attach checklist item, start, stop and analytics. Every save asked first, Deny saved nothing, short notes were refused, and one employee could not find or cancel another's block. Two faults came up and are fixed: extend did nothing on a block that was not being timed, and the timer could start on a block planned for another day. The fixes have site tests but have not been run again with a real model.
+- **Stop and switch may save the wrong time on a server that runs on UTC.** `quick_timer_action` (stop) and two places in `api/stopwatch.py` turn the start time into a date with `datetime.fromtimestamp`, which uses the server's clock, not the site's. Not reproduced yet. Start already uses `convert_utc_to_system_timezone`; the others could do the same.
+- **34 site tests fail, on `develop` too.** Same tests, same count before and after this change: `test_planned_work_block` 19, `test_timesheet_capture_perfection` 4, `test_agent_actions` 3 (was `test_fac`), `test_temporal_governance` 3, `test_collaborative_pairing` 2, and 1 each in `test_block_notifications`, `test_stopwatch`, `test_utils`. Causes seen: notes shorter than 15 words, a `flagged_reason` field that no longer exists, deleting a block that has sessions, `test_omnitrack_vue_template_render` looking for the app inside `omnitrack.html` in a way that no longer finds it, and tests that depend on the time of day. Decide for each one whether the test or the code is wrong. Run each file in its own process: one test closes the database connection, and in a single run that adds 15 false errors.
+- **Writes that commit part-way cannot be fully undone.** Flow rolls a refused tool back, but several functions call `frappe.db.commit()` mid-way (`api/stopwatch.py`, `api/planner.py`, `api/timesheet.py`, `api/tasks.py`), so a refusal later in the same call keeps the earlier writes. The page has the same gap. Each mid-way commit should either go (let the request commit) or come after every check that can refuse.
+- **Uninstall clean-up belongs in Frappe.** Frappe adds an app's Flow rows and never removes them. Worth raising upstream; then `_remove_flow_rows` can go.
