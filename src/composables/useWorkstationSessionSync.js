@@ -181,7 +181,10 @@ export function useWorkstationSessionSync({
     } catch (e) {}
   };
 
-  const syncActiveSession = (immediate = false) => {
+  // resumed: the person started or kept this very session, so the server takes it even though a
+  // session with the same start was ended before. Sent until one save has gone through.
+  let _resumedStart = 0;
+  const syncActiveSession = (immediate = false, resumed = false) => {
     if (!isTracking.value) {
       markSessionEnded();
       localStorage.removeItem('omnitrack_active_session');
@@ -194,6 +197,7 @@ export function useWorkstationSessionSync({
     _lastLocalUpdate = Date.now();
 
     const curStart = Number(startTime.value) || (Date.now() - (trackerSeconds.value * 1000));
+    if (resumed) _resumedStart = curStart;
     own.note(curStart, trackerBlockName.value);
     const payload = {
       startTime: curStart,
@@ -216,16 +220,17 @@ export function useWorkstationSessionSync({
     } catch (e) {}
 
     const sendToServer = () => {
-      postJSON('sync_active_session', { session_data: payload }).catch(reportSyncFailure);
+      const session_data = _resumedStart === curStart ? { ...payload, resumed: 1 } : payload;
+      postJSON('sync_active_session', { session_data }).then((res) => {
+        if (_resumedStart === curStart) _resumedStart = 0;
+        // Stopped on another tab or device while this one had not heard of it yet
+        if (res && res.status === 'ended') handleRemoteSessionCleared({ authoritative: true, startTime: curStart });
+      }).catch(reportSyncFailure);
     };
 
-    if (immediate) {
-      if (_syncDebounceTimer) clearTimeout(_syncDebounceTimer);
-      sendToServer();
-    } else {
-      if (_syncDebounceTimer) clearTimeout(_syncDebounceTimer);
-      _syncDebounceTimer = setTimeout(sendToServer, 500);
-    }
+    if (_syncDebounceTimer) clearTimeout(_syncDebounceTimer);
+    if (immediate) sendToServer();
+    else _syncDebounceTimer = setTimeout(sendToServer, 500);
   };
 
   const restoreActiveSession = (sessionData) => {

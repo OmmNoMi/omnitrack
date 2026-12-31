@@ -1132,6 +1132,11 @@ runMutationTest('An overnight end lands on its start day', SRC('src/utils/timesh
 runMutationTest('A day with only a running session says Nothing planned', SRC('src/views/DashboardView.vue'),
   (code) => code.replace('<div v-if="dayFocusBlocks.length > 0 || dayTimeline" class="space-y-4">', '<div v-if="dayFocusBlocks.length > 0" class="space-y-4">'), DH, 'whenever the day has anything on it');
 
+const LS = 'node scripts/check_session_restore.mjs';
+runMutationTest('A tab keeps a timer that was stopped elsewhere', SRC('src/composables/useWorkstationSessionSync.js'),
+  (code) => code.replace("if (res && res.status === 'ended') handle", "if (false) handle"), LS, 'closes the timer here too');
+runMutationTest('A session kept after a refused Stop is refused again', SRC('src/composables/useWorkstationApi.js'),
+  (code) => code.replace(/(restoreActiveSession\(keptSession\);\s*syncActiveSession\(true), true/, '$1'), LS, 'kept after a refused Stop');
 const RS = 'node scripts/check_reschedule.mjs';
 runMutationTest('A missed plan cannot be rescheduled', SRC('src/App.vue'),
   (code) => code.replace('(isOpenPlan(b) || isMissedPlan(b))', 'isOpenPlan(b)'), RS, 'isBlockReschedulable');
@@ -1656,6 +1661,12 @@ runMutationTest('The server keeps an old log for a new session', SRC('omnitrack/
   (code) => code.replace(' or int(stored.get("startTime") or 0) != int(incoming.get("startTime") or 0):', ':'), SLT, 'test_a_different_session_or_none_stored_is_stored');
 runMutationTest('The sync skips the newer-log check', SRC('omnitrack/api/stopwatch.py'),
   (code) => code.replace('\tclean_data = keep_newer_lines(get_active_session(user=target_user), clean_data)\n', ''), SLT, 'test_every_sync_goes_through_it');
+runMutationTest('The reminder job writes the running session on its own', SRC('omnitrack/notifications.py'),
+  (code) => code.replace('\t\t\t\tstamp_active_session(user,', '\t\t\t\tfrappe.cache.hset("omnitrack:active_session", user, data)\n\t\t\t\tstamp_active_session(user,'), SLT, 'test_every_write_goes_through_the_one_writer');
+runMutationTest('A sync writes from an old view of the tables', SRC('omnitrack/api/stopwatch.py'),
+  (code) => code.replace('\tfrappe.db.commit()\n\tfor attempt', '\tfor attempt'), SLT, 'test_the_writer_starts_from_a_fresh_view_and_holds_the_person');
+runMutationTest('Two syncs of one person write at once', SRC('omnitrack/api/stopwatch.py'),
+  (code) => code.replace('frappe.db.get_value("User", user, "name", for_update=True)', 'pass'), SLT, 'test_the_writer_starts_from_a_fresh_view_and_holds_the_person');
 
 const PR = 'node scripts/check_prompts.mjs';
 runMutationTest('When did you start? focuses the planned start', SRC('src/components/dialogs/StartTimeChoiceModal.vue'),

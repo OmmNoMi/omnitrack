@@ -46,6 +46,12 @@ for (const [ev, what] of [["confirm-working", "keep it running"], ["adjust", "ad
 need(!/\$emit\('(stop|discard)/.test(modal), "InactivityGovernorModal.vue: never stops or discards the running session from one press");
 need(/label="Keep working"\s+data-autofocus/.test(modal), "InactivityGovernorModal.vue: Keep working is the answer focus starts on");
 
+// A session ended on another tab is not sent back up; one the person starts or keeps is
+need(/res\.status === 'ended'\) handleRemoteSessionCleared\(\{ authoritative: true/.test(sync), "useWorkstationSessionSync.js: a save refused as ended closes the timer here too");
+const calls = read("src/composables/useWorkstationApi.js");
+need(/restoreActiveSession\(keptSession\);\s*syncActiveSession\(true, true\);/.test(calls), "useWorkstationApi.js: a session kept after a refused Stop is sent as resumed");
+need(/setLastLocalUpdate\(Date\.now\(\)\);\s*syncActiveSession\(true, true\);/.test(calls), "useWorkstationApi.js: a session the person starts is sent as resumed");
+
 if (problems.length) {
   console.error("FAIL: a running session is kept until its person decides\n  " + problems.join("\n  "));
   process.exit(1);

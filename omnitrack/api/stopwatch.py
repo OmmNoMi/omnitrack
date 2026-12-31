@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import frappe
 from frappe import _
 from frappe.utils import (
+	cint,
 	flt,
 	getdate,
 	nowdate,
@@ -37,6 +38,10 @@ from omnitrack.api.timesheet import (
 	create_timesheet_from_work_block,
 	log_work_session,
 )
+
+
+# How often a write of the running session is tried when it clashes with another one
+WRITE_ATTEMPTS = 3
 
 
 def _punch_sessions(day, start_t, end_t, hours, notes, nature):
@@ -212,7 +217,7 @@ def quick_timer_punch(action="stop", duration_seconds=0, project=None, task=None
 
 		# Auto-clear any in-flight active session across devices
 		try:
-			sync_active_session(None)
+			sync_active_session(None, logged=True)
 		except Exception:
 			pass
 		frappe.db.commit()
@@ -257,11 +262,56 @@ def _caller_may_act_for(user, method):
 	return user
 
 
+# The start of the session each person last stopped or discarded
+ENDED_SESSION_KEY = "omnitrack:ended_session"
+LOGGED_SESSION_KEY = "omnitrack:logged_session"
+
+
+def write_active_session(user, write):
+	"""Runs ``write`` as the only writer of this person's running session, commits, and returns its result.
+
+	Two syncs of one session often land together (two tabs, or a log line and the autosave).
+	MariaDB refuses a write to a row that changed after the request's first read, so one of them
+	failed. Inside a Stop that also undid the session just logged, and the Stop still said it was
+	saved. So the caller's own work is committed first, which also ends its old view of the
+	tables; the person's User row is held while writing; and a clash with some other default of
+	theirs is tried again. ``write`` must be safe to run twice.
+	"""
+	frappe.db.commit()
+	for attempt in range(WRITE_ATTEMPTS):
+		try:
+			frappe.db.get_value("User", user, "name", for_update=True)
+			result = write()
+			frappe.db.commit()
+			return result
+		except frappe.QueryDeadlockError:
+			frappe.db.rollback()
+			if attempt == WRITE_ATTEMPTS - 1:
+				raise
+
+
+def stamp_active_session(user, start_time, stamps):
+	"""Adds times (a heartbeat, a reminder sent) to the stored session. The caller read it earlier,
+	so its own copy may be old: only the times are written, and only while that session still runs."""
+
+	def write():
+		stored = get_active_session(user=user)
+		if not stored or int(flt(stored.get("startTime"))) != int(flt(start_time)):
+			return False
+		stored.update(stamps)
+		frappe.db.set_default("omnitrack_active_session", json.dumps(stored), parent=user)
+		frappe.cache.hset("omnitrack:active_session", user, stored)
+		return True
+
+	return write_active_session(user, write)
+
+
 @frappe.whitelist()
-def sync_active_session(session_data=None, user=None):
+def sync_active_session(session_data=None, user=None, logged=False):
 	"""
 	Synchronizes the in-flight stopwatch session across devices (Desktop, Mobile PWA, Tablet).
 	Persists to high-speed Redis cache and durable database storage (tabDefaultValue).
+	``logged``: the session being cleared has just been saved as work, so nothing brings it back.
 	"""
 	target_user = _caller_may_act_for(user, "sync_active_session") or _resolve_planner_user() or frappe.session.user
 	if not target_user or target_user == "Guest":
@@ -275,18 +325,22 @@ def sync_active_session(session_data=None, user=None):
 
 	# If session_data is empty or status is stopped/cleared, delete the active session
 	if not session_data or session_data.get("status") in ("stopped", "cleared", "discarded"):
-		# Says which session ended, so a device that already started the next one keeps it
-		prev = frappe.cache.hget("omnitrack:active_session", target_user)
-		cleared_start = int(flt(prev.get("startTime") or 0)) if isinstance(prev, dict) else 0
-		frappe.cache.hdel("omnitrack:active_session", target_user)
-		frappe.defaults.clear_default("omnitrack_active_session", parent=target_user)
-		frappe.db.set_default("omnitrack_active_session", None, parent=target_user)
-		frappe.db.sql(
-			"DELETE FROM `tabDefaultValue` WHERE defkey = 'omnitrack_active_session' AND parent = %(user)s",
-			{"user": target_user}
-		)
-		frappe.clear_cache(user=target_user)
-		frappe.db.commit()
+		def clear():
+			# Says which session ended, so a device that already started the next one keeps it
+			prev = get_active_session(user=target_user)
+			started = int(flt(prev.get("startTime") or 0)) if prev else 0
+			if started:
+				frappe.cache.hset(ENDED_SESSION_KEY, target_user, started)
+			if logged:
+				# The Stop has often cleared the clock already, a moment before its log is saved
+				done = started or int(flt(frappe.cache.hget(ENDED_SESSION_KEY, target_user)))
+				frappe.cache.hset(LOGGED_SESSION_KEY, target_user, done)
+			frappe.defaults.clear_default("omnitrack_active_session", parent=target_user)
+			frappe.cache.hdel("omnitrack:active_session", target_user)
+			frappe.clear_cache(user=target_user)
+			return started
+
+		cleared_start = write_active_session(target_user, clear)
 		try:
 			frappe.publish_realtime("omnitrack:active_session_cleared", {"user": target_user, "startTime": cleared_start}, user=target_user)
 		except Exception:
@@ -321,17 +375,27 @@ def sync_active_session(session_data=None, user=None):
 		"status": "active"
 	}
 
-	# A tab or device holding an older copy of the log never overwrites a newer one
 	from omnitrack.utils.session_lines import keep_newer_lines
-	clean_data = keep_newer_lines(get_active_session(user=target_user), clean_data)
 
-	# 1. High-speed cache
-	frappe.cache.hset("omnitrack:active_session", target_user, clean_data)
+	def store():
+		nonlocal clean_data
+		# A tab that has not heard of the Stop yet still sends the session it ended. Taking it
+		# would bring the timer back, and the same hours would be logged twice.
+		if int(flt(frappe.cache.hget(ENDED_SESSION_KEY, target_user))) == start_time:
+			# Kept after a Stop whose answer was lost: if that Stop did save, its hours are logged
+			saved = int(flt(frappe.cache.hget(LOGGED_SESSION_KEY, target_user))) == start_time
+			if saved or not cint(session_data.get("resumed")):
+				return False
+			frappe.cache.hdel(ENDED_SESSION_KEY, target_user)
+		# A tab or device holding an older copy of the log never overwrites a newer one
+		clean_data = keep_newer_lines(get_active_session(user=target_user), clean_data)
+		# The durable copy first, so a refused write leaves the cache as it was
+		frappe.db.set_default("omnitrack_active_session", json.dumps(clean_data), parent=target_user)
+		frappe.cache.hset("omnitrack:active_session", target_user, clean_data)
+		return True
 
-	# 2. Durable database persistence
-	json_str = json.dumps(clean_data)
-	frappe.db.set_default("omnitrack_active_session", json_str, parent=target_user)
-	frappe.db.commit()
+	if not write_active_session(target_user, store):
+		return {"status": "ended", "startTime": start_time}
 
 	try:
 		frappe.publish_realtime("omnitrack:active_session_updated", clean_data, user=target_user)
@@ -456,7 +520,7 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 def heartbeat_active_session():
 	"""
 	Phase 4 Heartbeat Governor:
-	Extends active running session heartbeat, updates lastActivityTime in Redis cache,
+	Extends active running session heartbeat, updates its lastActivityTime,
 	and refreshes device presence telemetry.
 	"""
 	user = frappe.session.user
@@ -465,10 +529,8 @@ def heartbeat_active_session():
 	active = get_active_session(user=user)
 	if active and active.get("status") == "active":
 		now_ms = int(datetime.now().timestamp() * 1000)
-		active["lastActivityTime"] = now_ms
-		active["lastUpdated"] = now_ms
-		frappe.cache.hset("omnitrack:active_session", user, active)
-		return {"status": "success", "lastActivityTime": now_ms}
+		if stamp_active_session(user, active.get("startTime"), {"lastActivityTime": now_ms, "lastUpdated": now_ms}):
+			return {"status": "success", "lastActivityTime": now_ms}
 	return {"status": "no_active_session"}
 
 

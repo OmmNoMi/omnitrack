@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **A late save after Stop**: another tab or device that had not heard of the Stop sent the session again and the timer came back, so the same hours could be logged twice. The server refuses a session that was just ended (`ENDED_SESSION_KEY`) unless the person started or kept it (`resumed`). One already saved as work never comes back, even if the answer to that Stop was lost.
+- **Two timer syncs landing together**: one failed with "Record has changed since last read", and when that happened inside a Stop, the session just logged was undone while Stop still said it was saved. Every write of the running session now goes through `write_active_session` (`omnitrack/api/stopwatch.py`), one at a time per person. The reminder job and the heartbeat add only their own times, so neither puts back an older log or an ended session.
+- **`omnitrack/tests/test_session_overlap.py`** plays the clash with two database connections; `test_session_lines.py` refuses a write that goes round the writer.
 - **Duplicate `OmniTrack` desktop tile**: the exported fixture still carried the pre-rename identity `OmniTrack Operations & Workforce Cockpit` while `install.py` ensured `OmniTrack`, so the site maintained one record and shipped the other. Fixture and `install.py` now agree on `OmniTrack`.
 
 ### Added

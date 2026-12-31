@@ -413,9 +413,8 @@ def check_active_timesheet_reminders():
 		# Persist alert timestamps back so we throttle cleanly
 		if session_updated:
 			try:
-				frappe.cache.hset("omnitrack:active_session", user, data)
-				frappe.db.set_default("omnitrack_active_session", json.dumps(data), parent=user)
-				frappe.db.commit()
+				from omnitrack.api.stopwatch import stamp_active_session
+				stamp_active_session(user, start_time, {k: data[k] for k in ("lastInactivityAlertTime", "lastOverrunAlertTime") if k in data})
 			except Exception:
 				pass
 
