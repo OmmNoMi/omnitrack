@@ -67,11 +67,23 @@ need(AA, qct, /if not block_end and flt\(expected_time\) <= 0:\n\t\t\tfrappe\.th
 const sw = pyBlock(actions, "def switch_timer(");
 need(AA, sw, /if not \(target_block or target_task\):\n\t\tfrappe\.throw/, "switch needs what comes next");
 
+// The timer once started today on tomorrow's block; the page's Start session shows only on today's (canStart)
+const own = pyBlock(actions, "def _check_session_block(");
+need(AA, own, /if block\.employee != user:\n\t\tfrappe\.throw/, "a session runs on the person's own block");
+need(AA, own, /if getdate\(block\.work_date\) != getdate\(day\):\n\t\tfrappe\.throw/, "a session runs on a block planned for its day");
+need(AA, sw, /_check_session_block\(target_block, nowdate\(\)[\s\S]*return switch_active_session\(/, "switch checks the block's day before it saves the running session");
+// extend once dropped block_name, and answered "no_active_block" to a person who had approved it
+const ext = pyBlock(actions, "def extend_active_block(");
+need(AA, ext, /if not block_name:\n\t\tfrappe\.throw/, "extend with no block is refused, not quietly skipped");
+need(AA, ext, /update_work_block\(block_name=block_name, end_time=new_end/, "a block nobody is timing is extended by update_work_block's rules");
+need(AA, pyBlock(actions, "def omnitrack_schedule("), /extend_active_block\([^)]*block_name=block_name\)/, "omnitrack_schedule passes extend its block");
+
 // 4. A session is saved as the page saves it
 const qta = pyBlock(actions, "def quick_timer_action(");
 const branch = (name) => (qta.match(new RegExp(`elif action ${name}:[\\s\\S]*?(?=\\n\\telif |\\n\\telse:)`)) || [""])[0];
 // Starting over a running session once threw it away, unsaved
 need(AA, branch('== "start"'), /if running and running\.get\("status"\) == "active":\n[\s\S]*?frappe\.throw\(_\("Not started\. A session is already running/, "start refuses while a session runs");
+need(AA, branch('== "start"'), /if block_name:\n[\s\S]*?convert_utc_to_system_timezone\([\s\S]*?_check_session_block\(block_name, started\.date\(\)[\s\S]*sync_active_session\(session_data/, "start checks the block's day, by the site's clock, before it starts");
 need(AA, branch('== "start"'), /"trackerNotes": title,/, "start keeps the title apart from the log lines (it was saved twice)");
 need(AA, branch('== "start"'), /frappe\.throw\(_\("Not started\. \{0\} is not a time/, "an unreadable start_time is refused, not read as now");
 const stop = branch('== "stop"');

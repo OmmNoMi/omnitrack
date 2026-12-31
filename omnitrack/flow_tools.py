@@ -130,7 +130,11 @@ def _what(action, args):
 		"delete": _("Delete a logged session. This cannot be undone."),
 		"plan": _("Plan {0} work block(s)").format(n),
 		"reschedule": _("Move a work block"),
-		"extend": _("Extend the active block by {0} minutes").format(args.get("extend_minutes") or 30),
+		"extend": (
+			_("Extend block {0} by {1} minutes").format(args["block_name"], args.get("extend_minutes") or 30)
+			if args.get("block_name")
+			else _("Extend the block being timed by {0} minutes").format(args.get("extend_minutes") or 30)
+		),
 		"approve": _("Approve work blocks"),
 		"update": _("Change a work block"),
 		"cancel": _("Cancel a work block"),
@@ -196,14 +200,14 @@ SESSION_PROPERTIES = {
 	"session_date": {"type": "string", "description": "Date of work (YYYY-MM-DD) for 'log'; for 'adjust' only to move it to another day."},
 	"session_name": {"type": "string", "description": "Child session row ID (for 'adjust' or 'delete')."},
 	"start_time": {"type": "string", "description": "For 'start': when it began (HH:MM:SS), if earlier than now."},
-	"target_block": {"type": "string", "description": "New target block ID (for 'switch' action)."},
+	"target_block": {"type": "string", "description": "For 'switch': the next block, one planned for today."},
 	"nature": {"type": "string", "description": "The activity: 'Work', 'Break' or 'Away' (default 'Work')."},
 	"employee": {"type": "string", "description": "Target employee email (defaults to current user)."},
 }
 
 SCHEDULE_PROPERTIES = {
 	"blocks": {"type": "array", "description": "List of block objects with start_time, end_time, project, task, deliverable_notes."},
-	"block_name": {"type": "string", "description": "Target block ID to reschedule or extend."},
+	"block_name": {"type": "string", "description": "The block to reschedule, extend, update, approve or cancel. For 'extend', leave it out only for the block being timed."},
 	"new_date": {"type": "string", "description": "Target date for reschedule (YYYY-MM-DD)."},
 	"new_start_time": {"type": "string", "description": "New start time (HH:MM:SS)."},
 	"new_end_time": {"type": "string", "description": "New end time (HH:MM:SS)."},
@@ -259,9 +263,9 @@ TASKS_DESCRIPTION = (
 )
 SESSION_DESCRIPTION = (
 	"Unified tracker for live stopwatch sessions and logged Work Sessions. "
-	"Actions: 'start' (starts a session; refused while one runs), 'stop' (saves the running session: title, log lines, then notes as the last line), "
+	"Actions: 'start' (starts a session; refused while one runs, or on a block planned for another day: move the block first, or start without it), 'stop' (saves the running session: title, log lines, then notes as the last line), "
 	"'discard' (throws it away unsaved: ask the person first), "
-	"'add_note' (adds a log line), 'switch' (saves the running session and starts target_block or task), "
+	"'add_note' (adds a log line), 'switch' (saves the running session and starts target_block, one planned for today, or task), "
 	"'log' (records finished work: hours or from_time/to_time; nothing is assumed), 'adjust' (a logged session's time or notes; it keeps its day unless session_date moves it), "
 	"'delete' (a logged session, per OmniTrack Settings > allow_session_deletion: ask the person first, naming the entry). "
 	"Dates: an employee's last log_days_back days (default 15, today is day 1), a manager any day, nobody on or before payroll_closed_through. "
@@ -270,7 +274,7 @@ SESSION_DESCRIPTION = (
 SCHEDULE_DESCRIPTION = (
 	"Manages Planned Work Blocks and commitments. "
 	"Actions: 'plan' (batch schedules work blocks for a day), 'reschedule' (moves an unworked block to a new date/time; the original stays, marked Rescheduled), "
-	"'extend' (extends scheduled end of active block by minutes), 'approve' (manager approval for employee blocks), "
+	"'extend' (moves a block's planned end later by extend_minutes: block_name, or the block being timed), 'approve' (manager approval for employee blocks), "
 	"'update' (a block's date, times or deliverable notes), "
 	"'cancel' (cancels a block for the person's cancel_reason: ask them first, naming the block, and never pick the reason; "
 	"refused for a past block, one already cancelled, or one a session is recording on). "

@@ -195,6 +195,8 @@ class TestWhatThePersonIsAsked(FlowCase):
 		self.assertIn("cannot be undone", ft.confirm_prompt({"action": "delete"}))
 
 	def test_the_details_are_named(self):
+		self.assertIn("Extend block PWB-7 by 15 minutes", ft.confirm_prompt({"action": "extend", "block_name": "PWB-7", "extend_minutes": 15}))
+		self.assertIn("Extend the block being timed by 30 minutes", ft.confirm_prompt({"action": "extend"}))
 		text = ft.confirm_prompt({"action": "task_workflow", "workflow_action": "Close Task", "docname": "T-9"})
 		self.assertIn("Apply 'Close Task' to Task T-9", text)
 		self.assertIn("Completed: No", ft.confirm_prompt({"action": "complete_task", "completed": False}))

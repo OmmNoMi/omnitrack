@@ -10,11 +10,12 @@ about Flow.
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import frappe
 from frappe import _
 from frappe.utils import (
 	add_days,
+	convert_utc_to_system_timezone,
 	flt,
 	format_date,
 	format_time,
@@ -546,6 +547,31 @@ def quick_create_task(
 # 5. LIVE STOPWATCH / SESSION CONTROLS
 # ==============================================================================
 
+def _open_block(block_name, refused):
+	"""The block an action names, if it is still open. `refused` opens the refusal ("Not started.")."""
+	block = frappe.db.get_value(
+		"Planned Work Block", block_name,
+		["name", "employee", "work_date", "start_time", "end_time", "status"], as_dict=True
+	)
+	if not block:
+		frappe.throw(refused + " " + _("Planned Work Block {0} not found.").format(block_name), frappe.ValidationError)
+	if block.status in ("Cancelled", "Rescheduled"):
+		frappe.throw(refused + " " + _("Block {0} is {1}.").format(block_name, _(block.status)), frappe.ValidationError)
+	return block
+
+
+def _check_session_block(block_name, day, user, refused):
+	"""A session runs on the person's own block, on the day that block is planned for, as the page's
+	Start session does. Started on tomorrow's block, today's time once sat inside tomorrow's plan."""
+	block = _open_block(block_name, refused)
+	if block.employee != user:
+		frappe.throw(refused + " " + _("Block {0} is not {1}'s.").format(block_name, user), frappe.PermissionError)
+	if getdate(block.work_date) != getdate(day):
+		frappe.throw(refused + " " + _("Block {0} is planned for {1}, and this session is on {2}. Move the block to that day first, or start without a block.").format(
+			block_name, format_date(block.work_date), format_date(day)
+		), frappe.ValidationError)
+
+
 @frappe.whitelist()
 def quick_timer_action(
 	action="status",
@@ -564,6 +590,7 @@ def quick_timer_action(
 
 	The page's rules, the same here:
 	- Start refuses while a session runs: stop it, or switch to the next work.
+	- Start refuses a block planned for another day than the session's.
 	- Stop saves the session as the page does: its title, every log line, then notes as the last
 	  line, in at least Minimum Words per Session words. Refused, the session keeps running.
 	- Discard throws the running session away unsaved: ask the person first.
@@ -640,6 +667,10 @@ def quick_timer_action(
 			frappe.throw(_("Not started. {0} is later than now.").format(start_time or start_time_epoch_ms), frappe.ValidationError)
 		if not start_ms:
 			start_ms = now_ms
+		if block_name:
+			# The day it starts on, by the site's clock: the server's own may be on another day
+			started = convert_utc_to_system_timezone(datetime.fromtimestamp(start_ms / 1000.0, tz=timezone.utc))
+			_check_session_block(block_name, started.date(), user, _("Not started."))
 
 		# The first part names the session (its title); the rest are its log lines. The whole text
 		# was once both the title and the first line, so it was saved twice on stop.
@@ -815,11 +846,15 @@ def switch_timer(target_block=None, target_task=None, target_project=None, targe
 	"""Ends the running session and starts the next work in one step, as the page's Switch does.
 	The session that ends is saved with its title and log lines, then current_session_notes as
 	the last line, in at least Minimum Words per Session words. Refused, it keeps running.
+	A target_block planned for another day is refused, as Start refuses it.
 	"""
 	from omnitrack.api import switch_active_session
 	if not (target_block or target_task):
 		frappe.throw(_("Not switched. Say what comes next: a block (target_block) or a task (target_task)."), frappe.ValidationError)
 	user = _resolve_planner_user(employee)
+	if target_block:
+		# Before the running session is saved: a refusal leaves it running
+		_check_session_block(target_block, nowdate(), user, _("Not switched."))
 	active = get_active_session(user) or {}
 	running = active.get("status") == "active"
 	return switch_active_session(
@@ -848,10 +883,29 @@ def reschedule_block(block_name, new_date=None, new_start_time=None, new_end_tim
 
 
 @frappe.whitelist()
-def extend_active_block(extend_minutes=30, employee=None):
-	"""Extends the scheduled end time of the user's currently active work block (default: 30 minutes)."""
+def extend_active_block(extend_minutes=30, employee=None, block_name=None):
+	"""Moves a block's planned end later (default: 30 minutes): block_name, or the block the running
+	session is on. A block no session runs on is changed as update_work_block changes it, so its
+	rules hold. With neither, it is refused: it once answered "no_active_block" and saved nothing."""
 	from omnitrack.api import extend_active_block_duration
-	return extend_active_block_duration(extend_minutes=int(extend_minutes or 30))
+	refused = _("Not extended.")
+	minutes = int(extend_minutes or 30)
+	if minutes <= 0:
+		frappe.throw(refused + " " + _("extend_minutes must be more than 0."), frappe.ValidationError)
+	user = _resolve_planner_user(employee)
+	running_on = (get_active_session(user) or {}).get("trackerBlockName")
+	block_name = block_name or running_on
+	if not block_name:
+		frappe.throw(refused + " " + _("No session is running on a block. Say which block (block_name)."), frappe.ValidationError)
+	block = _open_block(block_name, refused)
+	if _duration_hours(block.start_time, block.end_time) + minutes / 60.0 >= 24:
+		frappe.throw(refused + " " + _("A block is shorter than 24 hours."), frappe.ValidationError)
+
+	if block_name == running_on and user == frappe.session.user:
+		return extend_active_block_duration(extend_minutes=minutes)
+	new_end = (datetime.combine(getdate(block.work_date), datetime.min.time()) + block.end_time + timedelta(minutes=minutes)).strftime("%H:%M:%S")
+	res = update_work_block(block_name=block_name, end_time=new_end, employee=employee)
+	return {"status": "success", "block": block_name, "new_duration": res.get("duration_hours"), "end_time": new_end}
 
 
 @frappe.whitelist()
@@ -1157,12 +1211,12 @@ def omnitrack_session(
 	"""Unified controller for live stopwatch timers and logged Work Sessions.
 
 	Actions:
-	  - 'start': Starts a session on a block or task; refused while one is running.
+	  - 'start': Starts a session on a block or task; refused while one is running, or on another day's block.
 	  - 'stop': Saves the running session: its title, log lines and notes as the last line.
 	  - 'status': The running session, its elapsed seconds and block.
 	  - 'discard': Throws the running session away, nothing saved. Ask the person first.
 	  - 'add_note': Adds a log line to the running session.
-	  - 'switch': Saves the running session and starts the next work (target_block or task).
+	  - 'switch': Saves the running session and starts the next work (target_block, planned for today, or task).
 	  - 'log': Records finished work: hours or from_time/to_time, nothing assumed.
 	  - 'adjust': Changes a logged session's time or notes; it keeps its day unless session_date moves it.
 	  - 'delete': Deletes a logged session. Ask the person first, naming the entry.
@@ -1244,7 +1298,7 @@ def omnitrack_schedule(
 	Actions:
 	  - 'plan': Batch schedules planned work blocks for a day, from now on (never a past slot or a payroll-closed day).
 	  - 'reschedule': Moves an unworked/unfinished block to a new date and time slot.
-	  - 'extend': Extends the scheduled duration of the user's active block by N minutes.
+	  - 'extend': Moves the planned end of block_name, or of the block being timed, N minutes later.
 	  - 'approve': Manager or HR approval for employee work blocks.
 	  - 'update': Modifies an existing Planned Work Block's schedule, notes, or status.
 	  - 'get_block': Fetches single block details with sessions and adherence.
@@ -1263,7 +1317,7 @@ def omnitrack_schedule(
 			employee=employee
 		)
 	elif act == "extend":
-		return extend_active_block(extend_minutes=extend_minutes, employee=employee)
+		return extend_active_block(extend_minutes=extend_minutes, employee=employee, block_name=block_name)
 	elif act == "approve":
 		return approve_work_blocks(
 			block_names=block_names or ([block_name] if block_name else None),

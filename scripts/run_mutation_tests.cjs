@@ -1897,6 +1897,18 @@ runMutationTest('Assistant: the cancel reason is any string again', FLOWPY,
   (code) => code.replace('"enum": agent_actions.CANCEL_REASONS, ', ''), FT_, "cancel_reason is the DocType's options");
 runMutationTest('Assistant: update drops the cancel note', ACTIONSPY,
   (code) => code.replace('\t\tcancel_note=cancel_note\n\t)\n\n\ndef cancel_work_block_reasons', '\t)\n\n\ndef cancel_work_block_reasons'), FT_, 'passes the note on');
+runMutationTest('Assistant: the timer starts on another day\'s block', ACTIONSPY,
+  (code) => code.replace('\t\t\t_check_session_block(block_name, started.date(), user, _("Not started."))\n', ''), FT_, "start checks the block's day");
+runMutationTest('Assistant: the block\'s day is not compared', ACTIONSPY,
+  (code) => code.replace('if getdate(block.work_date) != getdate(day):', 'if False:'), FT_, 'a block planned for its day');
+runMutationTest('Assistant: switch saves before it checks the block', ACTIONSPY,
+  (code) => code.replace('\t\t_check_session_block(target_block, nowdate(), user, _("Not switched."))\n', '\t\tpass\n'), FT_, "switch checks the block's day");
+runMutationTest('Assistant: extend drops the block it was given', ACTIONSPY,
+  (code) => code.replace('employee=employee, block_name=block_name)\n\telif act == "approve"', 'employee=employee)\n\telif act == "approve"'), FT_, 'passes extend its block');
+runMutationTest('Assistant: extend with no block says nothing', ACTIONSPY,
+  (code) => code.replace('\tif not block_name:\n\t\tfrappe.throw(refused', '\tif not block_name:\n\t\treturn {"status": "no_active_block"}\n\t\tfrappe.throw(refused'), FT_, 'extend with no block is refused');
+runMutationTest('The Approve question for extend names no block', FLOWPY,
+  (code) => code.replace('if args.get("block_name")\n', 'if False\n'), FLT, 'test_');
 runMutationTest('Assistant: delete stops asking first', FLOWPY,
   (code) => code.replace(': ask the person first, naming the entry)', ')'), FT_, 'asks first before discard and delete');
 runMutationTest('Assistant: cancel picks its own reason', FLOWPY,

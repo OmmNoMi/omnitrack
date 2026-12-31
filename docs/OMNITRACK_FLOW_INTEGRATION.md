@@ -42,6 +42,8 @@ The tools are thin wrappers over the dispatchers in `omnitrack/agent_actions.py`
 - nothing assumed: no start time, length, next task or cancel reason is filled in;
 - notes are the person's own words, at least 15 words per session and 10 characters per log line unless Settings say otherwise;
 - a session is saved as the page saves it, on the day it started; a refused stop or switch leaves it running;
+- a session starts, or switches, only onto the person's own open block, on the day it is planned for;
+- extend moves the block it is given, or the block being timed, and says so when there is neither;
 - a block is cancelled only for one of its reasons, never in the past, never while a session records on it;
 - a person sees and changes only their own work unless they are an OmniTrack manager.
 
