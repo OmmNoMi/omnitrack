@@ -8,6 +8,7 @@ import frappe
 from omnitrack.utils.activity import AWAY, to_kind
 from frappe import _
 from frappe.utils import (
+	cint,
 	flt,
 	getdate,
 	nowdate,
@@ -319,11 +320,16 @@ def process_scheduled_timesheet_sync():
 @frappe.whitelist()
 def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 					 session_date=None, notes=None, logged_via="Manual",
-					 output_metrics=None):
+					 output_metrics=None, keep_active_session=0, kept_start=None):
 	"""Record a REAL work session against a planned block. Actual vs planned variance
-	is recomputed on the block. Many sessions may be logged against one block."""
+	is recomputed on the block. Many sessions may be logged against one block.
+	``keep_active_session``: this is a past entry added by hand, so a running session goes on.
+	``kept_start``: the entry is a session that was put aside (omnitrack.api.kept_sessions)."""
 	doc = frappe.get_doc("Planned Work Block", block_name)
 	_require_time_owner(doc)
+
+	from omnitrack.utils.kept_session import claim_kept_session
+	claim_kept_session(frappe.session.user, kept_start)
 
 	notes = _require_session_notes(notes)
 
@@ -428,7 +434,8 @@ def log_work_session(block_name, from_time=None, to_time=None, hours=None,
 	# Auto-clear any in-flight active session across devices
 	try:
 		from omnitrack.api.stopwatch import sync_active_session
-		sync_active_session(None)
+		if not cint(keep_active_session):
+			sync_active_session(None)
 	except Exception:
 		pass
 	frappe.db.commit()
@@ -686,6 +693,7 @@ def get_work_session(session_name):
 			"work_date": str(block.work_date or ""), "start_time": str(block.start_time or ""), "end_time": str(block.end_time or ""),
 			"duration_hours": flt(block.duration_hours), "actual_hours": flt(block.actual_hours),
 			"status": block.status, "project": block.project,
+			"project_name": (frappe.db.get_value("Project", block.project, "project_name") or block.project) if block.project else "General Work",
 			"work_item_label": block.work_item_label, "deliverable_notes": block.deliverable_notes,
 			"approval_status": block.approval_status or "", "approved_by": block.approved_by,
 			"approved_by_name": full_name(block.approved_by),

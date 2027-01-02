@@ -10,6 +10,8 @@ from omnitrack.api.analytics import *
 from omnitrack.api.attendance import *
 from omnitrack.api.stopwatch import *
 from omnitrack.api.timesheet import *
+from omnitrack.api.session_split import *
+from omnitrack.api.kept_sessions import *
 from omnitrack.api.planner import *
 from omnitrack.api.tasks import *
 from omnitrack.api.workstation import *

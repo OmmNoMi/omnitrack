@@ -2,6 +2,7 @@ import { ref, computed } from "vue";
 import { blockTitle } from '../utils/blockTitle.js';
 import { composeWrapNote } from '../utils/wrapNote.js';
 import { countSessionWords, minSessionWords } from '../utils/sessionWords.js';
+import { isOpen } from './useSessionParking.js';
 
 // One session spans at most this; a longer run is a stopwatch left on
 const DAY_MS = 24 * 3600 * 1000;
@@ -11,7 +12,7 @@ const DAY_MS = 24 * 3600 * 1000;
  * Shares state with its sibling modules through the `w` context bag.
  */
 export function useWorkstationApi(w) {
-  const { _errText, _explicitBoundBlock, activeBlock, activeTab, assignedTasks, attentionTasks, broadcastSessionCleared, cancelSyncDebounce, checkBlockOverrun, checkInactivity, currentUser, discardConfirm, getIsStoppingSession, getLastLocalStop, getLastLocalUpdate, getLocalTodayISO, getNatureBadge, isSessionElevated, isTracking, lastActivityTime, lastInactivityAlertTime, markSessionEnded, newSessionPoint, notificationPermission, openSessionCard, plannerData, postJSON, projects, refuseEmptySession, restoreActiveSession, selectedDashboardDate, selectedEmployee, selectedNature, selectedProject, sessionHasLines, sessionNotesList, setLastLocalStop, setLastLocalUpdate, setStoppingSession, showToast, startTime, stopConfirmName, syncActiveSession, synthesizerLogs, tasks, teamMembers, todayDate, trackerBlockName, trackerBoundBlock, trackerNature, trackerNotes, trackerProject, trackerSeconds, trackerTimer, triggerHaptic, unmarkSessionEnded, updateDashboardKPIs, wasEndedHere, workBlocks } = w;
+  const { _errText, _explicitBoundBlock, activeBlock, activeTab, assignedTasks, attentionTasks, broadcastSessionCleared, cancelSyncDebounce, checkBlockOverrun, checkInactivity, currentUser, discardConfirm, getIsStoppingSession, getLastLocalStop, getLastLocalUpdate, getLocalTodayISO, getNatureBadge, isSessionElevated, isTracking, lastActivityTime, lastInactivityAlertTime, markSessionEnded, newSessionPoint, notificationPermission, openSessionCard, parking, plannerData, postJSON, projects, refuseEmptySession, restoreActiveSession, selectedDashboardDate, selectedEmployee, selectedNature, selectedProject, sessionHasLines, sessionNotesList, setLastLocalStop, setLastLocalUpdate, setStoppingSession, showToast, startTime, stopConfirmName, syncActiveSession, synthesizerLogs, tasks, teamMembers, todayDate, trackerBlockName, trackerBoundBlock, trackerNature, trackerNotes, trackerProject, trackerSeconds, trackerTimer, triggerHaptic, unmarkSessionEnded, updateDashboardKPIs, wasEndedHere, workBlocks } = w;
   const fetchAttendancePresence = (...args) => w.fetchAttendancePresence(...args);
   const fetchPlannerData = (...args) => w.fetchPlannerData(...args);
 
@@ -47,7 +48,7 @@ export function useWorkstationApi(w) {
         if (isTracking.value && trackerBlockName.value && (Date.now() - (getLastLocalUpdate() || 0) >= 15000)) {
           const curBlock = (workBlocks.value || []).find(b => b.name === trackerBlockName.value);
           if (curBlock && (curBlock.status === 'Logged (Full)' || curBlock.status === 'Logged (Over)' || curBlock.status === 'Logged (Partial)' || curBlock.status === 'Completed' || curBlock.status === 'Cancelled' || curBlock.status === 'Missed')) {
-            if (m.active_session && m.active_session.status === 'active') {
+            if (m.active_session && isOpen(m.active_session.status)) {
               curBlock.status = 'In Progress';
               if (m.active_session.trackerBlockName !== trackerBlockName.value) {
                 restoreActiveSession(m.active_session);
@@ -68,7 +69,7 @@ export function useWorkstationApi(w) {
         }
 
         // Multi-device active session sync (computer <-> mobile phone)
-        if (m.active_session && m.active_session.status === 'active' && m.active_session.startTime
+        if (m.active_session && isOpen(m.active_session.status) && m.active_session.startTime
             && !getIsStoppingSession() && (Date.now() - (getLastLocalStop() || 0) >= 10000)) {
           if (wasEndedHere(m.active_session.startTime)) {
             const srvTime = Number(m.active_session.lastUpdated || m.active_session.startTime || 0);
@@ -170,6 +171,45 @@ export function useWorkstationApi(w) {
   const onSessionToolbarFocusOut = (ev) => {
     if (!ev.currentTarget.contains(ev.relatedTarget)) sessionToolFocus.value = 'stop';
   };
+  // Takes the running session off this page and its other tabs. Saves and discards nothing: the
+  // caller says what becomes of it on the server.
+  const putSessionDown = (sTime) => {
+    setLastLocalStop(Date.now());
+    setStoppingSession(true, 8000);
+    isTracking.value = false;
+    startTime.value = null;
+    isSessionElevated.value = false;
+    if (trackerTimer.value) clearInterval(trackerTimer.value);
+    trackerTimer.value = null;
+    markSessionEnded(sTime);
+    localStorage.removeItem('omnitrack_active_session');
+    // A sync debounced 500ms ago still holds the live payload; cancel it
+    // so it cannot overwrite the server clear.
+    cancelSyncDebounce();
+    broadcastSessionCleared();
+    trackerSeconds.value = 0;
+    trackerBlockName.value = null;
+    trackerNotes.value = '';
+    sessionNotesList.value = [];
+    w.sessionTasks.value = [];
+    newSessionPoint.value = '';
+    stopConfirmName.value = '';
+  };
+  // The session as it stands on this page
+  const currentSessionCopy = (sTime = null) => ({
+    startTime: sTime || Number(startTime.value) || (Date.now() - trackerSeconds.value * 1000),
+    selectedNature: selectedNature.value,
+    selectedProject: selectedProject.value,
+    trackerNotes: trackerNotes.value,
+    trackerBlockName: trackerBlockName.value,
+    sessionNotesList: [...(sessionNotesList.value || [])],
+    sessionTasks: [...(w.sessionTasks.value || [])],
+    // The newest copy there is: the server keeps it over anything older
+    linesRev: Date.now(),
+    lastActivityTime: lastActivityTime.value || Date.now(),
+    lastUpdated: Date.now(),
+    ...parking.fields()
+  });
   const discardSession = () => {
     if (!isTracking.value) return;
     if (!discardConfirm.value) {
@@ -187,27 +227,8 @@ export function useWorkstationApi(w) {
       const p = JSON.parse(localStorage.getItem('omnitrack_active_session') || 'null');
       if (p && p.startTime) sTime = Number(p.startTime);
     } catch (e) {}
-    setLastLocalStop(Date.now());
-    setStoppingSession(true, 8000);
-    isTracking.value = false;
-    startTime.value = null;
-    isSessionElevated.value = false;
-    if (trackerTimer.value) clearInterval(trackerTimer.value);
-    trackerTimer.value = null;
-    markSessionEnded(sTime);
-    localStorage.removeItem('omnitrack_active_session');
-    // A sync debounced 500ms ago still holds the live payload; cancel it
-    // so it cannot overwrite the server clear.
-    cancelSyncDebounce();
+    putSessionDown(sTime);
     postJSON('sync_active_session', { session_data: null }).catch(() => {});
-    broadcastSessionCleared();
-    trackerSeconds.value = 0;
-    trackerBlockName.value = null;
-    trackerNotes.value = '';
-    sessionNotesList.value = [];
-    w.sessionTasks.value = [];
-    newSessionPoint.value = '';
-    stopConfirmName.value = '';
     showToast('Session discarded. Nothing was logged.', 'info');
   };
   const toggleTrack = async (customEndMs = null, customStartMs = null) => {
@@ -232,7 +253,7 @@ export function useWorkstationApi(w) {
         }
       } catch (e) {}
       trackerTimer.value = setInterval(() => {
-        trackerSeconds.value = Math.max(0, Math.floor((Date.now() - sTime) / 1000));
+        trackerSeconds.value = parking.clockSeconds(sTime);
         checkInactivity();
         checkBlockOverrun();
       }, 1000);
@@ -250,6 +271,9 @@ export function useWorkstationApi(w) {
       // say a few hours and its hours days (one such stop once put 342h on a 6h row). The Adjust
       // box asks when the work ended, offering the log's last edit when it was on the first day.
       const runFrom = Number(startTime.value) || (Date.now() - trackerSeconds.value * 1000);
+      // A session left running already ended at its last activity: that is where Stop saves it to
+      const ended = parking.parkedAt.value;
+      if (!customEndMs && ended && ended - runFrom < DAY_MS) customEndMs = Math.max(ended, runFrom + 60000);
       if (!customEndMs && Date.now() - runFrom >= DAY_MS) {
         const edited = Number(typeof w.linesEditedAt === 'function' ? w.linesEditedAt() : 0) || 0;
         const endMs = edited > runFrom && edited < runFrom + DAY_MS ? edited : runFrom + 3600 * 1000;
@@ -264,27 +288,14 @@ export function useWorkstationApi(w) {
         if (p && p.startTime) sTime = Number(p.startTime);
       } catch (e) {}
       // The session as it stands, put back if the save is refused
-      const keptSession = {
-        startTime: sTime || Number(startTime.value) || (Date.now() - trackerSeconds.value * 1000),
-        selectedNature: selectedNature.value,
-        selectedProject: selectedProject.value,
-        trackerNotes: trackerNotes.value,
-        trackerBlockName: trackerBlockName.value,
-        sessionNotesList: [...(sessionNotesList.value || [])],
-        sessionTasks: [...(w.sessionTasks.value || [])],
-        // The newest copy there is: the server keeps it over anything older
-        linesRev: Date.now(),
-        lastActivityTime: lastActivityTime.value || Date.now(),
-        lastUpdated: Date.now(),
-        status: 'active'
-      };
+      const keptSession = currentSessionCopy(sTime);
       const keepSession = (err) => {
         setStoppingSession(false);
         setLastLocalStop(0);
         unmarkSessionEnded(keptSession.startTime);
         restoreActiveSession(keptSession);
         syncActiveSession(true);
-        showToast('Not saved, the session is still running. ' + _errText(err), 'danger');
+        showToast((keptSession.endedAt ? 'Not saved, the session is still here. ' : 'Not saved, the session is still running. ') + _errText(err), 'danger');
       };
       setLastLocalStop(Date.now());
       setStoppingSession(true, 8000);
@@ -414,6 +425,8 @@ const showBlockDrawer = ref(false);
     onSessionToolbarKey,
     onSessionToolbarFocusOut,
     discardSession,
+    putSessionDown,
+    currentSessionCopy,
     toggleTrack,
     trackPlannerBlock,
     showBlockDrawer,

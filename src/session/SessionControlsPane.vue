@@ -77,7 +77,7 @@
           <div class="font-mono text-3xl sm:text-4xl font-semibold tracking-tight tabular-nums leading-none text-gray-900 dark:text-white">
             <span aria-hidden="true">{{ adjustLength }}</span><span class="sr-only">Length {{ adjustLengthWords }}</span>
           </div>
-          <p class="mt-1.5 text-xs text-gray-700 dark:text-gray-300">Started {{ liveAdjust.started_at }} · still running</p>
+          <p class="mt-1.5 text-xs text-gray-700 dark:text-gray-300">Started {{ liveAdjust.started_at }} · {{ parkedAt ? 'ended at ' + endedLabel : 'still running' }}</p>
         </div>
         <div
           ref="toolbarRef"
@@ -147,6 +147,11 @@
           <div class="font-mono text-3xl sm:text-4xl font-semibold tracking-tight tabular-nums leading-none text-gray-900 dark:text-white" role="timer" aria-label="Elapsed time">{{ formattedDuration }}</div>
           <!-- The start is the defensible fact on a timesheet, so it stays visible -->
           <p v-if="sessionStart" class="mt-1.5 text-xs text-gray-700 dark:text-gray-300">Started {{ sessionStart.date }} · {{ sessionStart.time }}</p>
+          <p v-if="parkedAt" class="mt-1 flex items-center flex-wrap gap-x-2 text-sm text-gray-900 dark:text-white">
+            <span>Ended {{ endedLabel }}, your last activity. Stop saves it up to there.</span>
+            <Button variant="ghost" size="sm" label="Still working" data-still-working @click="confirmStillWorking">Still working</Button>
+            <Button variant="subtle" size="sm" label="Start new" data-start-new :loading="isStartingNew" @click="startNewKeepingOld()">Start new</Button>
+          </p>
         </div>
 
         <div
@@ -257,7 +262,7 @@ import { useSessionContext } from './useSessionContext.js';
 import { useWorkstationContext } from '../composables/useWorkstationContext.js';
 import { blockTitle } from '../utils/blockTitle.js';
 import { DISABLED_SOLID } from '../utils/sessionFrame.js';
-import { spanMins, durationLabel } from '../utils/clockTime.js';
+import { spanMins, durationLabel, momentLabel } from '../utils/clockTime.js';
 import { entryEndMs } from '../utils/timesheetEntry.js';
 import { popoverOpen } from '../utils/popover.js';
 
@@ -270,9 +275,10 @@ export default {
   components: { BlockTasksSection, Button, Combobox, DayTimeFields, FeatherIcon },
   methods: { blockTitle },
   setup() {
-    const ws = useWorkstationContext(['cancelLiveAdjust', 'keepSessionRunning', 'liveAdjust', 'stopAndLogSession']);
+    const ws = useWorkstationContext(['cancelLiveAdjust', 'confirmStillWorking', 'isStartingNew', 'keepSessionRunning', 'liveAdjust', 'parkedAt', 'startNewKeepingOld', 'stopAndLogSession']);
     const box = useSessionContext(['activeToolIndex', 'isEntry', 'toolbarRef']);
     const adjustRef = ref(null);
+    const endedLabel = computed(() => (ws.parkedAt.value ? momentLabel(ws.parkedAt.value) : ''));
     const adjustMins = computed(() => (ws.liveAdjust.value ? spanMins(ws.liveAdjust.value.from_time, ws.liveAdjust.value.to_time) : 0));
     // The clock's own face, as an entry shows it
     const adjustLength = computed(() => {
@@ -332,7 +338,7 @@ export default {
       adjustMins,
       adjustLength,
       adjustLengthWords,
-      adjustAhead,
+      adjustAhead, endedLabel,
       onAdjustEscape,
       ...ws,
       ...useSessionContext([

@@ -24,8 +24,8 @@
         <!-- Elevated header: what this is, and the way back -->
         <div v-if="isSessionElevated" class="flex items-center justify-between gap-3">
           <h2 id="session-popup-title" class="flex items-center gap-2 text-base font-semibold text-gray-900 dark:text-white">
-            <span class="w-2.5 h-2.5 rounded-full bg-red-500 pulse-record" aria-hidden="true"></span>
-            Recording
+            <span class="w-2.5 h-2.5 rounded-full bg-red-500" :class="sessionEnded ? '' : 'pulse-record'" aria-hidden="true"></span>
+            {{ sessionEnded ? 'Ended, not logged yet' : 'Recording' }}
           </h2>
           <Button
             variant="ghost"
@@ -86,6 +86,8 @@ export default {
   },
   props: {
     isTracking: { type: Boolean, default: false },
+    // Left running: the clock ended at the last activity and waits for an answer
+    sessionEnded: { type: Boolean, default: false },
     activeTab: { type: String, default: "dashboard" },
     isSessionElevated: { type: Boolean, default: false },
     trackerSeconds: { type: Number, default: 0 },

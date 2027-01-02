@@ -15,8 +15,8 @@
         <span class="relative mt-1 h-3 w-3 shrink-0 rounded-full bg-red-600 dark:bg-red-400" aria-hidden="true"></span>
         <div class="min-w-0 flex-1">
           <div class="flex items-baseline justify-between gap-3 text-xs font-medium text-ink-gray-7">
-            <span>Ends now and is saved</span>
-            <span class="tabular-nums" :aria-label="'Running for ' + formattedTime">{{ formattedTime }}</span>
+            <span>{{ sessionEnded ? 'Ended at your last activity, and is saved' : 'Ends now and is saved' }}</span>
+            <span class="tabular-nums" :aria-label="(sessionEnded ? 'Ran for ' : 'Running for ') + formattedTime">{{ formattedTime }}</span>
           </div>
           <div class="mt-0.5 text-base font-semibold text-ink-gray-9 break-words">{{ currentSessionLabel }}</div>
           <div class="text-xs text-ink-gray-7">{{ fromLine }}</div>
@@ -100,6 +100,8 @@ export default {
   props: {
     modelValue: { type: Boolean, default: false },
     formattedTime: { type: String, default: "00:00:00" },
+    // Left running: its clock already ended, at the last activity
+    sessionEnded: { type: Boolean, default: false },
     currentSessionLabel: { type: String, default: "Current session" },
     currentLogCount: { type: Number, default: 0 },
     selectedProject: { type: String, default: "" },

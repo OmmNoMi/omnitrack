@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { liveSpanOn } from "../src/utils/liveSpan.js";
+import { liveSpanOn, clockEnd } from "../src/utils/liveSpan.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
@@ -27,14 +27,18 @@ want(span("2026-10-12", new Date(2026, 9, 12, 18, 30)), { s: 1080, e: 1110, from
 want(span("2026-10-12", new Date(2026, 9, 12, 17, 0)), null, "a clock behind the start");
 want(span("", now), null, "no day");
 
+// A session left running ended at its last activity: its bar stops there, whatever the time is now
+if (clockEnd({ value: 0 }) !== undefined) problems.push("clockEnd: a running session ends at now");
+want(JSON.stringify(liveSpanOn("2026-10-12", started, clockEnd({ value: +new Date(2026, 9, 12, 19, 30) }))), { s: 1080, e: 1170, fromBefore: false, toAfter: false, startDay: "2026-10-12" }, "a parked session's bar ends where its clock did");
+
 // 2. Day at a glance and the calendar ask it for the day they show
 const TL = "src/composables/useWorkstationTimeline.js";
-need(TL, /const live = liveSpanOn\(selectedDashboardDate\.value \|\| todayDate\.value \|\| todayISO\(\), startTime\.value\);\s*if \(live\) \{\s*const ss = live\.s;/, "the running bar is the part of the session on the day shown (liveSpanOn), not only today's");
-need(TL, /const ee = live\.toAfter \? 1440 : Math\.max\(ss \+ 1, nowMinute\.value\);/, "on its start day, a session still running past midnight runs to the end of the day");
+need(TL, /const live = liveSpanOn\(selectedDashboardDate\.value \|\| todayDate\.value \|\| todayISO\(\), startTime\.value, clockEnd\(parkedAt\)\);\s*if \(live\) \{\s*const ss = live\.s;/, "the running bar is the part of the session on the day shown (liveSpanOn), not only today's");
+need(TL, /const ee = live\.toAfter \? 1440 : parkedAt && parkedAt\.value \? live\.e : Math\.max\(ss \+ 1, nowMinute\.value\);/, "on its start day, a session still running past midnight runs to the end of the day");
 if (/isViewingToday/.test(read(TL))) problems.push(`${TL}: the running bar is not limited to today`);
 need("src/views/dashboard/DashboardTimeline.vue", /r\.from_before \? 'rounded-none z-10' : 'rounded-r-none z-10'/, "a bar carried over from last night is square at midnight");
 const PL = "src/composables/useWorkstationPlannerLayout.js";
-need(PL, /const live = isTracking\.value && startTime\.value && trackerSeconds\.value >= 0 \? liveSpanOn\(iso, startTime\.value\) : null;/, "every day column asks liveSpanOn, not only today's, and not only the day it started");
+need(PL, /const live = isTracking\.value && startTime\.value && trackerSeconds\.value >= 0 \? liveSpanOn\(iso, startTime\.value, clockEnd\(parkedAt\)\) : null;/, "every day column asks liveSpanOn, not only today's, and not only the day it started");
 if (/startISO === iso/.test(read(PL))) problems.push(`${PL}: the running bar is not limited to the day it started`);
 need(PL, /segment_type: live\.fromBefore \? 'head' : live\.toAfter \? 'tail' : 'full',/, "past midnight it reads as a night block does: (cont.) and spans midnight");
 

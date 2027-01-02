@@ -90,10 +90,12 @@ const { ref } = await import("vue");
 const { useWorkstationAttendance } = await import("../src/composables/useWorkstationAttendance.js");
 let reply;
 const posted = [];
+let parkingCleared = 0;
 const w = new Proxy({
   _explicitBoundBlock: ref(null), assignedTasks: ref([]), plannerData: ref({ blocks: [{ name: "PWB-1" }, { name: "PWB-2", status: "Planned" }] }),
   sessionNotesList: ref(["read the export"]), trackerNotes: ref("Invoice bug"), trackerBlockName: ref("PWB-1"), startTime: ref(Date.now() - 600000),
   sessionTasks: ref([{ ref: "T-1", done: true }]), isSessionElevated: ref(true),
+  parking: { clear: () => { parkingCleared += 1; } },
   postJSON: async (m, body) => { posted.push([m, body]); return reply(); }, flt: (x) => parseFloat(x) || 0,
   showToast: () => {}, triggerHaptic: () => {}, fetchWorkstationData: () => {}, fetchPlannerData: () => {},
 }, { get: (t, k) => (k in t ? t[k] : typeof k === "string" && /^(show|is|selected|tracker|last)/.test(k) ? (t[k] = ref(null)) : t[k]) });
@@ -121,6 +123,7 @@ await w.confirmSwitchAndStart();
 eq(w.showSwitchConfirmModal.value, false, "switched: the dialog closes");
 eq(w.trackerBlockName.value, "PWB-2", "switched: the next block runs");
 eq(w.sessionTasks.value.length, 0, "switched: the next session starts with no tasks");
+eq(parkingCleared, 1, "switched: the next session never starts with the last one's ended clock");
 
 // The server saves what ends in the person's own words, and saves it even with no block under it
 // (omnitrack/tests/test_stopwatch.py runs both on a test site).

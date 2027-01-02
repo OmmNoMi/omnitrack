@@ -59,6 +59,8 @@
               <!-- Fixed what was flagged: back to the reviewer, the same Pending Approval as before -->
               <Button v-if="canSendBack" variant="solid" theme="blue" size="md" icon-left="send" label="Send back for review" class="enabled:!bg-blue-700 enabled:hover:!bg-blue-800 enabled:!text-white" data-send-back @click="startSendBack">Send back for review</Button>
               <Button v-if="canEdit" variant="subtle" size="md" icon-left="edit-2" label="Edit session" @click="$emit('edit-session', session, entry.block)">Edit</Button>
+              <!-- Two projects worked at once: this entry's own time, divided between them -->
+              <Button v-if="canSplit" variant="subtle" size="md" icon-left="git-branch" label="Split between projects" data-split @click="splitting = true">Split</Button>
               <Dropdown v-if="moreMenu.length" :options="moreMenu" placement="right">
                 <Button variant="outline" size="md" icon-right="chevron-down" label="More" aria-haspopup="menu">More</Button>
               </Dropdown>
@@ -162,6 +164,7 @@
         </div>
       </div>
     </transition>
+    <SplitSessionDialog v-if="entry" v-model="splitting" :session="session" :block="block" @split="afterSplit" />
   </div>
 </template>
 
@@ -177,12 +180,13 @@ import { openTaskDetail } from '../composables/useTaskForm.js';
 import { approvalState, APPROVAL_CHIP } from '../utils/approval.js';
 import DetailKind from '../components/common/DetailKind.vue';
 import DocActivity from '../components/common/DocActivity.vue';
+import SplitSessionDialog from '../components/dialogs/SplitSessionDialog.vue';
 
 const VIA = { Manual: 'Typed in', Stopwatch: 'Timed with the stopwatch', Import: 'Imported', 'AI Assistant': 'Logged by the assistant' };
 
 export default {
   name: 'SessionDetailDrawer',
-  components: { DetailKind, DocActivity },
+  components: { DetailKind, DocActivity, SplitSessionDialog },
   props: {
     show: { type: Boolean, default: false },
     // { block, session }: the timeline row's block and session, shown until the server answers
@@ -194,10 +198,10 @@ export default {
   emits: ['close', 'open-block', 'edit-session', 'delete-session', 'approve-block', 'flag-block'],
   setup(props, { emit }) {
     useOverlayHistory('session-drawer', () => props.show && !!props.entry, () => emit('close'));
-    return useWorkstationContext(['postJSON', 'workBlocks', 'isManager', 'currentUser', 'showToast', 'canChangeTimes', 'sendBackBlock']);
+    return useWorkstationContext(['postJSON', 'workBlocks', 'isManager', 'currentUser', 'showToast', 'canChangeTimes', 'sendBackBlock', 'fetchWorkstationData', 'fetchPlannerData', 'selectedEmployee']);
   },
   data() {
-    return { details: null, failed: false, flagging: false, flagReason: '', sendingBack: false, sendBackNote: '', sendBackError: '', sendingNow: false, taskCell: 0, seq: 0 };
+    return { details: null, splitting: false, failed: false, flagging: false, flagReason: '', sendingBack: false, sendBackNote: '', sendBackError: '', sendingNow: false, taskCell: 0, seq: 0 };
   },
   computed: {
     loaded() { return !!this.details; },
@@ -245,6 +249,8 @@ export default {
       const b = this.entry && this.entry.block;
       return !!b && !!this.session.name && this.mayChange && this.canLogTimesheet(b) && (this.block.approval_status !== 'Approved' || !!this.canChangeTimes);
     },
+    // Once approved it is undone first; a break or time away has no project (split_work_session)
+    canSplit() { return this.canEdit && this.loaded && this.block.approval_status !== 'Approved' && !this.nature && !!this.session.from_time && !!this.session.to_time; },
     // Said once the server has named the owner, so a reviewer is not told it before it is known
     othersLocked() { return this.loaded && !this.mayChange; },
     // A flagged entry, fixed, goes back to the reviewer (send_back_for_review)
@@ -324,6 +330,7 @@ export default {
     },
     // Back to the bar that opened it, unless focus has moved somewhere on purpose
     closed() {
+      this.splitting = false;
       this.flagging = false;
       this.sendingBack = false;
       const opener = this.opener;
@@ -351,6 +358,14 @@ export default {
         }
         else this.failed = true;
       }
+    },
+    afterSplit(res) {
+      const n = ((res && res.created) || []).length + 1;
+      this.showToast('Time split between ' + n + ' projects', 'success');
+      this.load();
+      this.fetchPlannerData();
+      this.fetchWorkstationData(this.selectedEmployee);
+      this.focusIn('[data-split]');
     },
     openTask(t) {
       openTaskDetail(t, { block: this.entry && this.entry.block, onChange: () => this.load() });

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import frappe
 from frappe import _
 from frappe.utils import (
+	cint,
 	flt,
 	getdate,
 	nowdate,
@@ -63,12 +64,15 @@ def quick_timer_punch(action="stop", duration_seconds=0, project=None, task=None
 					  deliverable_notes=None, work_nature=None,
 					  duration_hours=None, notes=None, task_nature=None,
 					  from_time=None, to_time=None, work_date=None,
-					  output_metrics=None, pairing_partner=None, session_tasks=None):
+					  output_metrics=None, pairing_partner=None, session_tasks=None,
+					  keep_active_session=0, kept_start=None):
 	"""
 	Quick Stopwatch Punch API from Desktop / Mobile HUD / Workstation.
 	Creates/Completes a Planned Work Block and triggers attendance synthesis.
 	Supports adjusted and backdated start/end datetimes, quantitative output metrics,
 	and collaborative pairing sessions with mirrored partner timesheets.
+	``keep_active_session``: this is a past entry added by hand, so a running session goes on.
+	``kept_start``: the entry is a session that was put aside (omnitrack.api.kept_sessions).
 	"""
 	user = frappe.session.user
 	today = nowdate()
@@ -76,6 +80,9 @@ def quick_timer_punch(action="stop", duration_seconds=0, project=None, task=None
 
 	from omnitrack.permissions import check_timesheet_date_permission
 	check_timesheet_date_permission(target_date, user)
+
+	from omnitrack.utils.kept_session import claim_kept_session
+	claim_kept_session(user, kept_start)
 
 	deliverable_notes = deliverable_notes or notes
 	work_nature = to_kind(work_nature or task_nature)
@@ -212,7 +219,8 @@ def quick_timer_punch(action="stop", duration_seconds=0, project=None, task=None
 
 		# Auto-clear any in-flight active session across devices
 		try:
-			sync_active_session(None)
+			if not cint(keep_active_session):
+				sync_active_session(None)
 		except Exception:
 			pass
 		frappe.db.commit()
@@ -257,6 +265,69 @@ def _caller_may_act_for(user, method):
 	return user
 
 
+def store_active_session(user, session):
+	"""Writes the open session to the cache and the database, always both, and tells every page.
+	The reminders read the database copy: an answer kept only in the cache was never heard."""
+	frappe.cache.hset("omnitrack:active_session", user, session)
+	frappe.db.set_default("omnitrack_active_session", json.dumps(session), parent=user)
+	frappe.db.commit()
+	try:
+		frappe.publish_realtime("omnitrack:active_session_updated", session, user=user)
+	except Exception:
+		pass
+
+
+def rewrite_active_session(user, change):
+	"""Stores ``change(session)`` for the session as it is now, its row held until it is written.
+	One that was stopped meanwhile is gone and stays gone. ``change`` returns None to leave it."""
+	try:
+		row = frappe.db.sql(
+			"""SELECT defvalue FROM `tabDefaultValue`
+			   WHERE defkey = 'omnitrack_active_session' AND parent = %s FOR UPDATE""",
+			(user,),
+		)
+		current = json.loads(row[0][0]) if row and row[0][0] else None
+		changed = change(current) if isinstance(current, dict) else None
+		if changed:
+			store_active_session(user, changed)
+		return changed
+	finally:
+		# Lets go of the row also when nothing was written
+		frappe.db.commit()
+
+
+def clean_session(session_data):
+	"""The fields a session is stored with, and nothing else a page sent."""
+	now_ms = int(datetime.now().timestamp() * 1000)
+	start_time = int(flt(session_data.get("startTime") or now_ms))
+	raw_last_act = int(flt(session_data.get("lastActivityTime") or 0))
+	raw_last_updated = int(flt(session_data.get("lastUpdated") or 0))
+
+	# Invariant: If a session started early or was backdated, lastActivityTime must
+	# reflect the most recent user action/edit, never older than lastUpdated or artificially
+	# stuck at a backdated start_time.
+	resolved_last_act = max(raw_last_act, raw_last_updated)
+	if resolved_last_act <= 0 or (start_time < (now_ms - 60000) and resolved_last_act == start_time):
+		resolved_last_act = now_ms
+
+	return {
+		"startTime": start_time,
+		"selectedNature": to_kind(session_data.get("selectedNature")),
+		"selectedProject": session_data.get("selectedProject") or "",
+		"trackerNotes": (session_data.get("trackerNotes") or "").strip(),
+		"trackerBlockName": session_data.get("trackerBlockName") or None,
+		"sessionNotesList": session_data.get("sessionNotesList") if isinstance(session_data.get("sessionNotesList"), list) else [],
+		# Tasks of a session with no block yet; Stop puts them on the block it becomes
+		"sessionTasks": clean_session_tasks(session_data.get("sessionTasks")),
+		"linesRev": int(flt(session_data.get("linesRev") or 0)),
+		"lastActivityTime": resolved_last_act,
+		"lastUpdated": now_ms,
+		"status": session_data.get("status"),
+		"endedAt": int(flt(session_data.get("endedAt") or 0)),
+		"resumedFrom": int(flt(session_data.get("resumedFrom") or 0)),
+	}
+
+
 @frappe.whitelist()
 def sync_active_session(session_data=None, user=None):
 	"""
@@ -293,50 +364,16 @@ def sync_active_session(session_data=None, user=None):
 			pass
 		return {"status": "cleared"}
 
-	# Normalize session fields
-	now_ms = int(datetime.now().timestamp() * 1000)
-	start_time = int(flt(session_data.get("startTime") or now_ms))
-	raw_last_act = int(flt(session_data.get("lastActivityTime") or 0))
-	raw_last_updated = int(flt(session_data.get("lastUpdated") or 0))
+	clean_data = clean_session(session_data)
 
-	# Invariant: If a session started early or was backdated, lastActivityTime must
-	# reflect the most recent user action/edit, never older than lastUpdated or artificially
-	# stuck at a backdated start_time.
-	resolved_last_act = max(raw_last_act, raw_last_updated)
-	if resolved_last_act <= 0 or (start_time < (now_ms - 60000) and resolved_last_act == start_time):
-		resolved_last_act = now_ms
-
-	clean_data = {
-		"startTime": start_time,
-		"selectedNature": to_kind(session_data.get("selectedNature")),
-		"selectedProject": session_data.get("selectedProject") or "",
-		"trackerNotes": (session_data.get("trackerNotes") or "").strip(),
-		"trackerBlockName": session_data.get("trackerBlockName") or None,
-		"sessionNotesList": session_data.get("sessionNotesList") if isinstance(session_data.get("sessionNotesList"), list) else [],
-		# Tasks of a session with no block yet; Stop puts them on the block it becomes
-		"sessionTasks": clean_session_tasks(session_data.get("sessionTasks")),
-		"linesRev": int(flt(session_data.get("linesRev") or 0)),
-		"lastActivityTime": resolved_last_act,
-		"lastUpdated": now_ms,
-		"status": "active"
-	}
-
-	# A tab or device holding an older copy of the log never overwrites a newer one
+	# A tab or device holding an older copy of the log never overwrites a newer one, and one that
+	# has not heard the session was parked never restarts its clock
 	from omnitrack.utils.session_lines import keep_newer_lines
-	clean_data = keep_newer_lines(get_active_session(user=target_user), clean_data)
+	from omnitrack.utils.session_parking import settle
+	stored = get_active_session(user=target_user)
+	clean_data = settle(stored, keep_newer_lines(stored, clean_data))
 
-	# 1. High-speed cache
-	frappe.cache.hset("omnitrack:active_session", target_user, clean_data)
-
-	# 2. Durable database persistence
-	json_str = json.dumps(clean_data)
-	frappe.db.set_default("omnitrack_active_session", json_str, parent=target_user)
-	frappe.db.commit()
-
-	try:
-		frappe.publish_realtime("omnitrack:active_session_updated", clean_data, user=target_user)
-	except Exception:
-		pass
+	store_active_session(target_user, clean_data)
 
 	return {"status": "success", "session": clean_data}
 
@@ -346,7 +383,7 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 	"""
 	Atomically switches the user's active running timesheet session to another Planned Work Block or Task.
 	1. Closes the currently running session:
-	   - Computes elapsed time from session startTime to now.
+	   - Computes elapsed time from session startTime to now, or to where it was parked.
 	   - Appends work session to current block with current_session_notes.
 	   - Synchronizes linked Timesheet.
 	2. Begins new session on target_block / target_task with startTime = now.
@@ -354,6 +391,7 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 	All within a single atomic database transaction.
 	"""
 	from omnitrack.api.timesheet import log_work_session
+	from omnitrack.utils.session_parking import is_open, session_end
 	target_user = _resolve_planner_user() or frappe.session.user
 	if not target_user or target_user == "Guest":
 		frappe.throw(_("Authentication required to switch active session."), frappe.PermissionError)
@@ -365,11 +403,14 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 	prev_block_name = None
 	elapsed_hours = 0.0
 	active = get_active_session(user=target_user)
-	if active and active.get("status") == "active":
+	end_ms = now_ms
+	if is_open(active):
 		prev_block_name = active.get("trackerBlockName")
 		start_ms = flt(active.get("startTime", 0))
+		end_ms = session_end(active, now_ms)
 	else:
 		start_ms = 0.0
+	end_dt = datetime.fromtimestamp(end_ms / 1000.0)
 
 	if not prev_block_name and previous_block:
 		prev_block_name = previous_block
@@ -380,7 +421,7 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 	# log too short to save refuses the switch, and the session keeps running.
 	if prev_block_name and frappe.db.exists("Planned Work Block", prev_block_name):
 		if start_ms > 0:
-			diff_secs = max(60, (now_ms - start_ms) / 1000.0)
+			diff_secs = max(60, (end_ms - start_ms) / 1000.0)
 			elapsed_hours = round(diff_secs / 3600.0, 2)
 			start_dt = datetime.fromtimestamp(start_ms / 1000.0)
 		else:
@@ -390,7 +431,7 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 		log_work_session(
 			block_name=prev_block_name,
 			from_time=start_dt.strftime("%H:%M:%S"),
-			to_time=now_dt.strftime("%H:%M:%S"),
+			to_time=end_dt.strftime("%H:%M:%S"),
 			hours=elapsed_hours,
 			session_date=start_dt.strftime("%Y-%m-%d"),
 			notes=current_session_notes,
@@ -400,14 +441,14 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 		# A session on no block is saved as Stop saves it, as its own unplanned block. It used to
 		# end here with nothing saved, while the dialog said "Ends now and is saved".
 		start_dt = datetime.fromtimestamp(start_ms / 1000.0)
-		diff_secs = max(60, (now_ms - start_ms) / 1000.0)
+		diff_secs = max(60, (end_ms - start_ms) / 1000.0)
 		elapsed_hours = round(diff_secs / 3600.0, 2)
 		quick_timer_punch(
 			action="stop",
 			duration_seconds=diff_secs,
 			duration_hours=elapsed_hours,
 			from_time=start_dt.strftime("%H:%M"),
-			to_time=now_dt.strftime("%H:%M"),
+			to_time=end_dt.strftime("%H:%M"),
 			work_date=start_dt.strftime("%Y-%m-%d"),
 			project=(active or {}).get("selectedProject") or None,
 			work_nature=(active or {}).get("selectedNature") or None,
@@ -453,21 +494,28 @@ def switch_active_session(target_block=None, target_task=None, target_project=No
 
 
 @frappe.whitelist()
-def heartbeat_active_session():
+def heartbeat_active_session(start_time=None):
 	"""
 	Phase 4 Heartbeat Governor:
-	Extends active running session heartbeat, updates lastActivityTime in Redis cache,
-	and refreshes device presence telemetry.
+	The person's "still working": it counts as activity now, and a parked session runs again
+	from its own start. With ``start_time`` it is only the page saying the person is there, for
+	that session: it never answers for them, so a parked session stays parked.
 	"""
+	from omnitrack.utils.session_parking import is_open, is_parked, resume
 	user = frappe.session.user
 	if not user or user == "Guest":
 		return {"status": "ignored"}
-	active = get_active_session(user=user)
-	if active and active.get("status") == "active":
-		now_ms = int(datetime.now().timestamp() * 1000)
-		active["lastActivityTime"] = now_ms
-		active["lastUpdated"] = now_ms
-		frappe.cache.hset("omnitrack:active_session", user, active)
+	now_ms = int(datetime.now().timestamp() * 1000)
+
+	def beat(session):
+		session = _as_of_now(session)
+		if not is_open(session):
+			return None
+		if start_time and (is_parked(session) or int(flt(start_time)) != int(flt(session.get("startTime")))):
+			return None
+		return resume(session, now_ms)
+
+	if rewrite_active_session(user, beat):
 		return {"status": "success", "lastActivityTime": now_ms}
 	return {"status": "no_active_session"}
 
@@ -532,18 +580,20 @@ def log_catch_up_session(work_date=None, from_time=None, to_time=None, duration_
 
 	if target_block and frappe.db.exists("Planned Work Block", target_block):
 		res = log_work_session(
+			keep_active_session=1,
 			block_name=target_block,
 			from_time=from_time,
 			to_time=to_time,
 			hours=dur_hours,
 			session_date=target_date,
 			notes=deliverable_notes,
-			logged_via="Catch-Up",
+			logged_via="Manual",
 			output_metrics=output_metrics
 		)
 		return {"status": "success", "mode": "appended_to_block", "block": target_block, "res": res}
 	else:
 		res = quick_timer_punch(
+			keep_active_session=1,
 			action="stop",
 			work_date=target_date,
 			from_time=from_time,
@@ -591,7 +641,16 @@ def get_active_session(user=None):
 	if start_time > 0 and (start_time - datetime.now().timestamp() * 1000) / 1000.0 > 43200:
 		return None
 
-	return data
+	return _as_of_now(data)
+
+
+def _as_of_now(session):
+	"""Quiet for two hours: parked from here on, whether or not the minute job has stored it yet,
+	so a page woken before the job runs is not told the clock is still going."""
+	from omnitrack.utils.session_parking import idle_step, park
+	if idle_step(session, datetime.now().timestamp() * 1000) == "park":
+		return park(session)
+	return session
 
 
 @frappe.whitelist()
@@ -602,10 +661,12 @@ def check_runaway_timer_guard(start_ms=None, scheduled_duration_hours=None, max_
 	(e.g., > 4 hours, or > scheduled duration + 30 mins grace).
 	Returns alert status and suggested capped end time options.
 	"""
+	from omnitrack.utils.session_parking import is_parked
 	if not start_ms:
 		user = frappe.session.user
 		active = get_active_session(user)
-		if not active:
+		# A parked session's clock has ended already
+		if not active or is_parked(active):
 			return {"is_runaway": False}
 		start_ms = flt(active.get("startTime", 0))
 

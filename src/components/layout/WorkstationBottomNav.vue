@@ -64,7 +64,7 @@
           (isTracking && bottomBarTimer.isHours) ? '!w-auto !min-w-[4.75rem] !px-3 !rounded-full shadow-2xl' : '!w-14 !rounded-full'
         ]"
         label="Open the current session"
-        :title="isTracking ? 'Recording ' + formattedTime : null"
+        :title="isTracking ? (sessionEnded ? 'Ended, not logged yet ' : 'Recording ') + formattedTime : null"
         @click="$emit('open-session')"
       >
         <template v-if="isTracking">
@@ -86,8 +86,8 @@
               <span class="text-[10px] font-mono font-semibold tabular-nums text-red-200 opacity-95 ml-0.5 leading-none">{{ bottomBarTimer.seconds }}s</span>
             </div>
             <span class="text-[7px] font-mono font-bold uppercase tracking-wider text-red-100 opacity-90 mt-0.5 leading-none flex items-center gap-1">
-              <span class="w-1 h-1 rounded-full bg-white animate-ping"></span>
-              <span>REC</span>
+              <span class="w-1 h-1 rounded-full bg-white" :class="sessionEnded ? '' : 'animate-ping'"></span>
+              <span>{{ sessionEnded ? 'ENDED' : 'REC' }}</span>
             </span>
           </div>
         </template>
@@ -145,6 +145,8 @@ export default {
     isDarkMode: { type: Boolean, default: false },
     activeTab: { type: String, default: "dashboard" },
     isTracking: { type: Boolean, default: false },
+    // Left running: the clock ended at the last activity and waits for an answer
+    sessionEnded: { type: Boolean, default: false },
     bottomBarTimer: { type: Object, default: () => ({ isHours: false, primary: "00:00", hours: "0", minutes: "00", seconds: "00" }) },
     formattedTime: { type: String, default: "00:00:00" }
   },

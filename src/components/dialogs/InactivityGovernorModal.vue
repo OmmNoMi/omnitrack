@@ -1,7 +1,7 @@
 <template>
-  <!-- Asked when a running session has gone a while without activity. One question, two answers:
-       Keep working, or Adjust times, which opens the session's own box with the end already at
-       the suggested stop. Stopping happens there, never from here: the person may still be
+  <!-- Asked when a running session has gone a while without activity. One question:
+       Keep working, Start new (this one is put aside, not logged), or Adjust times, which opens
+       the session's own box with the end already at the suggested stop. Stopping happens there, never from here: the person may still be
        working, and one press must not end a running session. -->
   <f-dialog
     :model-value="modelValue"
@@ -17,11 +17,12 @@
 
     <p class="text-base leading-relaxed text-ink-gray-8">
       No activity since <span class="font-semibold text-ink-gray-9 tabular-nums">{{ sinceLabel }}</span> ({{ idleText }} ago).
-      If you stopped, adjust the times before you log them.
+      Start new keeps this one on the Dashboard to log later.
     </p>
 
     <template #actions>
       <div class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+        <Button variant="subtle" size="md" label="Start new" data-start-new @click="$emit('start-new')">Start new</Button>
         <Button variant="subtle" size="md" label="Adjust times" data-idle-adjust @click="$emit('adjust')">Adjust times</Button>
         <Button
           variant="solid"
@@ -51,7 +52,7 @@ export default {
     // Ticks every second; read so the times move on while the question waits
     formattedTime: { type: String, default: "00:00:00" },
   },
-  emits: ["update:modelValue", "confirm-working", "adjust"],
+  emits: ["update:modelValue", "confirm-working", "adjust", "start-new"],
   computed: {
     nowMs() { void this.formattedTime; return Date.now(); },
     sinceLabel() { return this.idleSinceMs ? momentLabel(this.idleSinceMs, this.nowMs) : ""; },

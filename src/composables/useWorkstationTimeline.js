@@ -3,7 +3,7 @@ import { toKind } from "../utils/activity.js";
 import { noteHeading } from "../utils/wrapNote.js";
 import { TIMELINE_ZOOM_OPTIONS, defaultTimelineZoom } from "../utils/timelineZoom.js";
 import { countedHours } from "../utils/countedHours.js";
-import { liveSpanOn } from "../utils/liveSpan.js";
+import { liveSpanOn, clockEnd } from "../utils/liveSpan.js";
 import { sessionSpanOn } from "../utils/sessionOnDay.js";
 const { ref, computed, watch, nextTick, onMounted } = Vue;
 
@@ -13,6 +13,7 @@ export function useWorkstationTimeline({
   workFocusBlocks,
   isTracking,
   startTime,
+  parkedAt,
   trackerBlockName,
   trackerNotes,
   selectedProject,
@@ -106,12 +107,12 @@ export function useWorkstationTimeline({
     if (isTracking.value && startTime.value) {
       // The part of the session on the day shown: one started last night is drawn up to
       // midnight on its own day and from midnight today (liveSpanOn).
-      const live = liveSpanOn(selectedDashboardDate.value || todayDate.value || todayISO(), startTime.value);
+      const live = liveSpanOn(selectedDashboardDate.value || todayDate.value || todayISO(), startTime.value, clockEnd(parkedAt));
       if (live) {
         const ss = live.s;
         // Today it ends at nowMinute, not new Date(): a computed only re-runs when a ref it
         // reads changes, so the bar froze while the now line kept moving.
-        const ee = live.toAfter ? 1440 : Math.max(ss + 1, nowMinute.value);
+        const ee = live.toAfter ? 1440 : parkedAt && parkedAt.value ? live.e : Math.max(ss + 1, nowMinute.value);
         // Named like the planner's live block: the notes' first line that is not a ticked-off task
         const heading = noteHeading(trackerNotes.value) || 'Live session';
         const runningBlock = blocks.find(b => b.name === trackerBlockName.value) || {

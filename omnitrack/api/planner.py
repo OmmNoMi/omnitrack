@@ -540,8 +540,9 @@ def _check_cancellable(doc, cancel_reason):
 	if cancel_reason not in reasons:
 		frappe.throw(_("{0} is not a reason a block is cancelled for. Pick one of: {1}.").format(cancel_reason, ", ".join(reasons)), frappe.ValidationError)
 	from omnitrack.api.stopwatch import get_active_session
+	from omnitrack.utils.session_parking import is_open
 	active = get_active_session(doc.employee) or {}
-	if active.get("status") == "active" and active.get("trackerBlockName") == doc.name:
+	if is_open(active) and active.get("trackerBlockName") == doc.name:
 		frappe.throw(_("A session is recording on this block. Stop it or switch to other work first."), frappe.ValidationError)
 
 

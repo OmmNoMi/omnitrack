@@ -655,6 +655,17 @@ Open:
 - Open: no keyboard way to pick a stretch on the lanes themselves; the keyboard path is "+ Plan",
   a gap's Enter, and the Log button, then the times in the dialog.
 
+### A timer left running (2027-01-02)
+- Done: a forgotten timer is held at its last activity after two hours, Start new keeps the old
+  session to log later, and one entry can be split between projects. The shares divide the real
+  time; they never add to it. Guards: `check_session_parking.mjs`, `check_kept_sessions.mjs`,
+  `check_split_session.mjs`, with mutants, and `test_left_running_site.py` on a site.
+- Open: nothing reminds a person who works with no timer running at all.
+- Open: logging a past entry by hand with `quick_timer_punch` "stop" creates an Employee Checkin
+  OUT at the present moment, not at the entry's end.
+- Open: `test_planned_work_block`, `test_stopwatch` and one test in `test_block_notifications`
+  already fail on `develop` on a local site (Fiscal Year overlap, the word minimum).
+
 ## Domain model written down (`docs/DOMAIN_MODEL.md`)
 
 Project / Task / Planned Work Block / Work Session were being used

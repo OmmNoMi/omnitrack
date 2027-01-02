@@ -4,6 +4,7 @@
 
     <div v-else class="space-y-6">
       <!-- What to act on first: the block happening now, then tasks that need attention -->
+      <DashboardKeptSessions v-if="keptSessions.length > 0" />
       <DashboardHeroAgenda v-if="untrackedCurrentBlocks.length > 0 || (selectedDashboardDate === todayDate && upNextBlock)" />
       <DashboardAttentionTasks v-if="attentionTasks && attentionTasks.length > 0" />
 
@@ -68,6 +69,7 @@
 <script>
 import { useWorkstationContext } from '../composables/useWorkstationContext.js';
 import DashboardClientPortal from './dashboard/DashboardClientPortal.vue';
+import DashboardKeptSessions from './dashboard/DashboardKeptSessions.vue';
 import DashboardHeroAgenda from './dashboard/DashboardHeroAgenda.vue';
 import DashboardAttentionTasks from './dashboard/DashboardAttentionTasks.vue';
 import DashboardDateSelector from './dashboard/DashboardDateSelector.vue';
@@ -79,10 +81,11 @@ import DashboardStatCards from './dashboard/DashboardStatCards.vue';
 
 export default {
   name: 'DashboardView',
-  components: { DashboardClientPortal, DashboardHeroAgenda, DashboardAttentionTasks, DashboardDateSelector, DashboardTimeline, DashboardUpcomingBlocks, DashboardPastBlocks, DashboardEodBanner, DashboardStatCards },
+  components: { DashboardClientPortal, DashboardKeptSessions, DashboardHeroAgenda, DashboardAttentionTasks, DashboardDateSelector, DashboardTimeline, DashboardUpcomingBlocks, DashboardPastBlocks, DashboardEodBanner, DashboardStatCards },
   setup() {
     return useWorkstationContext([
       'activeTab',
+      'keptSessions',
       'attentionTasks',
       'awayFocusBlocks',
       'dayFocusBlocks',

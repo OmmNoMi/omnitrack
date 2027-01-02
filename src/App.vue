@@ -25,6 +25,7 @@
     :is-dark-mode="isDarkMode"
     :is-client="isClient"
     :is-tracking="isTracking"
+    :session-ended="!!parkedAt"
     :is-session-elevated="isSessionElevated"
     :formatted-time="formattedTime"
     :notification-permission="notificationPermission"
@@ -68,6 +69,7 @@
     <!-- 1. Active Timesheet Card ("Desk Remote HUD") — Elevated Focus Popup or Inline -->
     <SessionOverlay
       :is-tracking="isTracking"
+      :session-ended="!!parkedAt"
       :active-tab="activeTab"
       v-model:is-session-elevated="isSessionElevated"
       :tracker-seconds="trackerSeconds"
@@ -166,6 +168,7 @@
     :is-dark-mode="isDarkMode"
     v-model:active-tab="activeTab"
     :is-tracking="isTracking"
+    :session-ended="!!parkedAt"
     :bottom-bar-timer="bottomBarTimer"
     :formatted-time="formattedTime"
     @open-session="openSessionCard"
@@ -202,6 +205,13 @@
     :idle-since-ms="inactivityIdleSince"
     @confirm-still-working="confirmStillWorking"
     @adjust-inactivity="adjustInactivitySession"
+
+    v-model:show-session-ended-modal="showSessionEndedModal"
+    :session-start-ms="Number(startTime) || 0"
+    :session-ended-ms="parkedAt"
+    @log-ended-session="logEndedSession"
+    @adjust-ended-session="adjustEndedSession"
+    @start-new-session="startNewKeepingOld"
 
     v-model:show-e-o-d-modal="showEODModal"
     :eod-summary="eodSummary"

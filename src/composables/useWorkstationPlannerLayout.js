@@ -1,7 +1,7 @@
 import { ref, computed, watch, nextTick } from 'vue';
 import { KINDS, toKind } from '../utils/activity.js';
 import { noteHeading } from '../utils/wrapNote.js';
-import { liveSpanOn } from '../utils/liveSpan.js';
+import { liveSpanOn, clockEnd } from '../utils/liveSpan.js';
 
 export function useWorkstationPlannerLayout(opts) {
   const {
@@ -17,6 +17,7 @@ export function useWorkstationPlannerLayout(opts) {
     nowMinute,
     isTracking,
     startTime,
+    parkedAt,
     trackerBlockName,
     trackerNotes,
     trackerSeconds,
@@ -177,7 +178,7 @@ export function useWorkstationPlannerLayout(opts) {
     // The running session on every day it covers: one started last night is drawn up to
     // midnight on its own day and from midnight today (liveSpanOn). trackerSeconds is read so
     // the bar grows as the clock runs.
-    const live = isTracking.value && startTime.value && trackerSeconds.value >= 0 ? liveSpanOn(iso, startTime.value) : null;
+    const live = isTracking.value && startTime.value && trackerSeconds.value >= 0 ? liveSpanOn(iso, startTime.value, clockEnd(parkedAt)) : null;
     if (live) {
       const isBoundToExistingSeg = trackerBlockName.value && segments.some(s => s.block && s.block.name === trackerBlockName.value);
       if (!isBoundToExistingSeg) {

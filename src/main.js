@@ -11,6 +11,7 @@ import FDialog from "./components/common/FDialog.vue";
 import { quietReopenOnEscape } from "./utils/popover.js";
 import PlanWorkBlockDialog from "./components/dialogs/PlanWorkBlockDialog.vue";
 import InactivityGovernorModal from "./components/dialogs/InactivityGovernorModal.vue";
+import SessionEndedModal from "./components/dialogs/SessionEndedModal.vue";
 import StartTimeChoiceModal from "./components/dialogs/StartTimeChoiceModal.vue";
 import EODWrapUpModal from "./components/dialogs/EODWrapUpModal.vue";
 import WrapAndStartNextModal from "./components/dialogs/WrapAndStartNextModal.vue";
@@ -56,6 +57,7 @@ if (typeof window !== "undefined") {
 		FDialog,
 		PlanWorkBlockDialog,
 		InactivityGovernorModal,
+		SessionEndedModal,
 		StartTimeChoiceModal,
 		EODWrapUpModal,
 		WrapAndStartNextModal,
@@ -97,6 +99,7 @@ function mountApp(target = "#app") {
 	app.component("SessionBox", SessionBox);
 	app.component("PlanWorkBlockDialog", PlanWorkBlockDialog);
 	app.component("InactivityGovernorModal", InactivityGovernorModal);
+	app.component("SessionEndedModal", SessionEndedModal);
 	app.component("StartTimeChoiceModal", StartTimeChoiceModal);
 	app.component("EODWrapUpModal", EODWrapUpModal);
 	app.component("WrapAndStartNextModal", WrapAndStartNextModal);

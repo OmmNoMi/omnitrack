@@ -10,6 +10,7 @@ import { newEntryTimes, entryEndMs } from "../utils/timesheetEntry.js";
 import { composeWrapNote, logLines } from "../utils/wrapNote.js";
 import { blockTitle } from '../utils/blockTitle.js';
 import { countSessionWords, minSessionWords } from '../utils/sessionWords.js';
+import { useSessionParking } from './useSessionParking.js';
 const { ref, computed, watch, nextTick } = Vue;
 
 export function useWorkstationSessionModals(opts) {
@@ -22,7 +23,8 @@ export function useWorkstationSessionModals(opts) {
     toggleTrack, discardSession, appendSessionLine, syncActiveSession,
     recordUserActivity, checkInactivity, markSessionEnded, linesEditedAt, trackBlock,
     fetchWorkstationData, fetchPlannerData, getLocalTodayISO, hhmm,
-    fmtHrs, extractErrorMessage, _errText
+    fmtHrs, extractErrorMessage, _errText, loadKeptSessions,
+    parking = useSessionParking({ isTracking, startTime, trackerSeconds })
   } = opts;
 
   // 1. A Stop the log cannot carry yet. toggleTrack checks it before anything is torn down,
@@ -158,8 +160,10 @@ export function useWorkstationSessionModals(opts) {
       return;
     }
     const start = new Date(Number(startTime.value) || (Date.now() - trackerSeconds.value * 1000));
+    // A session left running has ended already, at the last activity
+    const ended = parking.parkedAt.value;
     // endMs: an end already suggested (the still-working question's "15 min after your last activity")
-    const cap = opt && opt.endMs ? new Date(Math.min(now.getTime(), Math.max(start.getTime(), opt.endMs))) : now;
+    const cap = opt && opt.endMs ? new Date(Math.min(now.getTime(), Math.max(start.getTime(), opt.endMs))) : ended ? new Date(Math.max(start.getTime(), ended)) : now;
     // The log's last edit, a likely end when the person stopped working and forgot the clock.
     // Offered only when it falls after the start's minute and before now.
     const edited = Number(linesEditedAt && linesEditedAt()) || 0;
@@ -171,7 +175,7 @@ export function useWorkstationSessionModals(opts) {
       started_at: clockOf(start),
       last_edit: lastEdit,
       // A suggested end is what the person came to check, so focus starts there
-      focus: opt && opt.endMs ? 'end' : 'start'
+      focus: (opt && opt.endMs) || ended ? 'end' : 'start'
     };
     if (!(opt && opt.inPlace)) showSessionBox();
   };
@@ -191,14 +195,16 @@ export function useWorkstationSessionModals(opts) {
   // Moves the running clock's start without stopping it. The start goes on
   // startTime itself: syncActiveSession writes startTime back, so a start set only in
   // localStorage was overwritten by the very sync that followed it.
-  const restartClockAt = (f) => {
+  // running: the clock goes on, so a session that had ended is running again.
+  const restartClockAt = (f, running = false) => {
     const ms = msOf(f.session_date, f.from_time);
     if (!(ms <= Date.now())) { showToast('The start cannot be in the future', 'warning'); return null; }
+    if (running) parking.resume();
     startTime.value = ms;
-    trackerSeconds.value = Math.floor((Date.now() - ms) / 1000);
+    trackerSeconds.value = parking.clockSeconds(ms);
     if (trackerTimer.value) clearInterval(trackerTimer.value);
     trackerTimer.value = setInterval(() => {
-      trackerSeconds.value = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+      trackerSeconds.value = parking.clockSeconds(ms);
       checkInactivity();
     }, 1000);
     recordUserActivity();
@@ -209,7 +215,7 @@ export function useWorkstationSessionModals(opts) {
   const keepSessionRunning = () => {
     const f = liveAdjust.value;
     if (!f || !isTracking.value) return;
-    if (restartClockAt(f) == null) return;
+    if (restartClockAt(f, true) == null) return;
     liveAdjust.value = null;
     showToast(`Start set to ${f.from_time}. The clock keeps running.`, 'success');
   };
@@ -225,7 +231,7 @@ export function useWorkstationSessionModals(opts) {
     const end = entryEndMs(f.session_date, f.from_time, mins);
     if (end > Date.now() + 60000) { showToast('The end is after now. Keep running instead, or pick an earlier end.', 'warning'); return; }
     if (!logIsEnough()) { refuseEmptySession(); return; }
-    if (restartClockAt(f) == null) return;
+    if (restartClockAt(f, end >= Date.now()) == null) return;
     liveAdjust.value = null;
     await toggleTrack(end < Date.now() ? end : null);
   };
@@ -251,6 +257,7 @@ export function useWorkstationSessionModals(opts) {
     applyBlockTotals(res);
     if (fetchPlannerData) fetchPlannerData();
     fetchWorkstationData(selectedEmployee.value);
+    if (loadKeptSessions) loadKeptSessions();
   };
   // The server has the last word on which days can be logged (permissions.check_timesheet_date_permission)
   const writeEntry = async (f) => {
@@ -264,11 +271,11 @@ export function useWorkstationSessionModals(opts) {
       return afterSave('Work session saved', res);
     }
     if (f.mode === 'add' && block) {
-      return afterSave('Work session added', await postJSON('log_work_session', { block_name: block.name, ...times }));
+      return afterSave('Work session added', await postJSON('log_work_session', { block_name: block.name, ...times, keep_active_session: 1, kept_start: f.kept_start || null }));
     }
     const mins = spanMins(f.from_time, f.to_time);
     // A free entry is filed under the Project and Activity picked in its own box, never the
-    // running session's
+    // running session's, and that session keeps running
     await postJSON('quick_timer_punch', {
       action: 'stop',
       work_date: f.session_date,
@@ -280,7 +287,10 @@ export function useWorkstationSessionModals(opts) {
       task_nature: f.nature || 'Work',
       deliverable_notes: notes,
       notes,
-      project: f.project || null
+      project: f.project || null,
+      session_tasks: f.session_tasks || null,
+      keep_active_session: 1,
+      kept_start: f.kept_start || null
     });
     afterSave('Work session added');
   };
@@ -366,6 +376,7 @@ export function useWorkstationSessionModals(opts) {
     keepSessionRunning,
     stopAndLogSession,
     quickLogTimelineGap,
+    openEntryPanel: openPanel,
     saveEditSession,
     confirmDeleteSession,
     deleteEntry,

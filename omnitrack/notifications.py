@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime
 import frappe
 from frappe import _
@@ -314,10 +315,13 @@ def check_active_timesheet_reminders():
 	"""
 	Scheduled cron task running every minute on Frappe Cloud.
 	Scans all running active timesheets across users and sends server push alerts for:
-	1. 30-Minute Inactivity (user has active clock running but logged no notes for 30m)
-	2. Planned Block Overrun (active session has passed the planned block's scheduled end time)
-	Throttles alerts to repeat at most every 30 minutes.
+	1. 30-Minute Inactivity (clock running, nothing recorded for 30m): asked once per quiet stretch
+	2. Planned Block Overrun (active session has passed the planned block's scheduled end time),
+	   at most every 30 minutes
+	A session quiet for two hours is parked: its clock ends at the last activity, the alerts stop,
+	and it waits for the person to log it or carry on (utils/session_parking.py).
 	"""
+	from omnitrack.utils.session_parking import idle_step, last_activity
 	active_records = frappe.db.sql(
 		"""SELECT parent as user, defvalue FROM `tabDefaultValue`
 		   WHERE defkey = 'omnitrack_active_session' AND parent IS NOT NULL""",
@@ -327,11 +331,14 @@ def check_active_timesheet_reminders():
 		return {"checked": 0, "alerts_sent": 0}
 
 	now_dt = now_datetime()
-	now_ms = now_dt.timestamp() * 1000
+	# The real clock: now_datetime() is the site's time zone, and read as the server's it put the
+	# "now" hours ahead of the session's own times wherever the two differ
+	now_ms = time.time() * 1000
 	today_str = nowdate()
 	cur_time = now_dt.time()
 	cur_mins = cur_time.hour * 60 + cur_time.minute
 	alerts_sent = 0
+	parked = 0
 
 	for r in active_records:
 		user = r.get("user")
@@ -351,27 +358,26 @@ def check_active_timesheet_reminders():
 		if start_time <= 0:
 			continue
 
-		# If session is older than 24 hours, let standard expiration handle it
-		diff_seconds = (now_ms - start_time) / 1000.0
-		if diff_seconds > 86400 or diff_seconds < -300:
+		# A start in the future is a broken clock, not a session
+		if (now_ms - start_time) / 1000.0 < -300:
 			continue
 
-		session_updated = False
-		last_act = max(flt(data.get("lastActivityTime") or 0), flt(data.get("lastUpdated") or 0))
-		if last_act <= 0:
-			last_act = start_time
-		idle_mins = int(max(0, (now_ms - last_act) / 60000))
-		last_inact_alert = flt(data.get("lastInactivityAlertTime", 0))
-		mins_since_inact_alert = int(max(0, (now_ms - last_inact_alert) / 60000)) if last_inact_alert else 999
+		step = idle_step(data, now_ms)
+		if step == "park":
+			_store_reminder_result(user, data, parked=True)
+			parked += 1
+			continue
+
+		stamps = {}
+		idle_mins = int(max(0, (now_ms - last_activity(data)) / 60000))
 
 		# 1. 30-Minute Inactivity Alert
-		if idle_mins >= 30 and mins_since_inact_alert >= 30:
+		if step == "ask":
 			notes = (data.get("trackerNotes") or "Active Work").strip()[:50]
 			title = _("OmniTrack: Are you still working?")
 			msg = _("No notes logged for {0}m on '{1}'. Wrap up or continue your timesheet?").format(idle_mins, notes)
 			dispatch_push_notification(user, title, msg, action_url="/omnitrack", alert_type="inactivity")
-			data["lastInactivityAlertTime"] = int(now_ms)
-			session_updated = True
+			stamps["lastInactivityAlertTime"] = int(now_ms)
 			alerts_sent += 1
 
 		# 2. Planned Block End / Overrun Alert
@@ -406,20 +412,33 @@ def check_active_timesheet_reminders():
 								)
 
 							dispatch_push_notification(user, title, msg, action_url="/omnitrack", alert_type="block_overrun")
-							data["lastOverrunAlertTime"] = int(now_ms)
-							session_updated = True
+							stamps["lastOverrunAlertTime"] = int(now_ms)
 							alerts_sent += 1
 
 		# Persist alert timestamps back so we throttle cleanly
-		if session_updated:
-			try:
-				frappe.cache.hset("omnitrack:active_session", user, data)
-				frappe.db.set_default("omnitrack_active_session", json.dumps(data), parent=user)
-				frappe.db.commit()
-			except Exception:
-				pass
+		if stamps:
+			_store_reminder_result(user, data, stamps=stamps)
 
-	return {"checked": len(active_records), "alerts_sent": alerts_sent}
+	return {"checked": len(active_records), "alerts_sent": alerts_sent, "parked": parked}
+
+
+def _store_reminder_result(user, seen, stamps=None, parked=False):
+	"""Writes what the reminders decided onto the session as it is now, not as it was read.
+	Sending a push takes time, and the person may have stopped, or written a line, meanwhile."""
+	from omnitrack.api.stopwatch import rewrite_active_session
+	from omnitrack.utils.session_parking import last_activity, park
+
+	def change(current):
+		if current.get("startTime") != seen.get("startTime") or current.get("status") != "active":
+			return None
+		if parked:
+			return park(current) if last_activity(current) == last_activity(seen) else None
+		return {**current, **stamps}
+
+	try:
+		rewrite_active_session(user, change)
+	except Exception:
+		frappe.log_error(title="OmniTrack session reminder not stored")
 
 
 @frappe.whitelist()
