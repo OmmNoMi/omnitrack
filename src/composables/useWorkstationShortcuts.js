@@ -187,6 +187,7 @@ export function useWorkstationShortcuts(w) {
   );
   // Session Modals: Empty Stop, Start Time Choice, Adjust Timesheet, Edit/Delete Session
   const sessionModalsStore = useWorkstationSessionModals({
+    loadKeptSessions: () => w.loadKeptSessions && w.loadKeptSessions(),
     postJSON,
     showToast,
     isTracking,
@@ -211,6 +212,7 @@ export function useWorkstationShortcuts(w) {
     newSessionPoint,
     stopConfirmName,
     discardConfirm,
+    parking: w.parking,
     toggleTrack: (...args) => toggleTrack(...args),
     discardSession: () => discardSession(),
     appendSessionLine: (note) => appendSessionLine(note),
@@ -244,6 +246,7 @@ export function useWorkstationShortcuts(w) {
     keepSessionRunning,
     stopAndLogSession,
     quickLogTimelineGap,
+    openEntryPanel,
     showEditSessionModal,
     isSavingEditSession,
     editSessionTargetBlock,
@@ -328,6 +331,7 @@ export function useWorkstationShortcuts(w) {
     keepSessionRunning,
     stopAndLogSession,
     quickLogTimelineGap,
+    openEntryPanel,
     showEditSessionModal,
     isSavingEditSession,
     editSessionTargetBlock,

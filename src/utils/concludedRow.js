@@ -2,7 +2,7 @@
 // A block logged to plan gets no chip; its hours say it. Anything else gets one chip.
 // Hours are counted hours (countedHours.js): time logged before the block or still ahead is not done.
 import { countedHours } from './countedHours.js';
-import { blockTitle } from './blockTitle.js';
+import { blockTitle, withoutBullet } from './blockTitle.js';
 
 const hrs = (n) => (Math.round(n * 10) / 10).toFixed(1) + 'h';
 
@@ -30,9 +30,9 @@ export function concludedRowNote(b) {
   if (!b) return '';
   const title = blockTitle(b, '');
   if (b.status === 'Cancelled') return (b.cancel_reason || '').trim();
-  const sessionNotes = (b.sessions || []).map((s) => (s.notes || '').trim()).filter((n) => n && n !== title);
+  const sessionNotes = (b.sessions || []).map((s) => (s.notes || '').trim()).filter((n) => n && withoutBullet(n) !== title);
   const plan = (b.deliverable_notes || '').trim();
-  const first = plan && plan !== title ? plan : (sessionNotes[sessionNotes.length - 1] || '');
+  const first = plan && withoutBullet(plan) !== title ? plan : (sessionNotes[sessionNotes.length - 1] || '');
   return first.split('\n')[0];
 }
 

@@ -261,7 +261,7 @@ runMutationTest(
 runMutationTest(
   'The recording bar reads the wall clock again and falls behind the now line',
   path.resolve(omnitrackDir,'src/composables/useWorkstationTimeline.js'),
-  (code) => code.replace('const ee = live.toAfter ? 1440 : Math.max(ss + 1, nowMinute.value);', 'const curNow = new Date();\n        const ee = live.toAfter ? 1440 : Math.max(ss + 1, curNow.getHours() * 60 + curNow.getMinutes());'),
+  (code) => code.replace('const ee = live.toAfter ? 1440 : parkedAt && parkedAt.value ? live.e : Math.max(ss + 1, nowMinute.value);', 'const curNow = new Date();\n        const ee = live.toAfter ? 1440 : Math.max(ss + 1, curNow.getHours() * 60 + curNow.getMinutes());'),
   'node scripts/check_timeline_zoom.mjs',
   'must end at nowMinute.value'
 );
@@ -686,7 +686,7 @@ runMutationTest('The Log is saved as one run-on note', WSM,
 runMutationTest('Editing a session loses its lines', WSM,
   (code) => code.replace("log: logLines(session.notes || '', ", "log: splitNotes(session.notes || '', "), EW, 'opens its notes as Log lines');
 runMutationTest("A free entry files under the running session's Project", WSM,
-  (code) => code.replace('      project: f.project || null\n    });', '      project: selectedProject.value || null\n    });'), EW, "entry's own Project");
+  (code) => code.replace('      project: f.project || null,\n', '      project: selectedProject.value || null,\n'), EW, "entry's own Project");
 // A waiting solid button greys out legibly, not pale blue under white
 runMutationTest('A waiting Add session goes pale blue', SCP,
   (code) => code.replace(":class=\"[DISABLED_SOLID, 'enabled:!bg-blue-700", ":class=\"['enabled:!bg-blue-700"), DP, 'Add session waits in DISABLED_SOLID');
@@ -1111,7 +1111,7 @@ runMutationTest('The pair partner is not split at midnight', SRC('omnitrack/api/
 runMutationTest('A failed Timesheet is swallowed again', SRC('omnitrack/api/stopwatch.py'),
   (code) => code.replace(/except Exception:\n(\t+)# Kept on record[^\n]*\n\t+frappe\.log_error\(title="OmniTrack: Timesheet sync failed", reference_doctype="Planned Work Block", reference_name=block\.name\)/, 'except Exception:\n$1pass'), ON, 'swallowed');
 runMutationTest('A failed stop says it was saved', SRC('src/composables/useWorkstationApi.js'),
-  (code) => code.replace("showToast('Not saved, the session is still running. ' + _errText(err), 'danger');", "showToast('Timer punch recorded locally.', 'success');"), ON, 'reported as saved');
+  (code) => code.replace("showToast((keptSession.endedAt ? 'Not saved, the session is still here. ' : 'Not saved, the session is still running. ') + _errText(err), 'danger');", "showToast('Timer punch recorded locally.', 'success');"), ON, 'reported as saved');
 runMutationTest('An end before the start is refused again', SRC('src/utils/clockTime.js'),
   (code) => code.replace('  return d < 0 ? d + 24 * 60 : d;', '  return d < 0 ? 0 : d;'), ON, 'spanMins(23:00, 04:00)');
 runMutationTest('Adjust stops measuring past midnight', SRC('src/session/SessionControlsPane.vue'),
@@ -1554,7 +1554,7 @@ runMutationTest('A poll takes an older log', WSYNC,
 runMutationTest('A short Stop opens a dialog again', WSM,
   (code) => code.replace('    stopNeedsWords.value = true;\n    showSessionBox();', '    stopNeedsWords.value = true;\n    showEditSessionModal.value = true;'), SLN, 'shows the session box and asks there');
 runMutationTest('Stop and log moves the start before the words are checked', WSM,
-  (code) => code.replace('    if (!logIsEnough()) { refuseEmptySession(); return; }\n    if (restartClockAt(f) == null) return;', '    if (restartClockAt(f) == null) return;\n    if (!logIsEnough()) { refuseEmptySession(); return; }'), SLN, 'checks the words before the start moves');
+  (code) => code.replace('    if (!logIsEnough()) { refuseEmptySession(); return; }\n    if (restartClockAt(f, end >= Date.now()) == null) return;', '    if (restartClockAt(f, end >= Date.now()) == null) return;\n    if (!logIsEnough()) { refuseEmptySession(); return; }'), SLN, 'checks the words before the start moves');
 runMutationTest('The line still in the field is left out of the count', WSM,
   (code) => code.replace('const lines = [...(sessionNotesList.value || []), ...(draft ? [draft] : [])];', 'const lines = [...(sessionNotesList.value || [])];'), SLN, 'the line still in the field');
 runMutationTest('The word prompt is not announced', SLP,
@@ -1605,9 +1605,9 @@ runMutationTest('An ended session keeps its word prompt', WSM,
 runMutationTest('Stop and log stops at now, not the end picked', WSM,
   (code) => code.replace('await toggleTrack(end < Date.now() ? end : null);', 'await toggleTrack(null);'), LA, 'ends at the end picked');
 runMutationTest('Adjust times starts on the start, not the suggested end', WSM,
-  (code) => code.replace("focus: opt && opt.endMs ? 'end' : 'start'", "focus: 'start'"), LA, 'starts on the suggested end');
+  (code) => code.replace("focus: (opt && opt.endMs) || ended ? 'end' : 'start'", "focus: 'start'"), LA, 'starts on the suggested end');
 runMutationTest('Adjust on its own starts on the end', WSM,
-  (code) => code.replace("focus: opt && opt.endMs ? 'end' : 'start'", "focus: 'end'"), LA, 'starts on the start time');
+  (code) => code.replace("focus: (opt && opt.endMs) || ended ? 'end' : 'start'", "focus: 'end'"), LA, 'starts on the start time');
 runMutationTest('The box focuses the start whatever was asked', SRC('src/session/SessionControlsPane.vue'),
   (code) => code.replace('return (wantsEnd ? inputs[2] : inputs[1]) || inputs[0];', 'return inputs[1] || inputs[0];'), LA, 'handed to the end');
 runMutationTest('The box focuses once and lets the closing dialog take it back', SRC('src/session/SessionControlsPane.vue'),
@@ -1655,7 +1655,7 @@ runMutationTest('The server lets an older copy replace the log', SRC('omnitrack/
 runMutationTest('The server keeps an old log for a new session', SRC('omnitrack/utils/session_lines.py'),
   (code) => code.replace(' or int(stored.get("startTime") or 0) != int(incoming.get("startTime") or 0):', ':'), SLT, 'test_a_different_session_or_none_stored_is_stored');
 runMutationTest('The sync skips the newer-log check', SRC('omnitrack/api/stopwatch.py'),
-  (code) => code.replace('\tclean_data = keep_newer_lines(get_active_session(user=target_user), clean_data)\n', ''), SLT, 'test_every_sync_goes_through_it');
+  (code) => code.replace('settle(stored, keep_newer_lines(stored, clean_data))', 'settle(stored, clean_data)'), SLT, 'test_every_sync_goes_through_it');
 
 const PR = 'node scripts/check_prompts.mjs';
 runMutationTest('When did you start? focuses the planned start', SRC('src/components/dialogs/StartTimeChoiceModal.vue'),
@@ -1860,7 +1860,7 @@ runMutationTest('Assistant: log checks the window for the employee, not the aske
 runMutationTest('Assistant: quick task books a block with no start', ACTIONSPY,
   (code) => code.replace('\t\tif not block_start:\n\t\t\tfrappe.throw(', '\t\tif not block_start:\n\t\t\tblock_start = "10:00:00"\n\t\tif False:\n\t\t\tfrappe.throw('), FT_, 'needs its start');
 runMutationTest('Assistant: start throws away a running session again', ACTIONSPY,
-  (code) => code.replace('\t\tif running and running.get("status") == "active":\n', '\t\tif False:\n'), FT_, 'start refuses while a session runs');
+  (code) => code.replace('\t\tif is_open(running):\n', '\t\tif False:\n'), FT_, 'start refuses while a session runs');
 runMutationTest('Assistant: start saves its title twice again', ACTIONSPY,
   (code) => code.replace('"trackerNotes": title,', '"trackerNotes": raw_notes,'), FT_, 'keeps the title apart');
 runMutationTest('Assistant: start reads a bad time as now', ACTIONSPY,
@@ -1920,7 +1920,7 @@ runMutationTest('A past block is cancelled again', SRC('omnitrack/api/planner.py
 runMutationTest('Any cancel reason is taken', SRC('omnitrack/api/planner.py'),
   (code) => code.replace('\tif cancel_reason not in reasons:\n\t\tfrappe.throw(', '\tif False:\n\t\tfrappe.throw('), FT_, "only the DocType's reasons");
 runMutationTest('A recording block is cancelled', SRC('omnitrack/api/planner.py'),
-  (code) => code.replace('active.get("status") == "active" and active.get("trackerBlockName") == doc.name:', 'False:'), FT_, 'a block a session records on');
+  (code) => code.replace('is_open(active) and active.get("trackerBlockName") == doc.name:', 'False:'), FT_, 'a block a session records on');
 runMutationTest('update_work_block skips the cancel checks', SRC('omnitrack/api/planner.py'),
   (code) => code.replace('\tif status == "Cancelled":\n\t\t_check_cancellable(doc, cancel_reason)\n', ''), FT_, 'checks every cancel');
 runMutationTest('The Flow guide tells the old 3-character rule', SRC('docs/OMNITRACK_FLOW_INTEGRATION.md'),
@@ -2032,13 +2032,13 @@ runMutationTest('The running bar runs past midnight on its start day', LSPAN,
 runMutationTest('The running bar shows on a day it never reached', LSPAN,
   (code) => code.replace('if (start >= dayEnd || now <= dayStart || now <= start) return null;', 'if (now <= start) return null;'), LM, 'a day still to come');
 runMutationTest('Day at a glance draws the running bar only today', SRC('src/composables/useWorkstationTimeline.js'),
-  (code) => code.replace('liveSpanOn(selectedDashboardDate.value || todayDate.value || todayISO(), startTime.value)', 'liveSpanOn(todayDate.value || todayISO(), startTime.value)'), LM, 'part of the session on the day shown');
+  (code) => code.replace('liveSpanOn(selectedDashboardDate.value || todayDate.value || todayISO(), startTime.value,', 'liveSpanOn(todayDate.value || todayISO(), startTime.value,'), LM, 'part of the session on the day shown');
 runMutationTest('Day at a glance stops a night session at the now minute', SRC('src/composables/useWorkstationTimeline.js'),
   (code) => code.replace('const ee = live.toAfter ? 1440 : ', 'const ee = '), LM, 'runs to the end of the day');
 runMutationTest('A carried-over bar is rounded at midnight', SRC('src/views/dashboard/DashboardTimeline.vue'),
   (code) => code.replace("r.from_before ? 'rounded-none z-10' : 'rounded-r-none z-10'", "'rounded-r-none z-10'"), LM, 'square at midnight');
 runMutationTest('The calendar draws the running bar only on its start day', SRC('src/composables/useWorkstationPlannerLayout.js'),
-  (code) => code.replace('? liveSpanOn(iso, startTime.value) : null;', '&& iso === (todayDate.value || todayISO()) ? liveSpanOn(iso, startTime.value) : null;'), LM, 'every day column asks liveSpanOn');
+  (code) => code.replace('? liveSpanOn(iso, startTime.value, clockEnd(parkedAt)) : null;', '&& iso === (todayDate.value || todayISO()) ? liveSpanOn(iso, startTime.value, clockEnd(parkedAt)) : null;'), LM, 'every day column asks liveSpanOn');
 runMutationTest('The calendar hides that the bar crosses midnight', SRC('src/composables/useWorkstationPlannerLayout.js'),
   (code) => code.replace("segment_type: live.fromBefore ? 'head' : live.toAfter ? 'tail' : 'full',", "segment_type: 'full',"), LM, 'reads as a night block does');
 runMutationTest('An open page keeps yesterday as today', SRC('src/composables/useWorkstationEod.js'),
@@ -2419,6 +2419,69 @@ runMutationTest('The agent is made without a model', FLOWPY,
   (code) => code.replace('\tif not model:\n\t\treturn []\n', ''), FLT, 'test_no_agent_without_an_enabled_model');
 runMutationTest('A tool takes a value its dispatcher does not', FLOWPY,
   (code) => code.replace('TASK_PROPERTIES = {\n', 'TASK_PROPERTIES = {\n\t"colour": {"type": "string"},\n'), FLT, 'test_every_parameter_is_one_the_dispatcher_takes');
+
+// A session left running is parked, and one entry is divided between projects
+// (scripts/check_session_parking.mjs, check_split_session.mjs, tests/test_session_parking.py, test_time_split.py)
+const PARKJS = 'node scripts/check_session_parking.mjs';
+const SPLITJS = 'node scripts/check_split_session.mjs';
+const KEPTJS = 'node scripts/check_kept_sessions.mjs';
+const PARKT = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_session_parking`;
+const SPLITT = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_time_split`;
+const PARKPY = SRC('omnitrack/utils/session_parking.py');
+const PARKUSE = SRC('src/composables/useSessionParking.js');
+const CUTPY = SRC('omnitrack/utils/time_split.py');
+runMutationTest('The question is asked every minute', PARKPY,
+  (code) => code.replace(' and not waiting', ''), PARKT, 'test_asks_once_per_quiet_stretch');
+runMutationTest('A question stamped in the future silences the real one', PARKPY,
+  (code) => code.replace('last < asked <= int(now_ms) + SKEW_MS', 'last < asked'), PARKT, 'test_a_question_stamped_in_the_future_was_never_asked');
+runMutationTest('A session left running is never parked', PARKPY,
+  (code) => code.replace('if idle >= PARK_AFTER_MINUTES:', 'if False:'), PARKT, 'test_asks_at_thirty_and_parks_at_two_hours');
+runMutationTest('A late page restarts a parked clock', PARKPY,
+  (code) => code.replace('source = stored if same else incoming', 'source = incoming'), PARKT, 'test_a_page_that_never_heard_does_not_restart_the_clock');
+runMutationTest('One answer covers every later end', PARKPY,
+  (code) => code.replace('return bool(resumed_ms) and end_ms - resumed_ms <= SAME_END_MINUTES * MINUTE_MS', 'return bool(resumed_ms)'), PARKT, 'test_an_answer_is_about_one_end_only');
+const CLOCKUSE = SRC('src/composables/useWorkstationSessionClock.js');
+runMutationTest('Opening the page counts as activity', CLOCKUSE,
+  (code) => code.replace('edited === loadedAt ? 0 : edited', 'edited'), PARKJS, 'a page just opened asks about 40 quiet minutes');
+runMutationTest('A change made on the page is not activity', CLOCKUSE,
+  (code) => code.replace('edited === loadedAt ? 0 : edited', '0'), PARKJS, 'a change made here 5 minutes ago is activity');
+runMutationTest('The page keeps quiet over a question stamped in the future', CLOCKUSE,
+  (code) => code.replace(' || asked > now + 5 * 60 * 1000', ''), PARKJS, 'stamped in the future was never asked');
+runMutationTest('The page asks again over a waiting question', CLOCKUSE,
+  (code) => code.replace('asked <= act || ', 'true || '), PARKJS, 'already waiting is not asked again');
+runMutationTest('The page restarts a parked clock by itself', PARKUSE,
+  (code) => code.replace('Math.max(Number(held.endedAt) || 0, ', 'Math.max(0, '), PARKJS, 'does not restart the clock');
+runMutationTest('Still working is not sent to the server', PARKUSE,
+  (code) => code.replace('    resumedFrom.value = parkedAt.value;\n', ''), PARKJS, 'the answer goes to the server');
+runMutationTest('An entry added by hand stops the timer', SRC('omnitrack/api/timesheet.py'),
+  (code) => code.replace('if not cint(keep_active_session):', 'if True:'), PARKJS, 'never stops the running session');
+runMutationTest('A catch-up entry gets a source the form lacks', SRC('omnitrack/api/stopwatch.py'),
+  (code) => code.replace('logged_via="Manual"', 'logged_via="Catch-Up"'), PARKJS, 'every source is one');
+runMutationTest('Shares need not add up', CUTPY,
+  (code) => code.replace(' or sum(minutes) != total', ''), SPLITT, 'test_refuses_what_does_not_make_up_the_entry');
+runMutationTest('Rounding piles up on the last share', CUTPY,
+  (code) => code.replace('round(float(hours) * sum(minutes[:i]) / total, 2)', 'round(sum(round(m / 60.0, 2) for m in minutes[:i]), 2)'), SPLITT, 'test_invariants_over_many_lengths');
+runMutationTest('Approved time is split', SRC('omnitrack/api/session_split.py'),
+  (code) => code.replace('\t_refuse_if_settled(doc)\n', ''), SPLITJS, 'approved or billed time is not split');
+runMutationTest('A double press splits twice', SRC('omnitrack/api/session_split.py'),
+  (code) => code.replace(', for_update=True', ''), SPLITJS, 'a double press splits once');
+runMutationTest('The page loses a minute of the entry', SRC('src/utils/splitMinutes.js'),
+  (code) => code.replace('(i ? each : total - each * (n - 1))', 'each'), SPLITJS, 'even shares');
+
+runMutationTest('The old session is dropped before it is kept', SRC('src/composables/useWorkstationKeptSessions.js'),
+  (code) => code.replace("        const old = currentSessionCopy();\n", "        const old = currentSessionCopy();\n        putSessionDown(old.startTime);\n"), KEPTJS, 'kept first, then put down');
+runMutationTest('Start new pressed twice starts two', SRC('src/composables/useWorkstationKeptSessions.js'),
+  (code) => code.replace('if (isStartingNew.value) return;', ''), KEPTJS, 'a double press starts one session');
+runMutationTest('The next session is booked to the old project', SRC('src/composables/useWorkstationKeptSessions.js'),
+  (code) => code.replace("selectedProject.value = '';", ''), KEPTJS, 'not booked to the old project');
+runMutationTest('A newer session on another device is replaced', SRC('src/composables/useWorkstationKeptSessions.js'),
+  (code) => code.replace('if (res.active)', 'if (false)'), KEPTJS, 'is shown, not replaced');
+runMutationTest('A kept session can be logged twice', SRC('omnitrack/api/timesheet.py'),
+  (code) => code.replace('claim_kept_session(frappe.session.user, kept_start)', 'pass'), KEPTJS, 'takes the kept session before it saves');
+runMutationTest('Discard returns before the row is gone', SRC('src/composables/useWorkstationKeptSessions.js'),
+  (code) => code.replace('await loadKeptSessions();', 'loadKeptSessions();'), KEPTJS, 'read again before discard returns');
+runMutationTest('A note saved with a bullet repeats the title', SRC('src/utils/concludedRow.js'),
+  (code) => code.replace('withoutBullet(plan) !== title', 'plan !== title'), 'node scripts/check_concluded_rows.mjs', 'saved with a bullet');
 
 // Summary Report
 console.log('\n===========================================================');

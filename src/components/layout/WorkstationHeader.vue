@@ -43,7 +43,7 @@
         <template #prefix>
           <span
             class="w-2 h-2 rounded-full inline-block"
-            :class="isTracking ? (isSessionElevated ? 'bg-white animate-pulse' : 'bg-red-500 pulse-record') : 'bg-gray-500'"
+            :class="isTracking ? (isSessionElevated ? (sessionEnded ? 'bg-white' : 'bg-white animate-pulse') : (sessionEnded ? 'bg-red-500' : 'bg-red-500 pulse-record')) : 'bg-gray-500'"
             aria-hidden="true"
           ></span>
         </template>
@@ -75,6 +75,8 @@ export default {
     isDarkMode: { type: Boolean, default: false },
     isClient: { type: Boolean, default: false },
     isTracking: { type: Boolean, default: false },
+    // Left running: the clock ended at the last activity and waits for an answer
+    sessionEnded: { type: Boolean, default: false },
     isSessionElevated: { type: Boolean, default: false },
     formattedTime: { type: String, default: "00:00:00" },
     notificationPermission: { type: String, default: "default" },

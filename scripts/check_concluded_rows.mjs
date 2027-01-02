@@ -24,6 +24,7 @@ eq(concludedRowHours(onPlan), "1.5h", "hours logged");
 eq(concludedRowHours({ actual_hours: 0 }), "", "no hours when nothing was logged");
 
 eq(concludedRowNote({ task_subject: "Ship it", deliverable_notes: "Ship it", sessions: [{ notes: "Ship it" }] }), "", "notes never repeat the title");
+eq(concludedRowNote({ task_subject: "• Ship it", deliverable_notes: "• Ship it", sessions: [{ notes: "• Ship it" }] }), "", "nor when they are saved with a bullet");
 eq(concludedRowNote({ task_subject: "Ship it", deliverable_notes: "", sessions: [{ notes: "a" }, { notes: "b\nmore" }] }), "b", "the latest session note, first line");
 eq(concludedRowNote({ status: "Cancelled", task_subject: "X", cancel_reason: "Client no-show" }), "Client no-show", "a cancelled row says why");
 

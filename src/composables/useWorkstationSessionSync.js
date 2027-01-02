@@ -13,6 +13,7 @@
 import * as Vue from "vue";
 import { toKind } from "../utils/activity.js";
 import { remoteLinesWin, ownSessionCopies } from "../utils/sessionLines.js";
+import { isOpen, useSessionParking } from "./useSessionParking.js";
 const { ref, nextTick, watch } = Vue;
 
 export function useWorkstationSessionSync({
@@ -42,7 +43,7 @@ export function useWorkstationSessionSync({
   fetchPlannerData,
   checkInactivity,
   checkBlockOverrun,
-  getLocalTodayISO
+  parking = useSessionParking({ isTracking, startTime, trackerSeconds })
 }) {
   let _syncDebounceTimer = null;
   let _lastLocalUpdate = Date.now();
@@ -206,7 +207,7 @@ export function useWorkstationSessionSync({
       linesRev: _linesRev,
       lastActivityTime: lastActivityTime.value || _lastLocalUpdate,
       lastUpdated: _lastLocalUpdate,
-      status: 'active'
+      ...parking.fields()
     };
     localStorage.setItem('omnitrack_active_session', JSON.stringify(payload));
     try {
@@ -230,13 +231,13 @@ export function useWorkstationSessionSync({
 
   const restoreActiveSession = (sessionData) => {
     if (!sessionData || !sessionData.startTime) return false;
-    if (sessionData.status && sessionData.status !== 'active') return false;
+    if (sessionData.status && !isOpen(sessionData.status)) return false;
     if (_isStoppingSession || (Date.now() - _lastLocalStop < 10000)) return false;
     if (isOwnOlderCopy(sessionData)) { syncActiveSession(true); return false; }
 
     if (wasEndedHere(sessionData.startTime)) {
       const remoteHeartbeat = Number(sessionData.lastUpdated || sessionData.startTime || 0);
-      if (sessionData.status === 'active' && remoteHeartbeat > _lastLocalStop) {
+      if (isOpen(sessionData.status) && remoteHeartbeat > _lastLocalStop) {
         unmarkSessionEnded(sessionData.startTime);
       } else {
         return false;
@@ -258,7 +259,7 @@ export function useWorkstationSessionSync({
       const matched = (workBlocks.value || []).find(b => b.name === sessionData.trackerBlockName) ||
                       ((workFocusBlocks && workFocusBlocks.value) || []).find(b => b.name === sessionData.trackerBlockName);
       if (matched) {
-        if (sessionData.status === 'active') {
+        if (isOpen(sessionData.status)) {
           matched.status = 'In Progress';
         } else if (matched.status === 'Logged (Full)' || matched.status === 'Logged (Over)' || matched.status === 'Logged (Partial)' || matched.status === 'Completed' || matched.status === 'Cancelled' || matched.status === 'Missed') {
           markSessionEnded();
@@ -282,6 +283,7 @@ export function useWorkstationSessionSync({
       // The same session, with a newer log here: keep it, and send it back up
       const sameSession = wasTracking && Math.abs(startMs - (Number(prevStart) || 0)) <= 60000;
       if (!sameSession) own.forget();
+      parking.adopt(sessionData, sameSession);
       own.note(startMs, sessionData.trackerBlockName);
       const keepLocalLines = sameSession && !remoteLinesWin(sessionData.linesRev, _linesRev);
       if (!keepLocalLines) adoptRemoteLines(() => {
@@ -304,15 +306,14 @@ export function useWorkstationSessionSync({
       const clockSkewMs = (startMs > Date.now()) ? (startMs - Date.now()) : 0;
       if (trackerTimer.value) clearInterval(trackerTimer.value);
       trackerTimer.value = setInterval(() => {
-        const curLocalElapsed = Math.floor((Date.now() + clockSkewMs - startMs) / 1000);
-        trackerSeconds.value = Math.max(0, curLocalElapsed);
+        trackerSeconds.value = parking.clockSeconds(startMs, clockSkewMs);
         if (typeof checkInactivity === 'function') checkInactivity();
         if (typeof checkBlockOverrun === 'function') checkBlockOverrun();
       }, 1000);
 
       if (keepLocalLines) syncActiveSession(true);
       else localStorage.setItem('omnitrack_active_session',
-        JSON.stringify(Object.assign({}, sessionData, { status: 'active' })));
+        JSON.stringify(Object.assign({}, sessionData, parking.fields())));
       return true;
     } finally {
       nextTick(() => { _isRestoring = false; });
@@ -361,14 +362,14 @@ export function useWorkstationSessionSync({
     }
     if (remote && remote.startTime && wasEndedHere(remote.startTime) && !isTracking.value) {
       const remoteHeartbeat = Number(remote.lastUpdated || remote.startTime || 0);
-      if (remote.status === 'active' && remoteHeartbeat > _lastLocalStop) {
+      if (isOpen(remote.status) && remoteHeartbeat > _lastLocalStop) {
         unmarkSessionEnded(remote.startTime);
       } else {
         handleRemoteSessionCleared({ silent: true });
         return;
       }
     }
-    if (!remote || remote.status !== 'active') {
+    if (!remote || !isOpen(remote.status)) {
       if (!isTracking.value || Date.now() - _lastLocalUpdate >= 15000) {
         handleRemoteSessionCleared();
       }
@@ -387,6 +388,10 @@ export function useWorkstationSessionSync({
     }
 
     if (Date.now() - _lastLocalUpdate < 1200) return;
+
+    parking.adopt(remote, true);
+    lastActivityTime.value = Math.max(Number(lastActivityTime.value) || 0, Number(remote.lastActivityTime) || 0, Number(remote.lastUpdated) || 0);
+    const unheard = remote.status === 'parked' && !parking.parkedAt.value;   // "still working", said here
 
     // An older copy of the log (a poll that left before the last line landed, another tab)
     // never replaces this one: this one goes back up instead
@@ -433,8 +438,8 @@ export function useWorkstationSessionSync({
       trackerBlockName.value = remote.trackerBlockName || null;
     }
 
-    if (keptLocal) syncActiveSession(true);
-    else localStorage.setItem('omnitrack_active_session', JSON.stringify(Object.assign({}, remote, { status: 'active' })));
+    if (keptLocal || unheard) syncActiveSession(true);
+    else localStorage.setItem('omnitrack_active_session', JSON.stringify(Object.assign({}, remote, parking.fields())));
   };
 
   const checkRemoteActiveSession = async () => {
@@ -450,7 +455,7 @@ export function useWorkstationSessionSync({
       if (res.ok) {
         const data = await res.json();
         const active = data.message;
-        if (active && active.status === 'active') {
+        if (active && isOpen(active.status)) {
           reconcileActiveSession(active);
         } else if (!active) {
           if (isTracking.value) {

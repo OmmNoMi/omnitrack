@@ -106,14 +106,14 @@
           :class="r.is_live_active ? (r.from_before ? 'rounded-none z-10' : 'rounded-r-none z-10') : ''"
           :style="Object.assign({ left: r.left, width: r.width }, timelineLoggedStyle(r))"
           tabindex="0"
-          :aria-label="'Logged: ' + loggedName(r) + ', ' + loggedLength(r) + (r.is_live_active ? ', live' : '')"
+          :aria-label="'Logged: ' + loggedName(r) + ', ' + loggedLength(r) + (r.is_live_active ? (parkedAt ? ', ended, not logged yet' : ', live') : '')"
           @mouseenter="showBlockHover($event, r, 'logged')"
           @mouseleave="hideBlockHover"
           @focus="showBlockHover($event, r, 'logged')"
           @blur="hideBlockHover"
           @keydown.enter.prevent="openLogged(r)"
           @click="openLogged(r)">
-          <span v-if="r.is_live_active" class="w-1.5 h-1.5 rounded-full bg-white animate-pulse mr-1.5 shrink-0"></span>
+          <span v-if="r.is_live_active" class="w-1.5 h-1.5 rounded-full bg-white mr-1.5 shrink-0" :class="parkedAt ? '' : 'animate-pulse'"></span>
           <span class="truncate">{{ loggedName(r) }}</span>
         </div>
         <!-- Interactive 1-Click Gap Booking Pills -->
@@ -181,6 +181,7 @@ export default {
       'hideBlockHover',
       'isDarkMode',
       'nowLineLabel',
+      'parkedAt',
       'nowMinute',
       'nudgeTimeline',
       'onTimelineContextMenu',

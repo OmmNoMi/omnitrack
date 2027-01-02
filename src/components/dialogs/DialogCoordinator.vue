@@ -39,6 +39,19 @@
       :formatted-time="formattedTime"
       @confirm-working="$emit('confirm-still-working')"
       @adjust="$emit('adjust-inactivity')"
+      @start-new="$emit('start-new-session', idleSinceMs)"
+    />
+
+    <SessionEndedModal
+      :model-value="showSessionEndedModal"
+      @update:model-value="$emit('update:showSessionEndedModal', $event)"
+      :active-task-label="activeTaskLabel"
+      :start-ms="sessionStartMs"
+      :end-ms="sessionEndedMs"
+      @log="$emit('log-ended-session')"
+      @adjust="$emit('adjust-ended-session')"
+      @still-working="$emit('confirm-still-working')"
+      @start-new="$emit('start-new-session', null)"
     />
 
     <!-- ========================================== -->
@@ -55,6 +68,7 @@
     <WrapAndStartNextModal
       :model-value="showSwitchConfirmModal"
       @update:model-value="$emit('update:showSwitchConfirmModal', $event)"
+      :session-ended="!!sessionEndedMs"
       :wrap-up-note="switchWrapUpNote"
       @update:wrap-up-note="$emit('update:switchWrapUpNote', $event)"
       :formatted-time="formattedTime"
@@ -130,6 +144,11 @@ export default {
     activeTaskLabel: { type: String, default: "" },
     idleSinceMs: { type: Number, default: 0 },
 
+    // SessionEndedModal
+    showSessionEndedModal: { type: Boolean, default: false },
+    sessionStartMs: { type: Number, default: 0 },
+    sessionEndedMs: { type: Number, default: 0 },
+
     // EODWrapUpModal
     showEODModal: { type: Boolean, default: false },
     eodSummary: { type: Object, default: () => ({}) },
@@ -171,6 +190,10 @@ export default {
     "update:showInactivityModal",
     "confirm-still-working",
     "adjust-inactivity",
+    "update:showSessionEndedModal",
+    "log-ended-session",
+    "adjust-ended-session",
+    "start-new-session",
     "update:showEODModal",
     "log-pending-block",
     "update:switchWrapUpNote",

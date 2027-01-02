@@ -82,7 +82,7 @@ need(AA, pyBlock(actions, "def omnitrack_schedule("), /extend_active_block\([^)]
 const qta = pyBlock(actions, "def quick_timer_action(");
 const branch = (name) => (qta.match(new RegExp(`elif action ${name}:[\\s\\S]*?(?=\\n\\telif |\\n\\telse:)`)) || [""])[0];
 // Starting over a running session once threw it away, unsaved
-need(AA, branch('== "start"'), /if running and running\.get\("status"\) == "active":\n[\s\S]*?frappe\.throw\(_\("Not started\. A session is already running/, "start refuses while a session runs");
+need(AA, branch('== "start"'), /if is_parked\(running\):\n\t\t\tfrappe\.throw\([\s\S]*?if is_open\(running\):\n[\s\S]*?frappe\.throw\(_\("Not started\. A session is already running/, "start refuses while a session runs");
 need(AA, branch('== "start"'), /if block_name:\n[\s\S]*?convert_utc_to_system_timezone\([\s\S]*?_check_session_block\(block_name, started\.date\(\)[\s\S]*sync_active_session\(session_data/, "start checks the block's day, by the site's clock, before it starts");
 need(AA, branch('== "start"'), /"trackerNotes": title,/, "start keeps the title apart from the log lines (it was saved twice)");
 need(AA, branch('== "start"'), /frappe\.throw\(_\("Not started\. \{0\} is not a time/, "an unreadable start_time is refused, not read as now");
@@ -116,7 +116,7 @@ const planner = read(PL);
 const check = pyBlock(planner, "def _check_cancellable(");
 need(PL, check, /if block_date < today:\n\t\tfrappe\.throw/, "a past block is not cancelled");
 need(PL, check, /if cancel_reason not in reasons:\n\t\tfrappe\.throw/, "only the DocType's reasons are taken");
-need(PL, check, /active\.get\("status"\) == "active" and active\.get\("trackerBlockName"\) == doc\.name:\n\t\tfrappe\.throw/, "a block a session records on is not cancelled");
+need(PL, check, /is_open\(active\) and active\.get\("trackerBlockName"\) == doc\.name:\n\t\tfrappe\.throw/, "a block a session records on is not cancelled");
 need(PL, pyBlock(planner, "def update_work_block("), /if status == "Cancelled":\n\t\t_check_cancellable\(doc, cancel_reason\)/, "update_work_block checks every cancel");
 if (JSON.stringify(options) !== JSON.stringify(["Client No-Show", "Client Requested Reschedule", "Dependency Blocked", "Internal Priority Shift", "Meeting Cancelled", "Other"])) {
   problems.push("planned_work_block.json: cancel_reason's options changed; check workBlockStore's cancelReasons and this list");

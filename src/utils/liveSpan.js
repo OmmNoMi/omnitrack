@@ -20,3 +20,6 @@ export function liveSpanOn(iso, startedAt, now = new Date()) {
   const e = toAfter ? 1440 : now.getHours() * 60 + now.getMinutes();
   return { s, e: Math.max(s + 1, e), fromBefore, toAfter, startDay: localISO(start) };
 }
+
+// Where the running session's bar ends: now, or the moment its clock ended when it was left running
+export const clockEnd = (parkedAt) => (parkedAt && parkedAt.value ? new Date(parkedAt.value) : undefined);

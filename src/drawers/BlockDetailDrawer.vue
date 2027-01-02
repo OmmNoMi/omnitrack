@@ -79,7 +79,7 @@
             <div v-if="!block.is_live_active" class="w-full h-1 rounded-full overflow-hidden" :class="isDarkMode ? 'bg-gray-700' : 'bg-gray-200'" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100" aria-label="Logged against planned">
               <div class="h-full rounded-full" :class="block.variance_hours > 0.25 ? 'bg-red-600' : 'bg-blue-600'" :style="{ width: progress + '%' }"></div>
             </div>
-            <p v-if="!sessions.length" class="text-sm py-1" :class="mutedText">{{ isRecording ? 'Recording now. The time is logged here when you stop.' : emptyText }}</p>
+            <p v-if="!sessions.length" class="text-sm py-1" :class="mutedText">{{ isRecording ? (parkedAt ? 'The session has ended. Its time is logged here when you save it.' : 'Recording now. The time is logged here when you stop.') : emptyText }}</p>
             <ul v-else class="-mx-2">
               <li v-for="s in sessions" :key="s.name || s.from_time" class="group flex items-start gap-1 rounded-lg pl-2 pr-1 py-1.5" :class="hoverRow">
                 <!-- The entry opens its own details (its tasks, review and log are there) -->
@@ -162,7 +162,7 @@ export default {
   },
   setup(props, { emit }) {
     useOverlayHistory('block-drawer', () => props.show && !!props.block && !props.inline, () => emit('close'));
-    return useWorkstationContext(['isPastBlock', 'isManager', 'currentUser', 'todayDate']);
+    return useWorkstationContext(['isPastBlock', 'isManager', 'currentUser', 'todayDate', 'parkedAt']);
   },
   data() {
     return { flagging: false, flagReason: '', showReschedule: false, showEdit: false, opener: null };
@@ -187,7 +187,7 @@ export default {
     },
     status() {
       const b = this.block;
-      if (this.isRecording) return { tone: 'red', label: 'Recording' };
+      if (this.isRecording) return { tone: 'red', label: this.parkedAt ? 'Ended, not logged yet' : 'Recording' };
       if (b.status === 'Cancelled') return { tone: 'red', label: b.cancel_reason ? `Cancelled: ${b.cancel_reason}` : 'Cancelled' };
       if (this.isBlockCompleted(b)) return { tone: 'green', label: b.status || 'Completed' };
       return { tone: b.status === 'Rescheduled' ? 'gray' : 'blue', label: b.status || 'Planned' };

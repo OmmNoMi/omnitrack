@@ -3,12 +3,12 @@
   <article
     class="rounded-2xl border px-4 py-4 sm:px-5"
     :class="isDarkMode ? 'bg-[#1E1F22] border-gray-800 text-gray-100' : 'bg-white border-gray-200 text-gray-900'"
-    :aria-label="(recording ? 'Recording: ' : 'Happening now: ') + title">
+    :aria-label="(recording ? (parkedAt ? 'Ended, not logged yet: ' : 'Recording: ') : 'Happening now: ') + title">
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
       <div class="min-w-0 flex-1" :title="details">
         <p class="flex items-center gap-2 text-xs font-medium" :class="recording ? 'text-red-600' : 'text-blue-600'">
-          <span class="w-2 h-2 rounded-full" :class="recording ? 'bg-red-500 pulse-record' : 'bg-blue-600'" aria-hidden="true"></span>
-          <span>{{ recording ? 'Recording' : 'Now' }}</span>
+          <span class="w-2 h-2 rounded-full" :class="recording ? (parkedAt ? 'bg-red-500' : 'bg-red-500 pulse-record') : 'bg-blue-600'" aria-hidden="true"></span>
+          <span>{{ recording ? (parkedAt ? 'Ended, not logged yet' : 'Recording') : 'Now' }}</span>
           <span :class="isDarkMode ? 'text-gray-300' : 'text-gray-700'">· {{ formatBlockRange(block) }}<template v-if="project"> · {{ project }}</template></span>
         </p>
         <!-- The title is the way into the block: details, tasks, Reschedule and More live in the drawer -->
@@ -93,6 +93,7 @@ export default {
       'openAdjustModal',
       'openBlockDrawer',
       'openSwitchPicker',
+      'parkedAt',
       'requestStopFocusBlock',
       'sessionNotesList',
       'startFocusBlock',

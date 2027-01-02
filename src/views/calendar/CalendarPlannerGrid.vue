@@ -195,7 +195,7 @@
                 <div v-if="isTracking && (trackerBlockName === seg.block.name || seg.block.is_live_active)"
                   class="absolute left-0 right-0 bottom-0 pointer-events-none rounded-b-lg bg-red-500/25 border-t-2 border-red-500"
                   :style="{ height: Math.min(100, Math.max(8, ((trackerSeconds / 3600) / (parseFloat(seg.block.duration_hours) || 1) * 100))) + '%' }"
-                  :title="'Live Recording: ' + formattedTime + ' elapsed'"></div>
+                  :title="(parkedAt ? 'Ended, not logged yet: ' : 'Live Recording: ') + formattedTime + ' elapsed'"></div>
                 <!-- Timesheet status: one dot clipped inside the card, so narrow lanes never spill -->
                 <span v-if="approvalDot(seg.block)" class="absolute right-1 w-2 h-2 rounded-full ring-1 ring-white/70 pointer-events-none" :class="[approvalDot(seg.block), isSplit(seg) ? 'bottom-1' : 'top-1']" aria-hidden="true"></span>
                 <!-- The title wraps onto every line the block has room for, never one clipped line -->
@@ -282,6 +282,7 @@ export default {
       'nowLineLabel',
       'nowLineTop',
       'officeMarks',
+      'parkedAt',
       'onBlockClick',
       'isPastSlot',
       'onPlannerTouchEnd',

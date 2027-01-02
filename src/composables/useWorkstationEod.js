@@ -5,6 +5,7 @@ import { blockTitle } from "../utils/blockTitle.js";
 import { clock, toMin, localISO } from "../utils/clockTime.js";
 import { setScrollLock } from "../utils/scrollLock.js";
 import { dropUrlQuery } from "../utils/backNavigation.js";
+import { isOpen } from './useSessionParking.js';
 
 /**
  * End-of-day wrap-up and lifecycle effects.
@@ -211,7 +212,7 @@ export function useWorkstationEod(w) {
     // Auto-recover active session (SSR window.OMNITRACK_SESSION.active_session or localStorage)
     try {
       const ssrSession = session && session.active_session;
-      if (ssrSession && ssrSession.status === 'active' && ssrSession.startTime) {
+      if (ssrSession && isOpen(ssrSession.status) && ssrSession.startTime) {
         restoreActiveSession(ssrSession);
       } else if (session && session.active_session === null) {
         // Server explicitly verified no active session exists for this user across devices
@@ -435,7 +436,7 @@ export function useWorkstationEod(w) {
           transports: ['websocket', 'polling']
         });
         socket.on('omnitrack:active_session_updated', (data) => {
-          if (data && data.status === 'active') {
+          if (data && isOpen(data.status)) {
             reconcileActiveSession(data);
           }
         });
@@ -449,7 +450,7 @@ export function useWorkstationEod(w) {
       }
     } else if (window.frappe && frappe.realtime) {
       frappe.realtime.on('omnitrack:active_session_updated', (data) => {
-        if (data && data.status === 'active') reconcileActiveSession(data);
+        if (data && isOpen(data.status)) reconcileActiveSession(data);
       });
       frappe.realtime.on('omnitrack:active_session_cleared', (data) => {
         handleRemoteSessionCleared({ authoritative: true, startTime: data && data.startTime });

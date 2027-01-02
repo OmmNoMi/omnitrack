@@ -15,6 +15,8 @@ const eq = (got, want, what) => { if (got !== want) problems.push(`${what}: got 
 eq(blockTitle({ task_subject: "Notification test", deliverable_notes: "Check the bell" }), "Notification test", "the served title wins");
 eq(blockTitle({ work_item_label: "Client call" }), "Client call", "the stored label names the block when nothing is served");
 eq(blockTitle({ deliverable_notes: "\n  Write the brief \nthen send it" }), "Write the brief", "with no title, the first line of the notes");
+eq(blockTitle({ deliverable_notes: "• Sent the quote\n• Called back" }), "Sent the quote", "a log line names the block without its bullet");
+eq(blockTitle({ task_subject: "• Sent the quote\n• Called back", deliverable_notes: "• Sent the quote\n• Called back" }), "Sent the quote", "nor when the server serves the notes as the title");
 eq(blockTitle({}), "Work block", "with nothing at all, the fallback");
 eq(blockTitle({ task_subject: "   " }, "Focus block"), "Focus block", "a blank title is no title");
 eq(blockTitle(null, ""), "", "no block, the given fallback");

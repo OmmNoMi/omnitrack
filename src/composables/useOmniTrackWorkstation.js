@@ -6,6 +6,7 @@ import { useWorkstationSessionClock } from "./useWorkstationSessionClock.js";
 import { useWorkstationPickers } from "./useWorkstationPickers.js";
 import { useWorkstationShortcuts } from "./useWorkstationShortcuts.js";
 import { useWorkstationApi } from "./useWorkstationApi.js";
+import { useWorkstationKeptSessions } from "./useWorkstationKeptSessions.js";
 import { useWorkstationAttendance } from "./useWorkstationAttendance.js";
 import { useWorkstationPlannerState } from "./useWorkstationPlannerState.js";
 import { useWorkstationPlannerDrag } from "./useWorkstationPlannerDrag.js";
@@ -29,6 +30,7 @@ export function useOmniTrackWorkstation() {
   useWorkstationPickers(w);
   useWorkstationShortcuts(w);
   useWorkstationApi(w);
+  useWorkstationKeptSessions(w);
   useWorkstationAttendance(w);
   useWorkstationPlannerState(w);
   useWorkstationPlannerDrag(w);

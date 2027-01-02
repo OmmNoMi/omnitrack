@@ -47,8 +47,21 @@ from omnitrack.permissions import (
 )
 from omnitrack.utils.block_slot import block_slot, split_stamp
 from omnitrack.utils.session_lines import compose_wrap_note
+from omnitrack.utils.session_parking import elapsed_seconds, is_open, is_parked, session_end
 from omnitrack.utils.validators import get_min_log_line_chars, get_min_session_words
 from omnitrack.utils.time_math import pad_time as _time_str
+
+
+def _now_ms():
+	return int(datetime.now().timestamp() * 1000)
+
+
+def _clock_state(session):
+	"""Running, or parked: left running, so its clock ended at its last activity. Not saved yet."""
+	if not is_parked(session):
+		return {"status": "running"}
+	ended = convert_utc_to_system_timezone(datetime.fromtimestamp(session["endedAt"] / 1000.0, tz=timezone.utc))
+	return {"status": "parked", "ended_at": ended.strftime("%Y-%m-%d %H:%M")}
 
 
 # ==============================================================================
@@ -79,14 +92,10 @@ def get_my_workspace(employee=None, work_date=None):
 	# 1. Fetch active running session
 	active_session = get_active_session(target_user)
 	running_hud = None
-	if active_session and active_session.get("status") == "active":
-		start_ms = active_session.get("startTime", 0)
-		elapsed_secs = 0
-		if start_ms:
-			now_ms = datetime.now().timestamp() * 1000
-			elapsed_secs = max(0, int((now_ms - start_ms) / 1000))
+	if is_open(active_session):
+		elapsed_secs = elapsed_seconds(active_session, _now_ms())
 		running_hud = {
-			"status": "running",
+			**_clock_state(active_session),
 			"elapsed_seconds": elapsed_secs,
 			"elapsed_formatted": f"{elapsed_secs // 3600:02d}:{(elapsed_secs % 3600) // 60:02d}:{elapsed_secs % 60:02d}",
 			"project": active_session.get("selectedProject"),
@@ -391,7 +400,9 @@ def log_work_session(
 		hours=dur_hours,
 		session_date=target_date,
 		notes=notes,
-		logged_via=normalized_logged_via
+		logged_via=normalized_logged_via,
+		# Booking finished work is not stopping the timer; "stop" clears the session itself
+		keep_active_session=1,
 	)
 
 	# Fetch updated block metrics
@@ -618,14 +629,13 @@ def quick_timer_action(
 
 	if action == "status":
 		active = get_active_session(user)
-		if not active or active.get("status") != "active":
+		if not is_open(active):
 			return {"status": "idle", "session": None}
-		start_ms = active.get("startTime", 0)
-		elapsed = int((datetime.now().timestamp() * 1000 - start_ms) / 1000) if start_ms else 0
+		elapsed = elapsed_seconds(active, _now_ms())
 		return {
-			"status": "running",
+			**_clock_state(active),
 			"user": user,
-			"elapsed_seconds": max(0, elapsed),
+			"elapsed_seconds": elapsed,
 			"elapsed_formatted": f"{elapsed // 3600:02d}:{(elapsed % 3600) // 60:02d}:{elapsed % 60:02d}",
 			"project": active.get("selectedProject"),
 			"nature": active.get("selectedNature"),
@@ -635,7 +645,11 @@ def quick_timer_action(
 
 	elif action == "start":
 		running = get_active_session(user)
-		if running and running.get("status") == "active":
+		if is_parked(running):
+			frappe.throw(_("Not started. An earlier session was left running; its clock ended at {0} and it is not saved yet. Stop it to save it up to then, or discard it, first.").format(
+				_clock_state(running)["ended_at"]
+			), frappe.ValidationError)
+		if is_open(running):
 			# Starting over a running session once threw it away, unsaved
 			frappe.throw(_("Not started. A session is already running{0}. Stop it, or switch to the next work.").format(
 				_(" on {0}").format(running.get("trackerBlockName")) if running.get("trackerBlockName") else ""
@@ -697,17 +711,19 @@ def quick_timer_action(
 
 	elif action == "stop":
 		active = get_active_session(user)
-		if not active or active.get("status") != "active" or not active.get("startTime"):
+		if not is_open(active) or not active.get("startTime"):
 			frappe.throw(_("No active stopwatch session found to stop for {0}. Use log_work_session to record completed work manually.").format(user))
 
 		start_ms = active.get("startTime", 0)
-		now_dt = datetime.now()
-		elapsed_secs = max(0, int((now_dt.timestamp() * 1000 - start_ms) / 1000)) if start_ms else 0
+		# A parked session is saved up to where its clock ended, not to now
+		end_ms = session_end(active, _now_ms())
+		end_dt = datetime.fromtimestamp(end_ms / 1000.0)
+		elapsed_secs = int((end_ms - start_ms) / 1000)
 		elapsed_hours = max(round(elapsed_secs / 3600.0, 2), 0.05)
 
 		start_dt = datetime.fromtimestamp(start_ms / 1000.0)
 		from_t = start_dt.strftime("%H:%M:%S")
-		to_t = now_dt.strftime("%H:%M:%S")
+		to_t = end_dt.strftime("%H:%M:%S")
 
 		# Saved as the page saves it: the title, every line logged during it, then this last line.
 		# Only the notes sent here were once saved, and the session's own log was lost.
@@ -745,10 +761,9 @@ def quick_timer_action(
 	elif action == "discard":
 		# Nothing of it is saved. The assistant asks the person first, naming the session.
 		active = get_active_session(user)
-		if not active or active.get("status") != "active":
+		if not is_open(active):
 			frappe.throw(_("Nothing to discard: no session is running."), frappe.ValidationError)
-		start_ms = active.get("startTime", 0)
-		elapsed = int((datetime.now().timestamp() * 1000 - start_ms) / 1000) if start_ms else 0
+		elapsed = elapsed_seconds(active, _now_ms())
 		sync_active_session(None, user=user)
 		return {
 			"status": "success",
@@ -757,13 +772,13 @@ def quick_timer_action(
 				"block_name": active.get("trackerBlockName"),
 				"title": active.get("trackerNotes"),
 				"log_lines": list(active.get("sessionNotesList") or []),
-				"elapsed_seconds": max(0, elapsed),
+				"elapsed_seconds": elapsed,
 			},
 		}
 
 	elif action in ("add_line", "add_note"):
 		active = get_active_session(user)
-		if not active or active.get("status") != "active":
+		if not is_open(active):
 			frappe.throw(_("No active session running to append notes to."))
 		new_line = str(notes or "").strip()
 		min_chars = get_min_log_line_chars()
@@ -856,7 +871,7 @@ def switch_timer(target_block=None, target_task=None, target_project=None, targe
 		# Before the running session is saved: a refusal leaves it running
 		_check_session_block(target_block, nowdate(), user, _("Not switched."))
 	active = get_active_session(user) or {}
-	running = active.get("status") == "active"
+	running = is_open(active)
 	return switch_active_session(
 		target_block=target_block,
 		target_task=target_task,

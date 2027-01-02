@@ -57,6 +57,7 @@ export function useWorkstationPlannerState(w) {
     nowMinute,
     isTracking,
     startTime,
+    parkedAt: w.parkedAt,
     trackerBlockName,
     trackerNotes,
     trackerSeconds,

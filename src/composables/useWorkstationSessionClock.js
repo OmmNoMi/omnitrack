@@ -5,6 +5,7 @@ import { hoursMinutes } from "../utils/clockTime.js";
 import { useWorkstationTimeline } from "./useWorkstationTimeline.js";
 import { useWorkstationAudioSync } from "./useWorkstationAudioSync.js";
 import { useWorkstationSessionSync } from "./useWorkstationSessionSync.js";
+import { useSessionParking } from "./useSessionParking.js";
 
 /**
  * Computed helpers, timeline and cross-tab session sync.
@@ -65,6 +66,8 @@ export function useWorkstationSessionClock(w) {
   // Google Meet-Style Day Focus Block Groupings & PACI extracted to useWorkstationDashboard
 
 
+  const parking = useSessionParking({ isTracking, startTime, trackerSeconds });
+  const { parkedAt } = parking;
   // Timeline Domain Store Integration
   const timelineStore = useWorkstationTimeline({
     todayDate,
@@ -72,6 +75,7 @@ export function useWorkstationSessionClock(w) {
     workFocusBlocks,
     isTracking,
     startTime,
+    parkedAt,
     trackerBlockName,
     trackerNotes,
     selectedProject,
@@ -104,8 +108,15 @@ export function useWorkstationSessionClock(w) {
   // Activity moves the clock on, but never answers the still-working question: a click or a Tab
   // inside it is the person choosing an answer, and closing on it lost the question (and moved
   // the time its Stop was going to use to now).
+  // The server hears of it every few minutes: reading or typing outside the log counts as being
+  // there, and it is the server that ends a session left running
+  const PRESENCE_MS = 5 * 60 * 1000;
+  let _lastPresence = Date.now();
   const recordUserActivity = () => {
     lastActivityTime.value = Date.now();
+    if (!isTracking.value || parkedAt.value || Date.now() - _lastPresence < PRESENCE_MS) return;
+    _lastPresence = Date.now();
+    postJSON('heartbeat_active_session', { start_time: startTime.value }).catch(() => {});
   };
   // Multi-Device Audio Synthesizer, Mobile Notifications & Block Overrun Engine
   const audioSyncStore = useWorkstationAudioSync({
@@ -124,9 +135,10 @@ export function useWorkstationSessionClock(w) {
     showNotificationBanner,
     enableNotificationsUserGesture,
     dispatchInactivityNotification,
-    lastOverrunAlertTime,
-    checkBlockOverrun
+    lastOverrunAlertTime
   } = audioSyncStore;
+  // A clock that has ended is not running over its block
+  const checkBlockOverrun = () => { if (!parkedAt.value) audioSyncStore.checkBlockOverrun(); };
   const isProductionEnv = computed(() => {
     if (typeof window === 'undefined') return true;
     const host = (window.location.hostname || '').toLowerCase();
@@ -139,7 +151,7 @@ export function useWorkstationSessionClock(w) {
     if (!b.end_time) return false;
     const [eh, em] = b.end_time.split(':').map(Number);
     if (isNaN(eh) || isNaN(em)) return false;
-    const now = new Date();
+    const now = new Date(parkedAt.value || Date.now());
     const curMins = now.getHours() * 60 + now.getMinutes();
     const endMins = eh * 60 + em;
     return curMins > endMins;
@@ -148,7 +160,7 @@ export function useWorkstationSessionClock(w) {
     const _ = trackerSeconds.value;
     if (!isBlockOverrun.value || !trackerBoundBlock.value) return 0;
     const [eh, em] = trackerBoundBlock.value.end_time.split(':').map(Number);
-    const now = new Date();
+    const now = new Date(parkedAt.value || Date.now());
     const curMins = now.getHours() * 60 + now.getMinutes();
     return Math.max(0, curMins - (eh * 60 + em));
   });
@@ -189,7 +201,12 @@ export function useWorkstationSessionClock(w) {
     toggleTrack();
     showToast('Started an unplanned session', 'warning');
   };
-  const lastNoteMs = () => Math.max(lastActivityTime.value || 0, getLastLocalUpdate() || 0) || Date.now();
+  // Opening the page is not activity: until something is changed here, the session's own last
+  // activity counts, so coming back to a fresh page still asks about the time away
+  const lastNoteMs = () => {
+    const edited = getLastLocalUpdate() || 0;
+    return Math.max(lastActivityTime.value || 0, edited === loadedAt ? 0 : edited) || Date.now();
+  };
   // The moment the still-working question is about, held from when it was asked: what the
   // person does while answering is not the time they stepped away.
   const idleSinceMs = ref(0);
@@ -212,20 +229,30 @@ export function useWorkstationSessionClock(w) {
       lastInactivityAlertTime.value = 0;
     }
   });
+  // Left running: the clock ended at the last activity, and one question replaces the other
+  const showSessionEndedModal = ref(false);
+  watch(parkedAt, (end) => {
+    showSessionEndedModal.value = !!end;
+    if (end) showInactivityModal.value = false;
+  });
   const checkInactivity = () => {
     if (!isTracking.value) {
       if (showInactivityModal.value) showInactivityModal.value = false;
       return;
     }
+    if (parkedAt.value) return;
     const now = Date.now();
     const act = lastNoteMs();
     const idleMs = now - act;
     const INACTIVITY_MS = 30 * 60 * 1000;
-    const REPEAT_MS = 30 * 60 * 1000;
+    // Past this the server ends the clock and SessionEndedModal asks instead (session_parking.py)
+    const PARK_MS = 120 * 60 * 1000;
 
-    if (idleMs >= INACTIVITY_MS) {
-      const timeSinceAlert = now - (lastInactivityAlertTime.value || 0);
-      if (!lastInactivityAlertTime.value || timeSinceAlert >= REPEAT_MS) {
+    if (idleMs >= INACTIVITY_MS && idleMs < PARK_MS) {
+      // Once per quiet stretch: a question still waiting for its answer is not asked again. One
+      // stamped in the future was never asked then (an older version used the wrong time zone).
+      const asked = lastInactivityAlertTime.value || 0;
+      if (asked <= act || asked > now + 5 * 60 * 1000) {
         lastInactivityAlertTime.value = now;
         idleSinceMs.value = act;
         showInactivityModal.value = true;
@@ -236,9 +263,11 @@ export function useWorkstationSessionClock(w) {
     }
   };
   const confirmStillWorking = () => {
+    parking.resume();
     recordUserActivity();
     lastInactivityAlertTime.value = 0;
     showInactivityModal.value = false;
+    showSessionEndedModal.value = false;
     isSessionElevated.value = true;
     syncActiveSession(true);
     nextTick(() => {
@@ -257,6 +286,16 @@ export function useWorkstationSessionClock(w) {
     showInactivityModal.value = false;
     recordUserActivity();
     w.openAdjustModal({ endMs });
+  };
+  // The two other answers to a session that was ended for the person: log it up to there (the one
+  // stop path, which takes the ended clock), or open its own box with that end to change
+  const logEndedSession = () => {
+    showSessionEndedModal.value = false;
+    return toggleTrack();
+  };
+  const adjustEndedSession = () => {
+    showSessionEndedModal.value = false;
+    w.openAdjustModal();
   };
   // Multi-Device Cross-Tab Session Synchronization
   const sessionSyncStore = useWorkstationSessionSync({
@@ -286,7 +325,7 @@ export function useWorkstationSessionClock(w) {
     fetchPlannerData: async () => { if (typeof fetchPlannerData === 'function') await fetchPlannerData(); },
     checkInactivity: () => { if (typeof checkInactivity === 'function') checkInactivity(); },
     checkBlockOverrun: () => { if (typeof checkBlockOverrun === 'function') checkBlockOverrun(); },
-    getLocalTodayISO
+    parking
   });
   const {
     syncActiveSession,
@@ -307,6 +346,7 @@ export function useWorkstationSessionClock(w) {
     cancelSyncDebounce,
     linesEditedAt
   } = sessionSyncStore;
+  const loadedAt = getLastLocalUpdate();   // the page's own opening, before anything is changed here
   // A timesheet line is often a paragraph, not a phrase: the field grows with the
   // text, Shift+Enter breaks a line, and plain Enter still files the entry.
   const growSessionPoint = () => {
@@ -395,6 +435,11 @@ const plannerAnchor = ref('');
     checkInactivity,
     confirmStillWorking,
     adjustInactivitySession,
+    parking,
+    parkedAt,
+    showSessionEndedModal,
+    logEndedSession,
+    adjustEndedSession,
     syncActiveSession,
     restoreActiveSession,
     reconcileActiveSession,

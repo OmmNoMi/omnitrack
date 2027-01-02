@@ -45,7 +45,7 @@ else {
   if (ok.length !== 2) problems.push("src/composables/useWorkstationApi.js: other tabs hear the session ended only after each save succeeds");
   if ((stop.match(/\} catch \(err\) \{\s*keepSession\(err\);/g) || []).length !== 2) problems.push("src/composables/useWorkstationApi.js: a refused save (block or free entry) puts the session back");
   if (!/unmarkSessionEnded\(keptSession\.startTime\);\s*restoreActiveSession\(keptSession\);\s*syncActiveSession\(true\);/.test(stop)) problems.push("src/composables/useWorkstationApi.js: keepSession restores the session and sends it back up");
-  if (!/sessionNotesList: \[\.\.\.\(sessionNotesList\.value \|\| \[\]\)\]/.test(stop)) problems.push("src/composables/useWorkstationApi.js: the kept session holds the log as it was");
+  if (!stop.includes("const keptSession = currentSessionCopy(sTime);") || !/const currentSessionCopy = [^;]*sessionNotesList: \[\.\.\.\(sessionNotesList\.value \|\| \[\]\)\]/.test(api)) problems.push("src/composables/useWorkstationApi.js: the kept session holds the log as it was");
   // A stopwatch left on for a day or more is never saved as it stands (342h once landed on a
   // 6h row): Stop opens Adjust to ask when the work ended, before anything is torn down or sent
   const dayCheck = stop.indexOf("if (!customEndMs && Date.now() - runFrom >= DAY_MS) {");
@@ -66,7 +66,7 @@ for (const [re, why] of [
   [/const keepLocalLines = sameSession && !remoteLinesWin\(sessionData\.linesRev, _linesRev\);\s*if \(!keepLocalLines\) adoptRemoteLines\(/, "a restore keeps a newer log here"],
   [/if \(keepLocalLines\) syncActiveSession\(true\);/, "a restore that kept the log sends it back up"],
   [/const keptLocal = !remoteLinesWin\(remote\.linesRev, _linesRev\);\s*if \(!keptLocal\) \{/, "a poll or push keeps a newer log here"],
-  [/if \(keptLocal\) syncActiveSession\(true\);\s*else localStorage\.setItem/, "a kept log goes back up and is not overwritten in storage"],
+  [/if \(keptLocal(?: \|\| unheard)?\) syncActiveSession\(true\);\s*else localStorage\.setItem/, "a kept log goes back up and is not overwritten in storage"],
 ]) if (!re.test(sync)) problems.push(`src/composables/useWorkstationSessionSync.js: ${why}`);
 if (/sessionNotesList\.value = \[\.\.\.remoteLines\];/.test(sync) && !/adoptRemoteLines\(\(\) => \{\s*if \(linesChanged\) sessionNotesList\.value = \[\.\.\.remoteLines\];/.test(sync)) problems.push("src/composables/useWorkstationSessionSync.js: remote lines only arrive through adoptRemoteLines");
 
@@ -79,7 +79,7 @@ if (!/const lines = \[\.\.\.\(sessionNotesList\.value \|\| \[\]\), \.\.\.\(draft
 {
   const fn = modals.slice(modals.indexOf("const stopAndLogSession = async () => {"));
   const check = fn.indexOf("if (!logIsEnough()) { refuseEmptySession(); return; }");
-  const move = fn.indexOf("restartClockAt(f)");
+  const move = fn.indexOf("restartClockAt(f");
   if (check === -1 || move === -1 || check > move) problems.push("src/composables/useWorkstationSessionModals.js: Stop and log checks the words before the start moves");
 }
 const logPane = read("src/session/SessionLogPane.vue");

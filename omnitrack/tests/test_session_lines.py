@@ -71,8 +71,9 @@ class TestKeepNewerLines(unittest.TestCase):
 
 	def test_every_sync_goes_through_it(self):
 		self.assertIn('"linesRev": int(flt(session_data.get("linesRev") or 0)),', STOPWATCH)
-		merge = STOPWATCH.index("clean_data = keep_newer_lines(get_active_session(user=target_user), clean_data)")
-		self.assertLess(merge, STOPWATCH.index('frappe.cache.hset("omnitrack:active_session", target_user, clean_data)'))
+		merge = STOPWATCH.index("clean_data = settle(stored, keep_newer_lines(stored, clean_data))")
+		self.assertLess(STOPWATCH.index("stored = get_active_session(user=target_user)"), merge)
+		self.assertLess(merge, STOPWATCH.index("store_active_session(target_user, clean_data)"))
 
 	def test_both_saves_clear_the_session_themselves(self):
 		"""The page no longer clears it before saving; a save that succeeds does."""

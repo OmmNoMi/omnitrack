@@ -202,6 +202,7 @@ export function useWorkstationAttendance(w) {
     }
     const savedMin = Math.round(flt(res && res.elapsed_hours) * 60);
     showToast(savedMin ? `Saved ${hoursMinutes(savedMin)}. ${target.label} has started.` : `${target.label} has started.`, 'success');
+    w.parking.clear();
     trackerSeconds.value = 0;
     startTime.value = Date.now();
     lastActivityTime.value = Date.now();
