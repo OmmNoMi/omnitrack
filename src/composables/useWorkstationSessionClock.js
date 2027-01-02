@@ -235,6 +235,7 @@ export function useWorkstationSessionClock(w) {
     showSessionEndedModal.value = !!end;
     if (end) showInactivityModal.value = false;
   });
+  const checkInWaiting = () => !!(w.checkInOpen && w.checkInOpen.value);
   const checkInactivity = () => {
     if (!isTracking.value) {
       if (showInactivityModal.value) showInactivityModal.value = false;
@@ -256,9 +257,11 @@ export function useWorkstationSessionClock(w) {
         lastInactivityAlertTime.value = now;
         idleSinceMs.value = act;
         showInactivityModal.value = true;
-        playInactivityChime();
+        // The 25-minute question is still waiting: it has already rung and sent its alert
+        const rang = checkInWaiting();
+        if (!rang) playInactivityChime();
         showToast(`Nothing logged for ${hoursMinutes(Math.floor(idleMs / 60000))}. Are you still working?`, 'warning');
-        dispatchInactivityNotification(`Nothing logged on "${trackerNotes.value || 'the running session'}" for ${hoursMinutes(Math.floor(idleMs / 60000))}.`);
+        if (!rang) dispatchInactivityNotification(`Nothing logged on "${trackerNotes.value || 'the running session'}" for ${hoursMinutes(Math.floor(idleMs / 60000))}.`);
       }
     }
   };

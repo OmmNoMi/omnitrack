@@ -2450,6 +2450,37 @@ runMutationTest('A repeated save undoes the entry written before it', SRC('omnit
   (code) => code.replace('if wrote_before or not tries_left:', 'if not tries_left:'), CUEJS, 'unless the request wrote something first');
 runMutationTest('The worker calls a method the server lacks', SRC('omnitrack/public/sw.js'),
   (code) => code.replace('omnitrack.api.heartbeat_active_session', 'omnitrack.api.start_timer'), CUEJS, 'which does not exist');
+// The 25-minute question, its small window and voice typing (scripts/check_check_in.mjs)
+const ASKJS = 'node scripts/check_check_in.mjs';
+const ASKUSE = SRC('src/composables/useWorkstationCheckIn.js');
+const VOICEUSE = SRC('src/composables/useVoiceTyping.js');
+const ASKCARD = SRC('src/components/layout/CheckInCard.vue');
+runMutationTest('The 25-minute question ignores lines already written', ASKUSE,
+  (code) => code.replace('w.linesEditedAt() || 0, ', ''), ASKJS, 'a line written 10 minutes ago');
+runMutationTest('The 25-minute question comes during a break', ASKUSE,
+  (code) => code.replace('!w.isNonWorkingNature(trackerNature.value) && ', ''), ASKJS, 'never during a break');
+runMutationTest('The small window stays open after the answer', ASKUSE,
+  (code) => code.replace('    checkInOpen.value = false;\n    closeWindow();', '    checkInOpen.value = false;'), ASKJS, 'the window goes away');
+runMutationTest('Closing the window asks again at once', ASKUSE,
+  (code) => code.replace('      skipCheckIn();\n    });', '    });'), ASKJS, 'closing the window is an answer');
+runMutationTest('The window asks for itself too late for the click', ASKUSE,
+  (code) => code.replace('const opened = checkInOpen.value && await', 'await null; const opened = checkInOpen.value && await'), ASKJS, 'inside the click itself');
+runMutationTest('A second tab rings again', ASKUSE,
+  (code) => code.replace(' || load(ASKED_KEY) === stretch', ''), ASKJS, 'rings once');
+runMutationTest('The window stays over an ended session', ASKUSE,
+  (code) => code.replace('if (!isTracking.value || parkedAt.value) { if (checkInOpen.value) close(); return; }', 'if (!isTracking.value || parkedAt.value) return;'), ASKJS, 'an ended session');
+runMutationTest('The words typed on the card are lost in the window', ASKUSE,
+  (code) => code.replace('    byHand = false;\n    checkInOpen', '    byHand = false; checkInDraft.value = "";\n    checkInOpen'), ASKJS, 'keeps the words');
+runMutationTest('Voice typing replaces what was typed', VOICEUSE,
+  (code) => code.replace('[before, heard]', '[heard]'), ASKJS, 'after what was typed');
+runMutationTest('A word heard late reaches the next line', VOICEUSE,
+  (code) => code.replace('      if (rec !== r) return;\n      const heard', '      const heard'), ASKJS, 'nothing heard late');
+runMutationTest('Speech leaves the device without need', VOICEUSE,
+  (code) => code.replace('if (onDevice.value) r.processLocally = true;', ''), ASKJS, 'stays on the device');
+runMutationTest('Nothing says speech may go online', ASKCARD,
+  (code) => code.replace("if (canSpeak && !onDevice.value) return", "if (false) return"), ASKJS, 'online speech service');
+runMutationTest('The still-working question rings over the 25-minute one', SRC('src/composables/useWorkstationSessionClock.js'),
+  (code) => code.replace('const rang = checkInWaiting();', 'const rang = false;'), PARKJS, 'without a second sound');
 runMutationTest('The question is asked every minute', PARKPY,
   (code) => code.replace(' and not waiting', ''), PARKT, 'test_asks_once_per_quiet_stretch');
 runMutationTest('A question stamped in the future silences the real one', PARKPY,

@@ -14,6 +14,7 @@ import { useWorkstationPlannerSelect } from "./useWorkstationPlannerSelect.js";
 import { useWorkstationFocusTasks } from "./useWorkstationFocusTasks.js";
 import { useWorkstationPortal } from "./useWorkstationPortal.js";
 import { useWorkstationEod } from "./useWorkstationEod.js";
+import { useWorkstationCheckIn } from "./useWorkstationCheckIn.js";
 
 /**
  * Composes the workstation from per-feature modules. Each one registers what
@@ -38,6 +39,7 @@ export function useOmniTrackWorkstation() {
   useWorkstationFocusTasks(w);
   useWorkstationPortal(w);
   useWorkstationEod(w);
+  useWorkstationCheckIn(w);
 
   return w;
 }

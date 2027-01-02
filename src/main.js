@@ -33,6 +33,7 @@ import WorkstationHeader from "./components/layout/WorkstationHeader.vue";
 import WorkstationBottomNav from "./components/layout/WorkstationBottomNav.vue";
 import BlockHoverCard from "./components/common/BlockHoverCard.vue";
 import SessionOverlay from "./components/layout/SessionOverlay.vue";
+import CheckInCard from "./components/layout/CheckInCard.vue";
 import DialogCoordinator from "./components/dialogs/DialogCoordinator.vue";
 import DrawerCoordinator from "./drawers/DrawerCoordinator.vue";
 import router from "./router/index.js";
@@ -51,6 +52,7 @@ if (typeof window !== "undefined") {
 		WorkstationBottomNav,
 		BlockHoverCard,
 		SessionOverlay,
+		CheckInCard,
 		DialogCoordinator,
 		DrawerCoordinator,
 		SessionBox,
@@ -115,6 +117,7 @@ function mountApp(target = "#app") {
 	app.component("WorkstationBottomNav", WorkstationBottomNav);
 	app.component("BlockHoverCard", BlockHoverCard);
 	app.component("SessionOverlay", SessionOverlay);
+	app.component("CheckInCard", CheckInCard);
 	app.component("DialogCoordinator", DialogCoordinator);
 	app.component("DrawerCoordinator", DrawerCoordinator);
 	app.component("DashboardView", DashboardView);
