@@ -174,6 +174,11 @@
     @open-session="openSessionCard"
   />
 
+  <!-- The 25-minute question: in the small window when it is open, else a card on the page. The
+       session popup has the log's own field, and the still-working dialog asks in its place. -->
+  <Teleport v-if="checkInBody" :to="checkInBody"><CheckInCard in-window /></Teleport>
+  <div v-else-if="checkInOpen && !isSessionElevated && !showInactivityModal" class="fixed bottom-20 right-4 left-4 sm:left-auto sm:w-[360px] z-[60]"><CheckInCard /></div>
+
   <!-- ========================================== -->
   <!-- MODULAR DIALOG COORDINATOR (All 12 Modals) -->
   <!-- ========================================== -->

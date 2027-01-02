@@ -42,16 +42,20 @@ const noteMs = (clock.match(/const lastNoteMs = \(\) => \{[\s\S]*?\n  \};/) || [
 const check = (clock.match(/const checkInactivity = \(\) => \{[\s\S]*?\n  \};/) || [])[0];
 need(noteMs && check, "useWorkstationSessionClock.js: lastNoteMs and checkInactivity are where this check reads them");
 need(clock.indexOf("const loadedAt = getLastLocalUpdate();") > clock.indexOf("} = sessionSyncStore;"), "useWorkstationSessionClock.js: the opening time is read once the session store exists");
-const asks = (quietMin, editedMinAgo, askedMinAgo) => {
+let rings = 0;
+const asks = (quietMin, editedMinAgo, askedMinAgo, checkInWaiting = false) => {
+  rings = 0;
+  const ring = () => { rings++; };
   const now = Date.now(), loadedAt = now - 1000, shown = ref(false), nothing = () => {};
   const edited = editedMinAgo == null ? loadedAt : now - editedMinAgo * MIN;
   new Function("isTracking", "showInactivityModal", "parkedAt", "lastActivityTime", "lastInactivityAlertTime", "idleSinceMs", "getLastLocalUpdate",
-    "loadedAt", "playInactivityChime", "showToast", "hoursMinutes", "dispatchInactivityNotification", "trackerNotes", `${noteMs}\n${check}\ncheckInactivity();`)(
-    ref(true), shown, ref(0), ref(now - quietMin * MIN), ref(askedMinAgo == null ? 0 : now - askedMinAgo * MIN), ref(0), () => edited, loadedAt, nothing, nothing, String, nothing, ref(""));
+    "loadedAt", "playInactivityChime", "showToast", "hoursMinutes", "dispatchInactivityNotification", "trackerNotes", "checkInWaiting", `${noteMs}\n${check}\ncheckInactivity();`)(
+    ref(true), shown, ref(0), ref(now - quietMin * MIN), ref(askedMinAgo == null ? 0 : now - askedMinAgo * MIN), ref(0), () => edited, loadedAt, ring, nothing, String, ring, ref(""), () => checkInWaiting);
   return shown.value;
 };
 if (noteMs && check) {
-  need(asks(40), "a page just opened asks about 40 quiet minutes");
+  need(asks(40) && rings === 2, "a page just opened asks about 40 quiet minutes");
+  need(asks(40, null, null, true) && rings === 0, "with the 25-minute question still waiting, the page asks without a second sound or alert");
   need(!asks(20), "20 quiet minutes are not asked about");
   need(!asks(40, 5), "a change made here 5 minutes ago is activity");
   need(!asks(40, null, 10), "a question already waiting is not asked again");

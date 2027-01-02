@@ -36,6 +36,8 @@ export function useWorkstationPickers(w) {
   const headerMenuItems = computed(() => [
     { label: 'Plan a block', icon: 'calendar', onClick: () => openNewTaskModal() },
     { label: 'Current session', icon: 'file-text', onClick: () => openSessionCard() },
+    ...(isTracking.value && !w.parkedAt.value ? [{ label: 'Write a line', icon: 'edit-3', onClick: () => w.checkInNow() }] : []),
+    { label: w.checkInsOn && w.checkInsOn.value ? 'Turn off 25-minute reminders' : 'Turn on 25-minute reminders', icon: 'watch', onClick: () => w.toggleCheckIns() },
     { label: isDarkMode.value ? 'Light Mode' : 'Dark Mode', icon: isDarkMode.value ? 'sun' : 'moon', onClick: () => toggleTheme() },
     // A blocked permission can't be fixed from a header button, so it lives here
     // instead of as a permanent red chip; clicking explains how to unblock it.

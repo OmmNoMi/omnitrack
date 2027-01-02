@@ -667,6 +667,15 @@ Open:
   at once and the database refused one (`QueryDeadlockError` 1020). `sync_active_session` now repeats the
   refused one, unless the request had written something first, which must fail whole.
   Guarded in `test_left_running_site.py` and `check_start_cue.mjs`.
+- Done: after 25 minutes with no line, a running session asks "What are you working on?" and takes one
+  line, typed or spoken, then goes until the next 25 minutes. The alert, when pressed, opens it in a small
+  window over other programs (`useWorkstationCheckIn.js`, `CheckInCard.vue`, `useVoiceTyping.js`). "Write a
+  line" opens it at any time, and the same menu turns the question off. Guard: `check_check_in.mjs`, with
+  mutants.
+- Open: Chrome opens that window only from a press, never from a timer, so the alert or the card comes
+  first. Browsers without Document Picture-in-Picture show the card on the page.
+- Open: voice typing uses the browser's own speech service, which may be online. Chrome offers to
+  download some languages to the device; the app does not ask for that yet.
 - Open: why Start sends its save twice. Harmless now, but one is enough.
 - Done: the Start session button on planned block alerts called a server method that does not
   exist, and the page said it had started. The page now starts the session itself.
