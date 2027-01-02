@@ -93,6 +93,44 @@ class TestLeftRunning(_Base):
 		self.assertIsNone(get_active_session())
 
 
+class TestSavesAtOnce(_Base):
+	"""Start sends two saves in the same moment, and the database refuses one of them."""
+
+	def refused(self, times, session, wrote_before=0):
+		real, calls = frappe.db.set_default, []
+
+		def flaky(*a, **kw):
+			calls.append(1)
+			if len(calls) <= times:
+				raise frappe.QueryDeadlockError
+			return real(*a, **kw)
+
+		frappe.db.transaction_writes = wrote_before
+		with patch("frappe.db.set_default", side_effect=flaky), patch("frappe.db.rollback") as undone:
+			return sync_active_session(session), undone.call_count
+
+	def test_a_refused_start_is_repeated(self):
+		start = _ago(1)
+		got, undone = self.refused(1, {"startTime": start, "status": "active", "lastUpdated": start})
+		self.assertEqual((got["status"], undone), ("success", 1))
+		self.assertEqual(self.stored()["startTime"], start)
+
+	def test_a_refused_stop_does_not_leave_the_session(self):
+		self.run_timer()
+		got, _undone = self.refused(1, None)
+		self.assertEqual(got["status"], "cleared")
+		self.assertIsNone(get_active_session())
+
+	def test_an_entry_written_first_is_never_undone_in_silence(self):
+		with self.assertRaises(frappe.QueryDeadlockError):
+			self.refused(1, None, wrote_before=1)
+
+	def test_it_gives_up_aloud(self):
+		start = _ago(1)
+		with self.assertRaises(frappe.QueryDeadlockError):
+			self.refused(3, {"startTime": start, "status": "active", "lastUpdated": start})
+
+
 class TestEntryByHandKeepsTheTimer(_Base):
 	def test_every_way_of_adding_one(self):
 		day = add_days(nowdate(), -1)

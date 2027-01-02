@@ -660,7 +660,20 @@ Open:
   session to log later, and one entry can be split between projects. The shares divide the real
   time; they never add to it. Guards: `check_session_parking.mjs`, `check_kept_sessions.mjs`,
   `check_split_session.mjs`, with mutants, and `test_left_running_site.py` on a site.
-- Open: nothing reminds a person who works with no timer running at all.
+- Done: nothing started 15 minutes after a person's own usual start sends one reminder that day
+  (`utils/start_cue.py`, `check_start_cues`). The usual start is the middle first start of the last
+  four weeks. Guards: `check_start_cue.mjs`, `test_start_cue.py`, `test_start_cue_site.py`.
+- Done: Start no longer warns "could not be saved to the server" for nothing. Every Start sends two saves
+  at once and the database refused one (`QueryDeadlockError` 1020). `sync_active_session` now repeats the
+  refused one, unless the request had written something first, which must fail whole.
+  Guarded in `test_left_running_site.py` and `check_start_cue.mjs`.
+- Open: why Start sends its save twice. Harmless now, but one is enough.
+- Done: the Start session button on planned block alerts called a server method that does not
+  exist, and the page said it had started. The page now starts the session itself.
+- Open: **Alerts with OmniTrack closed.** The page asks the server to remember the browser
+  (`register_push_subscription`), but that method was never built, so no alert reaches a browser
+  with no OmniTrack tab open unless the site's push relay is on and the device is registered
+  with it. Only the Desk bell shows it.
 - Open: logging a past entry by hand with `quick_timer_punch` "stop" creates an Employee Checkin
   OUT at the present moment, not at the entry's end.
 - Open: `test_planned_work_block`, `test_stopwatch` and one test in `test_block_notifications`

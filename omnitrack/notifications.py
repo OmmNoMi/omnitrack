@@ -3,7 +3,7 @@ import time
 from datetime import datetime
 import frappe
 from frappe import _
-from frappe.utils import flt, get_time, now_datetime, nowdate
+from frappe.utils import add_days, flt, get_time, now_datetime, nowdate
 
 
 def on_task_update(doc, method=None):
@@ -309,6 +309,106 @@ def check_upcoming_planned_block_reminders(test_now=None):
 		"alerts_0m_sent": alerts_0m
 	}
 
+
+
+def _minute_of_day(value):
+	t = get_time(value)
+	return t.hour * 60 + t.minute
+
+
+def _usual_starts(today):
+	"""Each person's usual start today, from what they logged in the last four weeks. Kept for an
+	hour: the job asks every minute."""
+	from omnitrack.utils.start_cue import LOOK_BACK_DAYS, usual_start
+
+	def read():
+		firsts = {}
+		for b in frappe.get_all(
+			"Planned Work Block",
+			filters={"work_date": ["between", [add_days(today, -LOOK_BACK_DAYS), add_days(today, -1)]], "actual_hours": [">", 0]},
+			fields=["employee", "work_date", "start_time"],
+			limit_page_length=0,
+		):
+			if b.employee and b.start_time is not None:
+				days = firsts.setdefault(b.employee, {})
+				day, minute = str(b.work_date), _minute_of_day(b.start_time)
+				days[day] = min(minute, days.get(day, minute))
+		usual = {user: usual_start(days, today) for user, days in firsts.items()}
+		return {user: minute for user, minute in usual.items() if minute is not None}
+
+	key = f"omnitrack:usual_starts:{today}"
+	held = frappe.cache.get_value(key)
+	if held is None:
+		held = read()
+		frappe.cache.set_value(key, held, expires_in_sec=3600)
+	return held
+
+
+def _has_started(user, today, now_minute):
+	"""Whether the day needs no reminder: a timer is running, something is logged, or a planned
+	block has reminded them already or is about to."""
+	raw = frappe.db.get_value("DefaultValue", {"defkey": "omnitrack_active_session", "parent": user}, "defvalue")
+	try:
+		session = json.loads(raw) if raw else None
+	except ValueError:
+		session = None
+	# A parked one is yesterday's forgotten timer: nothing is being timed
+	if isinstance(session, dict) and session.get("status") == "active":
+		return True
+	for b in frappe.get_all(
+		"Planned Work Block", filters={"employee": user, "work_date": today}, fields=["status", "start_time", "actual_hours"], limit_page_length=0
+	):
+		if flt(b.actual_hours) > 0 or b.status == "In Progress":
+			return True
+		if b.status in ("Draft", "Planned") and b.start_time and _minute_of_day(b.start_time) <= now_minute + 30:
+			return True
+	return False
+
+
+def _is_public_holiday(user, today):
+	"""A holiday on their Employee's Holiday List. Its weekly offs are left out: which weekdays a
+	person works comes from what they log."""
+	try:
+		from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+	except ImportError:
+		return False
+	employee = frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, "name")
+	holidays = get_holiday_list_for_employee(employee, raise_exception=False) if employee else None
+	return bool(holidays and frappe.db.exists("Holiday", {"parent": holidays, "holiday_date": today, "weekly_off": 0}))
+
+
+def check_start_cues(test_now=None):
+	"""
+	Scheduled cron task running every minute.
+	Once a day, shortly after the time a person usually starts, reminds them when no timer is
+	running and nothing is logged yet (utils/start_cue.py). Silent on leave and holidays.
+	"""
+	from omnitrack.utils.start_cue import is_due
+
+	if not frappe.db.get_single_value("OmniTrack Settings", "enable_push_notifications"):
+		return {"sent": 0}
+	now_dt = test_now or now_datetime()
+	today = now_dt.strftime("%Y-%m-%d")
+	now_minute = now_dt.hour * 60 + now_dt.minute
+	sent = 0
+	for user, usual in _usual_starts(today).items():
+		if not is_due(usual, now_minute):
+			continue
+		key = f"omnitrack:start_cue:{today}:{user}"
+		if frappe.cache.get_value(key) or _has_started(user, today, now_minute):
+			continue
+		if not frappe.db.get_value("User", user, "enabled") or _is_public_holiday(user, today):
+			continue
+		frappe.cache.set_value(key, "1", expires_in_sec=86400)
+		dispatch_push_notification(
+			user=user,
+			title=_("No timer is running"),
+			message=_("You usually start around {0}. Start one now?").format(f"{usual // 60:02d}:{usual % 60:02d}"),
+			action_url="/omnitrack?action=start_cue",
+			alert_type="start_cue",
+		)
+		sent += 1
+	return {"sent": sent}
 
 
 def check_active_timesheet_reminders():

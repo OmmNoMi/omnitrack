@@ -6,6 +6,7 @@ import { clock, toMin, localISO } from "../utils/clockTime.js";
 import { setScrollLock } from "../utils/scrollLock.js";
 import { dropUrlQuery } from "../utils/backNavigation.js";
 import { isOpen } from './useSessionParking.js';
+import { useStartFromAlert } from './useStartFromAlert.js';
 
 /**
  * End-of-day wrap-up and lifecycle effects.
@@ -15,6 +16,7 @@ export function useWorkstationEod(w) {
   const { _appMenuOutside, _dropdownOutside, _slashFocus, activeBlock, activeTab, applyTheme, checkBlockOverrun, checkInactivity, checkRemoteActiveSession, confirmStillWorking, fetchPlannerData, fetchTaskRavenDetails, fetchWorkstationData, getLocalTodayISO, handleRemoteSessionCleared, handleResize, isDarkMode, isTracking, lastActivityTime, nowMinute, playInactivityChime, playOverrunChime, playStartOnTimeChime, playUpcoming10mChime, postJSON, ravenChannel, ravenTask, reconcileActiveSession, recordUserActivity, restoreActiveSession, scrollPlannerToMorning, selectedDashboardDate, selectedEmployee, session, showAppMenu, showBlockDrawer, showBookModal, showCancelModal, showEditSessionModal, showInactivityModal, showNatureFilter, showStartTimeChoiceModal, showSwitchConfirmModal, showSessionDrawer, showTaskRavenDrawer, showToast, showTrackerPopup, startNowClock, stopNowClock, todayDate, toggleTrack, trackerTimer, unlockAudio } = w;
   let _livePollTimer = null;
   let _reminderTimer = null;
+  const { startFromAlert, offerStart } = useStartFromAlert(w);
 
   // ----------------------------------------------------
   // Approving and flagging logged time (managers). Hours and the block drawer both review here.
@@ -242,12 +244,9 @@ export function useWorkstationEod(w) {
         } else if (event.data && event.data.type === 'REMOTE_STOP_PROMPT') {
           if (isTracking.value) toggleTrack();
         } else if (event.data && event.data.type === 'BLOCK_START_FOCUS') {
-          const bName = event.data.block_name;
-          if (bName) {
-            checkRemoteActiveSession();
-            fetchWorkstationData(selectedEmployee.value);
-            showToast('Focus session started for ' + bName, 'success');
-          }
+          startFromAlert(event.data.block_name);
+        } else if (event.data && event.data.type === 'START_CUE_FOCUS') {
+          offerStart();
         } else if (event.data && event.data.type === 'VIEW_BLOCK_FOCUS') {
           fetchWorkstationData(selectedEmployee.value);
         }
@@ -270,19 +269,13 @@ export function useWorkstationEod(w) {
         }, 300);
       } else if (urlParams.get('action') === 'start_block') {
         dropUrlQuery();
-        if (blockParam) {
-          setTimeout(async () => {
-            try {
-              await postJSON('start_timer', { block_name: blockParam });
-              await checkRemoteActiveSession();
-              await fetchWorkstationData(selectedEmployee.value);
-              showToast('Started session for ' + blockParam, 'success');
-              playStartOnTimeChime();
-            } catch (e) {
-              showToast('Could not auto-start block: ' + (e && e.message || e), 'warning');
-            }
-          }, 400);
-        }
+        if (blockParam) setTimeout(() => startFromAlert(blockParam), 400);
+      } else if (urlParams.get('action') === 'start') {
+        dropUrlQuery();
+        setTimeout(() => startFromAlert(), 400);
+      } else if (urlParams.get('action') === 'start_cue') {
+        dropUrlQuery();
+        setTimeout(offerStart, 400);
       } else if (urlParams.get('action') === 'view_block') {
         dropUrlQuery();
         setTimeout(() => {
@@ -297,6 +290,8 @@ export function useWorkstationEod(w) {
     // this window is not in front, not only when its tab is hidden.
     const alertKeyFor = (data) => {
       const kind = data.alert_type || '';
+      // Once a day, whichever of the open tabs hears it first
+      if (kind === 'start_cue') return `omnitrack:start_cue:${localISO(new Date())}:${data.user || ''}`;
       if (!data.block_name || (kind !== 'upcoming_10m' && kind !== 'start_on_time')) {
         return kind === 'inactivity' ? `omnitrack:inact:${localISO(new Date())}:${new Date().getHours()}:${data.user || ''}` : '';
       }
@@ -318,6 +313,11 @@ export function useWorkstationEod(w) {
       } else if (aType === 'start_on_time') {
         playStartOnTimeChime();
         showToast(data.title || 'Time to start your planned block', 'success');
+      } else if (aType === 'start_cue') {
+        // The server's copy can be minutes behind this page, which may be timing already
+        if (isTracking.value && !w.parkedAt.value) return;
+        playStartOnTimeChime();
+        offerStart(data);
       } else if (aType === 'inactivity' || (data.title || '').includes('still working')) {
         // The server reads its stored copy of the session, which can be minutes behind this page.
         // Its alert only asks the page to check: the page's own rule (30 minutes since the last

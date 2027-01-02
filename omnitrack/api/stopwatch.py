@@ -334,6 +334,20 @@ def sync_active_session(session_data=None, user=None):
 	Synchronizes the in-flight stopwatch session across devices (Desktop, Mobile PWA, Tablet).
 	Persists to high-speed Redis cache and durable database storage (tabDefaultValue).
 	"""
+	# A caller that wrote first, as Stop writes the entry, must fail whole: a repeat here would
+	# answer "saved" with the entry undone
+	wrote_before = frappe.db.transaction_writes
+	for tries_left in (2, 1, 0):
+		try:
+			return _sync_active_session(session_data, user)
+		except frappe.QueryDeadlockError:
+			# Two saves at once, as every Start sends: the one refused reads again and repeats
+			if wrote_before or not tries_left:
+				raise
+			frappe.db.rollback()
+
+
+def _sync_active_session(session_data, user):
 	target_user = _caller_may_act_for(user, "sync_active_session") or _resolve_planner_user() or frappe.session.user
 	if not target_user or target_user == "Guest":
 		return {"status": "ignored", "reason": "Guest"}
