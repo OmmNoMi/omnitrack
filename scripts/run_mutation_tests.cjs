@@ -2430,6 +2430,26 @@ const SPLITT = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omni
 const PARKPY = SRC('omnitrack/utils/session_parking.py');
 const PARKUSE = SRC('src/composables/useSessionParking.js');
 const CUTPY = SRC('omnitrack/utils/time_split.py');
+const CUEJS = 'node scripts/check_start_cue.mjs';
+const CUET = `${path.resolve(appDir, '../../env/bin/python')} -m unittest omnitrack.tests.test_start_cue`;
+const CUEPY = SRC('omnitrack/utils/start_cue.py');
+const CUEUSE = SRC('src/composables/useStartFromAlert.js');
+runMutationTest('Someone with no habit is reminded', CUEPY,
+  (code) => code.replace('len(recent) < MIN_DAYS or ', ''), CUET, 'test_no_habit_no_reminder');
+runMutationTest('The reminder comes on a day off', CUEPY,
+  (code) => code.replace(' or today.weekday() not in {d.weekday() for d in recent}', ''), CUET, 'test_a_weekday_never_worked_is_a_day_off');
+runMutationTest('The reminder goes out all day', CUEPY,
+  (code) => code.replace(' <= LATE_MINUTES', ''), CUET, 'test_the_window');
+runMutationTest('Start on the running block stops it', CUEUSE,
+  (code) => code.replace(' || (isTracking.value && trackerBlockName.value === blockName)', ''), CUEJS, 'never stops it');
+runMutationTest('A session on another device is replaced', CUEUSE,
+  (code) => code.replace('      await adoptRunning();\n', ''), CUEJS, 'joined, not replaced');
+runMutationTest('Opening the reminder starts the clock', CUEUSE,
+  (code) => code.replace("    showToast(data.title || 'No timer is running'", "    startFromAlert(); showToast(data.title || 'No timer is running'"), CUEJS, 'only offers a start');
+runMutationTest('A repeated save undoes the entry written before it', SRC('omnitrack/api/stopwatch.py'),
+  (code) => code.replace('if wrote_before or not tries_left:', 'if not tries_left:'), CUEJS, 'unless the request wrote something first');
+runMutationTest('The worker calls a method the server lacks', SRC('omnitrack/public/sw.js'),
+  (code) => code.replace('omnitrack.api.heartbeat_active_session', 'omnitrack.api.start_timer'), CUEJS, 'which does not exist');
 runMutationTest('The question is asked every minute', PARKPY,
   (code) => code.replace(' and not waiting', ''), PARKT, 'test_asks_once_per_quiet_stretch');
 runMutationTest('A question stamped in the future silences the real one', PARKPY,

@@ -59,6 +59,7 @@ self.addEventListener('push', function(event) {
 	const alertType = data.alert_type || '';
 	const isUpcoming10m = alertType === 'upcoming_10m' || (data.title && data.title.includes('In 10 minutes'));
 	const isStartOnTime = alertType === 'start_on_time' || (data.title && (data.title.includes('Time to start') || data.title.includes('Start Session')));
+	const isStartCue = alertType === 'start_cue';
 	const isSessionAlert = data.is_timer || (data.title && (data.title.includes('Session') || data.title.includes('Overrun') || data.title.includes('Still Working')));
 
 	let actions = [];
@@ -77,6 +78,12 @@ self.addEventListener('push', function(event) {
 		actions = [
 			{ action: 'start_now', title: 'Start session' },
 			{ action: 'view_block', title: 'Open in calendar' }
+		];
+	} else if (isStartCue) {
+		vibratePattern = [100, 80, 100];
+		actions = [
+			{ action: 'start_now', title: 'Start session' },
+			{ action: 'close', title: 'Dismiss' }
 		];
 	} else if (isSessionAlert) {
 		vibratePattern = [200, 100, 200, 100, 200];
@@ -109,6 +116,7 @@ self.addEventListener('message', function(event) {
 		const alertType = event.data.alert_type || '';
 		const isUpcoming10m = alertType === 'upcoming_10m' || title.includes('In 10 minutes');
 		const isStartOnTime = alertType === 'start_on_time' || title.includes('Time to start');
+		const isStartCue = alertType === 'start_cue';
 		const isTimer = event.data.is_timer || title.includes('Session') || title.includes('Overrun');
 
 		let defaultActions = [];
@@ -125,6 +133,12 @@ self.addEventListener('message', function(event) {
 			defaultActions = [
 				{ action: 'start_now', title: 'Start session' },
 				{ action: 'view_block', title: 'Open in calendar' }
+			];
+		} else if (isStartCue) {
+			vibratePattern = [100, 80, 100];
+			defaultActions = [
+				{ action: 'start_now', title: 'Start session' },
+				{ action: 'close', title: 'Dismiss' }
 			];
 		} else if (isTimer) {
 			vibratePattern = [200, 100, 200, 100, 200];
@@ -159,16 +173,11 @@ self.addEventListener('notificationclick', function(event) {
 	const blockName = nData.block_name || '';
 
 	if (action === 'start_now') {
+		// The page starts it, as its own Start button does: it knows the log, the project and
+		// whether a session is already running here or on another device.
 		const targetUrl = blockName ? `/omnitrack?action=start_block&block=${encodeURIComponent(blockName)}` : '/omnitrack?action=start';
 		event.waitUntil(
-			fetch('/api/method/omnitrack.api.start_timer', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ block_name: blockName })
-			}).catch(function(e) { console.error('Start block timer error:', e); })
-			.then(function() {
-				return clients.matchAll({ type: 'window', includeUncontrolled: true });
-			}).then(function(clientList) {
+			clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(clientList) {
 				for (let client of clientList) {
 					if (client.url.includes('/omnitrack') && 'focus' in client) {
 						client.postMessage({ type: 'BLOCK_START_FOCUS', block_name: blockName });
@@ -253,6 +262,8 @@ self.addEventListener('notificationclick', function(event) {
 					if ((client.url.includes('/omnitrack') || client.url === targetUrl) && 'focus' in client) {
 						if (isStillWorkingAlert) {
 							client.postMessage({ type: 'STILL_WORKING_ELEVATE_FOCUS' });
+						} else if (targetUrl.includes('action=start_cue')) {
+							client.postMessage({ type: 'START_CUE_FOCUS' });
 						}
 						return client.focus();
 					}
