@@ -8,8 +8,12 @@ __pycache__/
 .DS_Store
 *.egg-info/
 dist/
-!omnitrack/public/dist/
-!omnitrack/public/dist/**
+# Built assets, not source. `bench build` regenerates them with a fresh content
+# hash on every build, so tracking them meant a diff of renamed bundles on any
+# machine that built the app -- and a migrate that rebuilt assets left the repo
+# dirty for no reason. frappe, erpnext and ommnomi_website all ignore their own
+# public/dist for this reason; Frappe Cloud builds assets as a deploy step.
+omnitrack/public/dist/
 build/
 node_modules/
 omnitrack/public/node_modules

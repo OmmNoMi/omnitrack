@@ -1,0 +1,104 @@
+import * as Vue from "vue";
+const { ref, computed } = Vue;
+
+export function useCollaborationStore({ postJSON, showToast }) {
+  const showTaskRavenDrawer = ref(false);
+  const ravenTask = ref(null);
+  const ravenChannel = ref(null);
+  const ravenMessages = ref([]);
+  const ravenLoading = ref(false);
+  const ravenChatSending = ref(false);
+  const ravenChatInput = ref('');
+  const ravenActiveTab = ref('spec');
+  const ravenTaskSpec = ref('');
+  const ravenSavingSpec = ref(false);
+
+  const teamMembers = ref([]);
+
+  const ravenSprintRecaps = computed(() => {
+    return (ravenMessages.value || []).filter(m => {
+      const txt = m.content || m.text || '';
+      // raven_bridge.post_session_accomplishment_recap writes "finished a session". Recaps posted before
+      // 2026-10 start with a flag or stopwatch emoji instead; read them, never write them.
+      return txt.includes('finished a session') || txt.includes('\u{1F3C1}') || txt.includes('\u23F1')
+        || m.is_bot_message || m.message_type === 'System';
+    });
+  });
+
+  const openTaskRavenDrawer = (task, initialTab = 'chat') => {
+    if (!task) return;
+    ravenTask.value = { ...task };
+    showTaskRavenDrawer.value = true;
+    ravenActiveTab.value = initialTab;
+    ravenMessages.value = [];
+    ravenTaskSpec.value = task.description || '';
+    ravenChatInput.value = '';
+    fetchTaskRavenDetails(task.name || task.ref || task.id, task.doctype || 'Task');
+  };
+
+  const closeTaskRavenDrawer = () => {
+    showTaskRavenDrawer.value = false;
+    ravenTask.value = null;
+  };
+
+  const openRavenApp = () => {
+    if (typeof window !== 'undefined') {
+      // /app/raven is Raven's Desk workspace (a DocType list); the chat app itself is /raven
+      window.open('/raven', '_blank', 'noopener');
+    }
+  };
+
+  const fetchTaskRavenDetails = async (taskId, doctype = 'Task') => {
+    if (!taskId) return;
+    ravenLoading.value = true;
+    try {
+      const res = await postJSON('get_task_chat', { task_id: taskId, limit: 50 });
+      if (res) {
+        ravenChannel.value = res.channel;
+        ravenMessages.value = res.messages || [];
+      }
+    } catch (e) {
+      console.warn('Could not load task chat', e);
+    } finally {
+      ravenLoading.value = false;
+    }
+  };
+
+  const sendRavenChatMessage = async () => {
+    const text = ravenChatInput.value.trim();
+    const taskId = ravenTask.value && (ravenTask.value.name || ravenTask.value.ref || ravenTask.value.id);
+    if (!text || !taskId || ravenChatSending.value) return;
+    ravenChatSending.value = true;
+    try {
+      const res = await postJSON('post_task_chat_message', { task_id: taskId, content: text });
+      if (res && res.success) {
+        ravenChatInput.value = '';
+        await fetchTaskRavenDetails(taskId, ravenTask.value.doctype);
+      }
+    } catch (e) {
+      showToast('Failed to send message: ' + (e && e.message || e), 'danger');
+    } finally {
+      ravenChatSending.value = false;
+    }
+  };
+
+  return {
+    showTaskRavenDrawer,
+    ravenTask,
+    ravenChannel,
+    ravenMessages,
+    ravenLoading,
+    ravenChatSending,
+    ravenChatInput,
+    ravenActiveTab,
+    ravenTaskSpec,
+    ravenSavingSpec,
+    ravenSprintRecaps,
+    teamMembers,
+    openTaskRavenDrawer,
+    closeTaskRavenDrawer,
+    openRavenApp,
+    fetchTaskRavenDetails,
+    sendRavenChatMessage,
+  };
+}

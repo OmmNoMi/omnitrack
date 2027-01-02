@@ -49,3 +49,87 @@
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(156, 163, 175, 0.4); border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(156, 163, 175, 0.6); }
+
+/* Card surface shared by dashboard and calendar panels (replaces the old f-card wrapper). */
+.omni-card {
+  border-radius: 1.25rem;
+  border: 1px solid theme('colors.gray.200');
+  background: #fff;
+  color: theme('colors.gray.900');
+  padding: 1.25rem;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.omni-card--flush { padding: 0; }
+.omni-card--green { border-left: 3px solid theme('colors.emerald.500'); }
+.omni-card--amber { border-left: 3px solid theme('colors.amber.500'); }
+.omni-card--red { border-left: 3px solid theme('colors.rose.500'); }
+.omni-card--purple { border-left: 3px solid theme('colors.blue.500'); }
+.omni-card--blue { border-left: 3px solid theme('colors.blue.500'); }
+.dark .omni-card { background: #1e1f22; border-color: theme('colors.gray.800'); color: #fff; }
+
+/* frappe-ui 0.1.278 dialogs stack only by DOM order, so the sticky header (z-40),
+   the planner's now-line and hovered blocks (z-20) painted over an open dialog.
+   Lift the overlay above the page chrome. */
+.dialog-overlay { z-index: 50; }
+/* …and every frappe-ui popover (TimePicker list, DatePicker calendar, Dropdown) is
+   portalled to <body> at z-index auto, so once the overlay was lifted they opened
+   *behind* the dialog that owns them. Popovers sit above dialogs. reka writes the
+   content's own z-index (auto) inline on this wrapper, hence !important. */
+[data-reka-popper-content-wrapper] { z-index: 60 !important; }
+/* reka places the wrapper with a fractional translate() and also writes will-change:
+   transform inline. That raster layer is resampled at the half-pixel offset, so every
+   list (Activity, Project, tasks) read blurry. Without the hint the text paints on the
+   page's own pixel grid. */
+[data-reka-popper-content-wrapper] { will-change: auto !important; }
+/* A Combobox list sizes itself to its longest option (reka writes min-width: max-content
+   on the wrapper), so one long ToDo or note made it wider than the screen. Keep it between
+   the trigger's width and what fits on screen, and let long options wrap. */
+[data-reka-popper-content-wrapper]:has(> [role="listbox"]) { min-width: 0 !important; }
+[data-reka-popper-content-wrapper] > [role="listbox"] {
+  max-width: min(32rem, calc(100vw - 1.5rem));
+}
+[data-reka-popper-content-wrapper] > [role="listbox"] [role="option"] { overflow-wrap: anywhere; }
+/* A TimePicker's list is a fixed w-44 and cuts every option short, so an end time with its
+   length ("4:45 pm next day (17.5 hrs)") read "4:45 pm next day (2…". It grows to its longest
+   option, within the screen. */
+[data-reka-popper-content-wrapper] [role="listbox"].w-44 {
+  width: max-content;
+  min-width: 11rem;
+  max-width: calc(100vw - 1.5rem);
+  scrollbar-gutter: stable;
+}
+/* A Combobox's trigger is inline-flex, so it shrank to its text and cut a long name short
+   ("Nomeshwer Sharma (") however wide its column was. It fills the width it is given; the
+   container sets the width, as for every other field. */
+[data-slot="trigger"]:has(> input[role="combobox"]) { display: flex; width: 100%; }
+
+/* Today's cell in frappe-ui DatePicker calendars. frappe-ui marks today only with
+   font-extrabold text-ink-gray-9, beside text-ink-gray-8 days: nearly invisible. A ring marks
+   today; the selected day keeps its fill. Numeral 4.5:1 and ring 3:1 against the popover and
+   against the selected fill, in both themes. Scoped to the popover so no other text picks it up. */
+[data-reka-popper-content-wrapper] button.font-extrabold.text-ink-gray-9:not(.bg-surface-gray-6) {
+  color: #1d4ed8 !important;
+  box-shadow: inset 0 0 0 1.5px #1d4ed8;
+  border-radius: 9999px;
+}
+.dark [data-reka-popper-content-wrapper] button.font-extrabold.text-ink-gray-9:not(.bg-surface-gray-6) {
+  color: #93c5fd !important;
+  box-shadow: inset 0 0 0 1.5px #60a5fa;
+}
+/* Today, also selected: a light ring on the light theme's dark fill, a dark ring on the dark theme's light fill */
+[data-reka-popper-content-wrapper] button.font-extrabold.text-ink-gray-9.bg-surface-gray-6 {
+  box-shadow: inset 0 0 0 2px #60a5fa;
+  border-radius: 9999px;
+}
+.dark [data-reka-popper-content-wrapper] button.font-extrabold.text-ink-gray-9.bg-surface-gray-6 {
+  box-shadow: inset 0 0 0 2px #1e40af;
+}
+/* The ring above replaces frappe-ui's focus:ring (also a box-shadow): focus gets an outline instead */
+[data-reka-popper-content-wrapper] button.font-extrabold.text-ink-gray-9:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 1px;
+}
+.dark [data-reka-popper-content-wrapper] button.font-extrabold.text-ink-gray-9:focus-visible {
+  outline-color: #93c5fd;
+}

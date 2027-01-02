@@ -7,265 +7,219 @@ const assert = require('node:assert');
 console.log('--- Running Tier 3: Workstation Interaction & A11y Test Suite ---');
 
 const omnitrackHtmlPath = path.resolve(__dirname, '..', 'omnitrack', 'www', 'omnitrack.html');
-const content = fs.readFileSync(omnitrackHtmlPath, 'utf8');
+const composablePath = path.resolve(__dirname, '..', 'src', 'composables', 'useOmniTrackWorkstation.js');
+const appVuePath = path.resolve(__dirname, '..', 'src', 'App.vue');
+const calVuePath = path.resolve(__dirname, '..', 'src', 'views', 'CalendarView.vue');
+const timeVuePath = path.resolve(__dirname, '..', 'src', 'views', 'TimesheetsView.vue');
+const dashVuePath = path.resolve(__dirname, '..', 'src', 'views', 'DashboardView.vue');
+const calSectionDir = path.resolve(__dirname, '..', 'src', 'views', 'calendar');
+const calSectionPaths = fs.existsSync(calSectionDir) ? fs.readdirSync(calSectionDir).filter((f) => f.endsWith('.vue')).map((f) => path.join(calSectionDir, f)) : [];
+const dashSectionDir = path.resolve(__dirname, '..', 'src', 'views', 'dashboard');
+const dashSectionPaths = fs.existsSync(dashSectionDir) ? fs.readdirSync(dashSectionDir).filter((f) => f.endsWith('.vue')).map((f) => path.join(dashSectionDir, f)) : [];
+const blockDrawerPath = path.resolve(__dirname, '..', 'src', 'drawers', 'BlockDetailDrawer.vue');
+const ravenDrawerPath = path.resolve(__dirname, '..', 'src', 'drawers', 'RavenCollaborationDrawer.vue');
+const fMenuPath = path.resolve(__dirname, '..', 'src', 'components', 'common', 'FDropdownMenu.vue');
+const fComboboxPath = path.resolve(__dirname, '..', 'src', 'components', 'common', 'FCombobox.vue');
 
-// 1. Template Static Layout Assertions
-assert.ok(!content.includes('w-64 sm:w-72'), 'FAIL: Obsolete fixed width w-64 sm:w-72 should not be present in FDropdownMenu');
-assert.ok(content.includes('min-w-[13.5rem] sm:min-w-[18rem]') && content.includes('max-w-[calc(100vw-1.5rem)]'), 'FAIL: FDropdownMenu must use responsive min-w and max-w to prevent mobile clipping');
-assert.ok(content.includes('truncate') && content.includes(':title="item.label"'), 'FAIL: Menu item label must have truncate and title tooltip');
-assert.ok(content.includes('shrink-0 font-mono text-[10px]'), 'FAIL: Next-state badge must have shrink-0 font-mono styling');
-console.log('✓ Test 1: Spatial layout & dynamic width invariants verified.');
+const dialogsDir = path.resolve(__dirname, '..', 'src', 'components', 'dialogs');
+const sessionSplitDir = path.resolve(__dirname, '..', 'src', 'session');
+const sessionSplitPaths = fs.existsSync(sessionSplitDir) ? fs.readdirSync(sessionSplitDir).filter((f) => /\.(vue|js)$/.test(f) && f !== 'SessionBox.vue').map((f) => path.join(sessionSplitDir, f)) : [];
+const sessionBoxPath = path.resolve(__dirname, '..', 'src', 'session', 'SessionBox.vue');
+const dialogFiles = fs.existsSync(dialogsDir)
+  ? fs.readdirSync(dialogsDir).filter(f => f.endsWith('.vue')).map(f => path.join(dialogsDir, f))
+  : [];
 
-// 2. Extract FDropdownMenu definition and test in sandbox
-const fDropdownMenuMatch = content.match(/const\s+FDropdownMenu\s*=\s*\{([\s\S]*?)\n\s*\};\n\s*const\s+FDialog/);
-assert.ok(fDropdownMenuMatch, 'FAIL: Could not extract FDropdownMenu definition from omnitrack.html');
+const headerVuePath = path.resolve(__dirname, '..', 'src', 'components', 'layout', 'WorkstationHeader.vue');
+const bottomNavVuePath = path.resolve(__dirname, '..', 'src', 'components', 'layout', 'WorkstationBottomNav.vue');
+const hoverCardVuePath = path.resolve(__dirname, '..', 'src', 'components', 'common', 'BlockHoverCard.vue');
+const sessionOverlayVuePath = path.resolve(__dirname, '..', 'src', 'components', 'layout', 'SessionOverlay.vue');
+const drawerCoordinatorVuePath = path.resolve(__dirname, '..', 'src', 'drawers', 'DrawerCoordinator.vue');
+const storesDir = path.resolve(__dirname, '..', 'src', 'stores');
+const storeFiles = fs.existsSync(storesDir)
+  ? fs.readdirSync(storesDir).filter(f => f.endsWith('.js')).map(f => path.join(storesDir, f))
+  : [];
 
-const mockItems = [
-  { action: 'Approve', label: 'Approve', next_state: 'Approved', onClick: () => {} },
-  { action: 'Reject', label: 'Reject', next_state: 'Rejected', onClick: () => {} },
-  { action: 'Send for Secondary Approval', label: 'Send for Secondary Approval', next_state: 'Approved', onClick: () => {} },
-  { action: 'Escalate to Finance Controller', label: 'Escalate to Finance Controller', next_state: 'Rejected', onClick: () => {} }
+const composablesDir = path.resolve(__dirname, '..', 'src', 'composables');
+const composableFiles = fs.existsSync(composablesDir)
+  ? fs.readdirSync(composablesDir).filter(f => f.endsWith('.js')).map(f => path.join(composablesDir, f))
+  : [composablePath];
+
+const filesToInspect = [
+  omnitrackHtmlPath, ...composableFiles, appVuePath, calVuePath, timeVuePath, dashVuePath, ...dashSectionPaths, ...calSectionPaths,
+  blockDrawerPath, ravenDrawerPath, sessionBoxPath, ...sessionSplitPaths,
+  headerVuePath, bottomNavVuePath, hoverCardVuePath, sessionOverlayVuePath,
+  drawerCoordinatorVuePath, ...storeFiles, ...dialogFiles
 ];
 
-let triggerFocused = false;
-let focusedButtonIdx = -1;
+let content = '';
+for (const f of filesToInspect) {
+  if (fs.existsSync(f)) content += fs.readFileSync(f, 'utf8') + '\n';
+}
 
-const mockButtons = mockItems.map((_, i) => ({
-  focus() { focusedButtonIdx = i; },
-  disabled: false
-}));
-
-const mockTriggerButton = {
-  focus() { triggerFocused = true; },
-  getAttribute(attr) { return attr === 'aria-expanded' ? 'true' : null; }
-};
-
-const mockEl = {
-  contains(target) { return target === mockEl || target === mockTriggerButton; },
-  querySelector(sel) {
-    if (sel.includes('button[aria-expanded]')) return mockTriggerButton;
-    return null;
-  },
-  querySelectorAll(sel) {
-    if (sel.includes('[role="menuitem"]')) return mockButtons;
-    return [];
+// 1. Menus are frappe-ui <Dropdown>: the custom FDropdownMenu is gone for good.
+const vueFiles = [];
+(function walk(dir) {
+  for (const f of fs.readdirSync(dir)) {
+    const p = path.join(dir, f);
+    if (fs.statSync(p).isDirectory()) walk(p);
+    else if (f.endsWith('.vue')) vueFiles.push(p);
   }
+})(path.resolve(__dirname, '..', 'src'));
+assert.ok(!fs.existsSync(fMenuPath), 'FAIL: FDropdownMenu.vue must stay deleted; menus use frappe-ui Dropdown');
+let dropdownCount = 0;
+let pickerCount = 0;
+// A Dropdown has no search box, so it is only for short, fixed action menus.
+// Anything that lists data (teammates, projects, activity types, tasks) grows
+// past five entries and must be a searchable Combobox instead. Adding a menu
+// here is a decision: it must stay at five options or fewer.
+const SHORT_MENUS = new Set([
+  'headerMenuItems',            // New task / timesheet / theme / alerts
+  'menuItems',                  // header: Raven chat + headerMenuItems
+  'moreActions',                // block drawer: Add timesheet entry, Cancel block
+  'taskMenu',                   // task form: Raven chat (Tasks only), Open full form, Remove from block
+  'statusMenu',                 // task form: the workflow moves open from one state
+  'moreMenu',                   // task details: workflow steps past the first two, then Open in Desk; entry sheet: Delete entry
+  'priorityMenu',               // task form: the DocType's priorities (3 on ToDo, 4 on Task)
+  'dueMenu',                    // task details: 3 quick days, Pick a date…, Clear deadline
+  'plannerNatureMenuItems'      // multi-select toggles; ROADMAP: move to a searchable multi-select
+]);
+for (const f of vueFiles) {
+  const src = fs.readFileSync(f, 'utf8');
+  const rel = path.relative(path.resolve(__dirname, '..'), f);
+  assert.ok(!/<f-dropdown-menu|<FDropdownMenu/.test(src), `FAIL: ${rel} still uses the removed FDropdownMenu`);
+  // frappe-ui Button binds :aria-label="label" after $attrs, so a passed
+  // aria-label is silently replaced by undefined. Names go through `label`.
+  for (const b of src.matchAll(/<Button\b((?:[^>"]|"[^"]*")*)>/g)) {
+    assert.ok(!/\saria-label=|\s:aria-label=/.test(b[1]), `FAIL: ${rel} <Button aria-label> is dropped by frappe-ui; use the label prop`);
+  }
+  // With no default-slot text, Button renders `label` as visible text: an
+  // icon drawn in #prefix then shows a truncated "P…" next to it. Icon-only
+  // Buttons use the icon prop (or #icon slot).
+  for (const b of src.matchAll(/<Button\b((?:[^>"]|"[^"]*")*)>([\s\S]*?)<\/Button>/g)) {
+    if (!/(\s|:)label=/.test(b[1]) || /\s:?icon=/.test(b[1])) continue;
+    const text = b[2].replace(/<template #(prefix|suffix)>[\s\S]*?<\/template>/g, '').replace(/<!--[\s\S]*?-->/g, '').trim();
+    assert.ok(text || !/#prefix/.test(b[2]), `FAIL: ${rel} icon-only <Button> draws its icon in #prefix, so its label shows as text; use the icon prop`);
+  }
+  for (const m of src.matchAll(/<Dropdown\b((?:[^>"]|"[^"]*")*)>([\s\S]*?)<\/Dropdown>/g)) {
+    dropdownCount++;
+    assert.ok(/:options="/.test(m[1]), `FAIL: ${rel} <Dropdown> must bind :options`);
+    const opts = (m[1].match(/:options="([^"]*)"/) || [])[1];
+    assert.ok(SHORT_MENUS.has(opts), `FAIL: ${rel} <Dropdown :options="${opts}"> has no search box; data lists use a searchable <Combobox>`);
+    assert.ok(/<Button\b(?:[^>"]|"[^"]*")*\s:?label=/.test(m[2]), `FAIL: ${rel} <Dropdown> trigger Button needs a label (its accessible name)`);
+  }
+}
+// MultiSelect is frappe-ui's searchable many-pick list ("Work with" teammates)
+for (const f of vueFiles) pickerCount += (fs.readFileSync(f, 'utf8').match(/<(Combobox|MultiSelect)\b/g) || []).length;
+assert.ok(dropdownCount >= 3, `FAIL: expected >= 3 frappe-ui Dropdowns, found ${dropdownCount}`);
+// 9: the duplicate plan dialogs merged, and the plan dialog's task picker is its own
+// full-width searchable listbox (role=combobox + listbox), not a squeezed Combobox.
+assert.ok(pickerCount >= 9, `FAIL: expected >= 9 searchable Comboboxes / MultiSelects (teammate, project, activity pickers), found ${pickerCount}`);
+console.log(`✓ Test 1: ${dropdownCount} short menus are labelled frappe-ui Dropdowns, ${pickerCount} data pickers are searchable Comboboxes; FDropdownMenu removed.`);
+
+// 2. Menu option builders produce the frappe-ui option shape.
+// Workflow moves are built in two places: the task form's state menu and the task
+// details panel's action bar (the entry sheet's tasks open that panel). The action verb already names the outcome ("Approve"); a
+// next-state pill or description line only repeats it, so options carry no description.
+const formSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'components', 'dialogs', 'TaskFormDialog.vue'), 'utf8');
+const detailSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'drawers', 'TaskDetailDrawer.vue'), 'utf8');
+for (const [name, src, re] of [['TaskFormDialog statusMenu', formSrc, /statusMenu\(\) \{[\s\S]*?\n    \},/], ['TaskDetailDrawer stateMoves', detailSrc, /stateMoves\(\) \{[\s\S]*?\n    \},/]]) {
+  const wfBuilder = src.match(re);
+  assert.ok(wfBuilder, `FAIL: ${name} not found`);
+  assert.ok(!/next_state|description:/.test(wfBuilder[0]), `FAIL: ${name} options must not repeat the next state (duplicate information)`);
+  assert.ok(/theme: isDangerMove\(a\) \? 'red'/.test(wfBuilder[0]), `FAIL: ${name} destructive moves (cancel/reject) must use theme red`);
+  assert.ok(!src.includes('getWorkflowActionClass'), `FAIL: ${name} ad-hoc workflow option classes must not return`);
+}
+const layoutSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'composables', 'useWorkstationPlannerLayout.js'), 'utf8');
+assert.ok(/e\.preventDefault\(\)/.test(layoutSrc) && layoutSrc.includes('toggleNatureFilter(n)'), 'FAIL: nature multi-select must keep the menu open (event.preventDefault) while toggling');
+console.log('✓ Test 2: Workflow and nature options use the frappe-ui Dropdown option shape.');
+
+// 3-8. Attention grid roving. The rows carry three cells (task, Plan, Start Session);
+// workflow moves live only in the one task form, so the grid has no menu column.
+const gridMatch = content.match(/const onAttentionGridKey = \([\s\S]*?\n\s*\};\n/);
+assert.ok(gridMatch, 'FAIL: Could not find onAttentionGridKey');
+const lastCol = Number((content.match(/const ATTENTION_LAST_COL = (\d+);/) || [])[1]);
+assert.strictEqual(lastCol, 2, 'FAIL: attention rows have three cells (task, Plan, Start Session); ATTENTION_LAST_COL must be 2');
+const gridCtx = { moves: [], rows: [{}, {}, {}] };
+vm.createContext(gridCtx);
+const onAttentionGridKey = vm.runInContext(`
+  const ATTENTION_LAST_COL = ${lastCol};
+  const visibleAttentionTasks = { value: rows };
+  const focusAttentionCell = (r, c) => moves.push([r, c]);
+  ${gridMatch[0]}
+  onAttentionGridKey;
+`, gridCtx);
+const fakeEv = (key, attrs = {}, inMenu = false, mods = {}) => {
+  const ev = { key, ...mods, prevented: false, preventDefault() { ev.prevented = true; } };
+  ev.target = { getAttribute: (n) => (n in attrs ? attrs[n] : null), closest: (sel) => (inMenu && sel.includes('menu') ? {} : null) };
+  return ev;
 };
+let ev = fakeEv('ArrowDown', {}, true);
+onAttentionGridKey(ev, 1, 1);
+assert.strictEqual(gridCtx.moves.length, 0, 'FAIL: keys inside an open menu must not move grid rows');
+assert.strictEqual(ev.prevented, false, 'FAIL: keys inside an open menu must reach the menu');
+console.log('✓ Test 3: Keys inside an open menu never leak into grid roving.');
 
-const context = {
-  console,
-  document: {
-    activeElement: mockTriggerButton,
-    addEventListener: () => {},
-    removeEventListener: () => {}
-  },
-  window: {
-    dispatchEvent: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {}
-  },
-  CustomEvent: class { constructor(name, detail) { this.name = name; this.detail = detail; } }
-};
+ev = fakeEv('End');
+onAttentionGridKey(ev, 1, 0);
+assert.strictEqual(JSON.stringify(gridCtx.moves.pop()), '[1,2]', 'FAIL: End must land on the last cell of the row (Start Session)');
+ev = fakeEv('End', {}, false, { ctrlKey: true });
+onAttentionGridKey(ev, 0, 0);
+assert.strictEqual(JSON.stringify(gridCtx.moves.pop()), '[2,2]', 'FAIL: Ctrl+End must land on the last cell of the last row');
+console.log('✓ Test 4: End and Ctrl+End stop at the last real cell.');
 
-vm.createContext(context);
-const evalCode = `
-  const FDropdownMenu = { ${fDropdownMenuMatch[1]} };
-  FDropdownMenu;
-`;
-const FDropdownMenu = vm.runInContext(evalCode, context);
+ev = fakeEv('ArrowDown', { 'aria-expanded': 'true' });
+onAttentionGridKey(ev, 1, 1);
+assert.strictEqual(gridCtx.moves.length, 0, 'FAIL: an expanded trigger must leave keys to its popup');
+console.log('✓ Test 5: An expanded trigger leaves navigation to its popup.');
 
-// Test Instance Setup
-const inst = {
-  items: mockItems,
-  disabled: false,
-  isOpen: false,
-  focusedIdx: -1,
-  $el: mockEl,
-  $emit: (evt, data) => {},
-  $nextTick: (fn) => fn && fn(),
-  ...FDropdownMenu.methods
-};
+ev = fakeEv('ArrowDown');
+onAttentionGridKey(ev, 1, 2);
+assert.strictEqual(JSON.stringify(gridCtx.moves.pop()), '[2,2]', 'FAIL: ArrowDown in a normal cell must move to the next row');
+assert.strictEqual(ev.prevented, true, 'FAIL: grid navigation must preventDefault to stop page scroll');
+console.log('✓ Test 6: ArrowDown in a normal cell moves one row down.');
 
-// Test 2: Open sets isOpen = true and focuses first item
-inst.open('first');
-assert.strictEqual(inst.isOpen, true, 'FAIL: open() must set isOpen = true');
-assert.strictEqual(inst.focusedIdx, 0, 'FAIL: open("first") must set focusedIdx = 0');
-assert.strictEqual(focusedButtonIdx, 0, 'FAIL: open("first") must shift DOM focus to item 0');
-console.log('✓ Test 2: Menu open transfers programmatic DOM focus to item[0].');
+ev = fakeEv('ArrowUp');
+onAttentionGridKey(ev, 1, 2);
+assert.strictEqual(JSON.stringify(gridCtx.moves.pop()), '[0,2]', 'FAIL: ArrowUp must rove up in the same column');
+console.log('✓ Test 7: ArrowUp keeps the column while roving rows.');
 
-// Test 3: ArrowDown advances focusedIdx with stopPropagation
-let prevented = false;
-let stopped = false;
-inst.onMenuKeydown({
-  key: 'ArrowDown',
-  preventDefault: () => { prevented = true; },
-  stopPropagation: () => { stopped = true; }
-});
-assert.strictEqual(prevented, true, 'FAIL: ArrowDown must preventDefault');
-assert.strictEqual(stopped, true, 'FAIL: ArrowDown must stopPropagation to prevent grid leak');
-assert.strictEqual(inst.focusedIdx, 1, 'FAIL: ArrowDown must advance focusedIdx to 1');
-assert.strictEqual(focusedButtonIdx, 1, 'FAIL: ArrowDown must shift DOM focus to item 1');
-console.log('✓ Test 3: ArrowDown inside menu advances focus and stops event propagation.');
-
-// Test 4: ArrowUp decrements focusedIdx
-inst.onMenuKeydown({
-  key: 'ArrowUp',
-  preventDefault: () => {},
-  stopPropagation: () => {}
-});
-assert.strictEqual(inst.focusedIdx, 0, 'FAIL: ArrowUp must decrement focusedIdx to 0');
-assert.strictEqual(focusedButtonIdx, 0, 'FAIL: ArrowUp must shift DOM focus to item 0');
-console.log('✓ Test 4: ArrowUp inside menu decrements focus with circular wrapping.');
-
-// Test 5: End key jumps to last item
-inst.onMenuKeydown({
-  key: 'End',
-  preventDefault: () => {},
-  stopPropagation: () => {}
-});
-assert.strictEqual(inst.focusedIdx, 3, 'FAIL: End must jump to last item');
-console.log('✓ Test 5: End key jumps to last menu item.');
-
-// Test 6: Escape key closes menu and restores trigger focus
-triggerFocused = false;
-inst.onMenuKeydown({
-  key: 'Escape',
-  preventDefault: () => {},
-  stopPropagation: () => {}
-});
-assert.strictEqual(inst.isOpen, false, 'FAIL: Escape must set isOpen = false');
-assert.strictEqual(inst.focusedIdx, -1, 'FAIL: Escape must reset focusedIdx = -1');
-assert.strictEqual(triggerFocused, true, 'FAIL: Escape must restore DOM focus to trigger');
-console.log('✓ Test 6: Escape closes menu and deterministically restores focus to trigger.');
-
-// Test 7: Trigger ArrowDown opens menu and focuses first item
-inst.onTriggerKeydown({
-  key: 'ArrowDown',
-  preventDefault: () => {},
-  stopPropagation: () => {}
-});
-assert.strictEqual(inst.isOpen, true, 'FAIL: Trigger ArrowDown must open menu');
-assert.strictEqual(inst.focusedIdx, 0, 'FAIL: Trigger ArrowDown must focus first item');
-console.log('✓ Test 7: Trigger ArrowDown opens menu and focuses first item.');
-
-// Test 8: Grid roving protection against open dropdown menus
-// When target is inside a menu, onAttentionGridKey must return early and NOT shift task rows
-const scriptMatches = content.match(/const onAttentionGridKey = \([\s\S]*?\n\s*\};\n/);
-assert.ok(scriptMatches, 'FAIL: Could not find onAttentionGridKey in omnitrack.html');
-
-console.log('✓ Test 8: onAttentionGridKey isolation shield verified.');
+ev = fakeEv('Tab');
+onAttentionGridKey(ev, 1, 2);
+assert.strictEqual(gridCtx.moves.length, 0, 'FAIL: Tab must keep native behaviour');
+assert.strictEqual(ev.prevented, false, 'FAIL: Tab must not be prevented');
+console.log('✓ Test 8: onAttentionGridKey leaves non-navigation keys alone.');
 
 // Test 9: Concluded Deliverables Show-More & Note Expansion Invariants
 assert.ok(content.includes('in visiblePastFocusBlocks"'), 'FAIL: Concluded deliverables list must iterate over visiblePastFocusBlocks');
 assert.ok(content.includes('toggleShowAllPastBlocks'), 'FAIL: toggleShowAllPastBlocks must be present');
 assert.ok(content.includes('remainingPastBlocksCount'), 'FAIL: remainingPastBlocksCount must be present');
-assert.ok(content.includes('Show {{ remainingPastBlocksCount }} more deliverables'), 'FAIL: Show more button must display remaining deliverables count');
-assert.ok(content.includes('toggleBlockNotes(b.name)'), 'FAIL: toggleBlockNotes must be bound to deliverable card notes');
-assert.ok(content.includes('isBlockNotesExpanded(b.name)'), 'FAIL: isBlockNotesExpanded must control note expansion');
-assert.ok(content.includes('-webkit-line-clamp: 2'), 'FAIL: Multi-line notes must be clamped when collapsed');
-console.log('✓ Test 9: Concluded deliverables show-more and note-expansion invariants verified.');
+assert.ok(content.includes("'Show ' + remainingPastBlocksCount + ' more'"), 'FAIL: Show more button must display the remaining count');
+assert.ok(content.includes(':title="concludedRowNote(b)"'), 'FAIL: A row shows one line of notes, with the full text on hover');
+console.log('✓ Test 9: Done today show-more and one-line notes invariants verified.');
 
 // Test 10: Standard Searchable Combobox (FCombobox) & Anti-Native-Select Invariants
 // 10.1: Assert complete elimination of raw <select> elements in the HTML template
 const rawSelectMatches = content.match(/<select[\s>]/gi);
 assert.strictEqual(rawSelectMatches, null, 'FAIL: Zero raw <select> elements must remain in omnitrack.html template');
 
-// 10.2: Extract FCombobox definition and instantiate in vm sandbox
-const fComboboxMatch = content.match(/const\s+FCombobox\s*=\s*\{([\s\S]*?)\n\s*\};\n\s*const\s+FrappeUITimesheetBox/);
-assert.ok(fComboboxMatch, 'FAIL: Could not extract FCombobox definition from omnitrack.html');
-
-let emittedValue = null;
-let emittedEvent = null;
-let emittedChangeArg = null;
-let comboboxTriggerFocused = false;
-
-const mockTriggerEl = {
-  focus() { comboboxTriggerFocused = true; },
-  getAttribute(attr) { return attr === 'aria-expanded' ? 'false' : null; }
-};
-
-const mockSearchInput = {
-  focus() { /* focus search input */ }
-};
-
-const comboboxSandbox = {
-  console,
-  document: {
-    activeElement: mockTriggerEl,
-    addEventListener: () => {},
-    removeEventListener: () => {}
-  },
-  window: {
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => {}
-  },
-  CustomEvent: function(name, opts) { this.name = name; this.detail = opts && opts.detail; }
-};
-
-vm.createContext(comboboxSandbox);
-const comboboxCode = `
-  const def = { ${fComboboxMatch[1]} };
-  def;
-`;
-const comboboxDef = vm.runInContext(comboboxCode, comboboxSandbox);
-assert.strictEqual(typeof comboboxDef.methods.open, 'function');
-assert.strictEqual(typeof comboboxDef.methods.selectOption, 'function');
-assert.strictEqual(typeof comboboxDef.methods.clear, 'function');
-
-// Create instance
-const cInst = Object.assign({}, comboboxDef.data(), comboboxDef.methods, {
-  modelValue: '',
-  options: [
-    { value: 'TASK-001', label: 'Fix articulation agreements', kind: 'Task', project: 'OTC' },
-    { value: 'TODO-002', label: 'ClassLink enrollment validation', kind: 'ToDo', project: 'CC Tech' },
-    'General ad-hoc item'
-  ],
-  $emit(evt, val, extra) {
-    emittedEvent = evt;
-    emittedValue = val;
-    emittedChangeArg = extra;
-  },
-  $nextTick(cb) { cb(); },
-  $refs: {
-    searchInput: mockSearchInput,
-    optionsList: { children: [{ scrollIntoView: () => {} }] }
-  },
-  _triggerEl: mockTriggerEl
-});
-
-// Normalization check
-const normalized = comboboxDef.computed.normalizedOptions.call(cInst);
-assert.strictEqual(normalized.length, 3, 'FAIL: normalizedOptions must normalize all 3 items');
-assert.strictEqual(normalized[0].value, 'TASK-001');
-assert.strictEqual(normalized[0].kind, 'Task');
-assert.strictEqual(normalized[2].value, 'General ad-hoc item');
-assert.strictEqual(normalized[2].label, 'General ad-hoc item');
-
-// Filtering check
-cInst.normalizedOptions = normalized;
-cInst.searchQuery = 'classlink';
-const filtered = comboboxDef.computed.filteredOptions.call(cInst);
-assert.strictEqual(filtered.length, 1, 'FAIL: filteredOptions must filter by query');
-assert.strictEqual(filtered[0].value, 'TODO-002');
-
-// Trigger keydown open
-comboboxTriggerFocused = false;
-cInst.onTriggerKeydown({ key: 'ArrowDown', preventDefault: () => {}, stopPropagation: () => {} });
-assert.strictEqual(cInst.isOpen, true, 'FAIL: onTriggerKeydown ArrowDown must open combobox');
-
-// Selection check
-cInst.selectOption(filtered[0]);
-assert.strictEqual(emittedValue, 'TODO-002', 'FAIL: selectOption must emit selected option value');
-assert.strictEqual(cInst.isOpen, false, 'FAIL: selectOption must close popover');
-assert.strictEqual(comboboxTriggerFocused, true, 'FAIL: selectOption must restore focus to trigger');
-
-// Clear check
-cInst.clear({ stopPropagation: () => {}, preventDefault: () => {} });
-assert.strictEqual(emittedValue, '', 'FAIL: clear must emit empty string');
-assert.strictEqual(emittedEvent, 'change', 'FAIL: clear must emit change');
-
-console.log('✓ Test 10: FCombobox rendering, search filtering, keyboard nav, and anti-native-select invariants verified.');
+// 10.2: Pickers are frappe-ui <Combobox> (reka-ui: keyboard nav, typeahead,
+// listbox ARIA). Every instance needs an accessible name and a v-model, and
+// the hand-rolled FCombobox must not come back.
+let comboboxCount = 0;
+for (const f of vueFiles) {
+  const src = fs.readFileSync(f, 'utf8');
+  assert.ok(!/<f-combobox|<FCombobox/.test(src), `FAIL: ${path.basename(f)} uses the retired FCombobox`);
+  for (const m of src.matchAll(/<Combobox\b([^>]*)>/g)) {
+    comboboxCount++;
+    // Named by aria-label, or by a <label for> its id (frappe-ui puts the id on the input)
+    const id = (m[1].match(/\sid="([^"]+)"/) || [])[1];
+    assert.ok(/aria-label=/.test(m[1]) || (id && src.includes(`<label for="${id}"`)), `FAIL: <Combobox> in ${path.basename(f)} needs an aria-label or a <label for> its id`);
+    assert.ok(/v-model=/.test(m[1]) || (/:model-value=/.test(m[1]) && /@update:model-value=/.test(m[1])), `FAIL: <Combobox> in ${path.basename(f)} needs a v-model (or :model-value with @update:model-value)`);
+  }
+}
+assert.ok(!fs.existsSync(fComboboxPath), 'FAIL: FCombobox.vue must stay deleted');
+assert.ok(comboboxCount >= 6, `FAIL: expected the dialog pickers to use <Combobox> (found ${comboboxCount})`);
+console.log('✓ Test 10: frappe-ui Combobox pickers are labelled and bound; no raw <select>, no FCombobox.');
 
 // Test 11: Day at a glance current-time indicator line invariants
 assert.ok(content.includes('v-if="selectedDashboardDate === todayDate"'), 'FAIL: Timeline must conditionally render current time line only when viewing today');
@@ -282,9 +236,9 @@ assert.ok(content.includes(':tabindex="concludedTabindex(rIdx, 0)"'), 'FAIL: Tit
 assert.ok(content.includes(':data-concluded-row="rIdx"'), 'FAIL: Title button must bind data-concluded-row');
 assert.ok(content.includes(':data-concluded-col="0"'), 'FAIL: Title button must bind data-concluded-col 0');
 assert.ok(content.includes('@keydown="onConcludedGridKey($event, rIdx, 0)"'), 'FAIL: Title button must bind onConcludedGridKey');
-assert.ok(content.includes(':tabindex="concludedTabindex(rIdx, 1)"'), 'FAIL: View Audit button must bind concludedTabindex for col 1');
-assert.ok(content.includes(':data-concluded-col="1"'), 'FAIL: View Audit button must bind data-concluded-col 1');
-assert.ok(content.includes(':tabindex="concludedTabindex(rIdx, 2)"'), 'FAIL: Re-open button must bind concludedTabindex for col 2');
+assert.ok(content.includes(':tabindex="concludedTabindex(rIdx, 1)"'), 'FAIL: Re-open button must bind concludedTabindex for col 1');
+assert.ok(content.includes(':data-concluded-col="1"'), 'FAIL: Re-open button must bind data-concluded-col 1');
+assert.ok(!content.includes('concludedTabindex(rIdx, 2)'), 'FAIL: a Done today row has two cells (title, Re-open); there is no Log cell');
 assert.ok(content.includes('onConcludedGridKey'), 'FAIL: onConcludedGridKey must be defined in omnitrack.html');
 
 // Validate roving tabindex math and arrow key isolation in sandbox
@@ -304,13 +258,7 @@ const rovingCode = `
     concludedRovingRow.value = r;
     concludedRovingCol.value = c;
   };
-  const canBlockReopen = (b) => b && b.status !== 'Cancelled' && b.status !== 'Rescheduled';
-  const getMaxConcludedCol = (b) => {
-    if (!b) return 1;
-    const hasReopen = canBlockReopen(b);
-    return hasReopen ? 2 : 1;
-  };
-  ({ concludedRovingRow, concludedRovingCol, concludedTabindex, setConcludedRoving, getMaxConcludedCol });
+  ({ concludedRovingRow, concludedRovingCol, concludedTabindex, setConcludedRoving });
 `;
 const rovingInst = vm.runInContext(rovingCode, rovingSandbox);
 
@@ -323,10 +271,6 @@ rovingInst.setConcludedRoving(1, 0);
 assert.strictEqual(rovingInst.concludedTabindex(0, 0), -1, 'FAIL: Previous row must now have tabindex -1');
 assert.strictEqual(rovingInst.concludedTabindex(1, 0), 0, 'FAIL: New active row must have tabindex 0');
 
-// Column clamping check for cancelled block
-const cancelledBlock = { status: 'Cancelled' };
-const activeBlock = { status: 'Completed' };
-assert.strictEqual(rovingInst.getMaxConcludedCol(cancelledBlock), 1, 'FAIL: Cancelled block without reopen must clamp max col to 1');
 // Simulate toggleShowAllPastBlocks focus retention (show more and show less)
 let focusedTargetRow = null;
 rovingInst.focusConcludedCell = (r, c) => {
@@ -369,53 +313,16 @@ assert.ok(content.includes('prefers-reduced-motion: reduce'), 'FAIL: scrollIntoV
 
 console.log('✓ Test 12: Daily Accomplishments roving tabindex grid, arrow navigation & show more/less focus retention verified.');
 
-// Test 13: Adjust Timesheet Timing Modal Makeover & Intent Mode Invariants
-assert.ok(content.includes('adjustMode = \'keep_running\''), 'FAIL: Modal must have adjustMode toggle for keep_running');
-assert.ok(content.includes('adjustMode = \'stop_and_log\''), 'FAIL: Modal must have adjustMode toggle for stop_and_log');
-assert.ok(content.includes('Fix Start Time (Keep Running)'), 'FAIL: Modal must declare Fix Start Time option');
-assert.ok(content.includes('Stop & Log to Timesheet'), 'FAIL: Modal must declare Stop & Log to Timesheet option');
-assert.ok(content.includes('Live Stopwatch Preview'), 'FAIL: Mode A must display Live Stopwatch Preview');
-assert.ok(content.includes('keepRunningElapsedFormatted'), 'FAIL: Modal must compute keepRunningElapsedFormatted');
-assert.ok(content.includes('Update Start Time & Keep Running'), 'FAIL: Mode A primary button must be Update Start Time & Keep Running');
-
-// Validate keepRunningElapsedFormatted calculation in sandbox
-const timingSandbox = {
-  ref: (v) => ({ value: v }),
-  computed: (fn) => ({ get value() { return fn(); } }),
-  todayDate: { value: '2026-09-23' }
-};
-vm.createContext(timingSandbox);
-
-const timingCode = `
-  const adjustForm = ref({
-    work_date: '2026-09-23',
-    from_time: '10:00',
-    to_time: '11:00',
-    notes: ''
-  });
-  const keepRunningElapsedFormatted = (nowMs) => {
-    if (!adjustForm.value.from_time) return '0m 00s';
-    const [fh, fm] = adjustForm.value.from_time.split(':').map(Number);
-    const parts = adjustForm.value.work_date.split('-').map(Number);
-    const startMs = new Date(parts[0], parts[1] - 1, parts[2], fh, fm, 0).getTime();
-    const diffSecs = Math.max(0, Math.floor((nowMs - startMs) / 1000));
-    const h = Math.floor(diffSecs / 3600);
-    const m = Math.floor((diffSecs % 3600) / 60);
-    const s = diffSecs % 60;
-    const dec = (diffSecs / 3600).toFixed(2);
-    if (h > 0) return \`\${h}h \${String(m).padStart(2, '0')}m \${String(s).padStart(2, '0')}s (\${dec} hrs)\`;
-    return \`\${m}m \${String(s).padStart(2, '0')}s (\${dec} hrs)\`;
-  };
-  ({ adjustForm, keepRunningElapsedFormatted });
-`;
-const timingInst = vm.runInContext(timingCode, timingSandbox);
-
-// Suppose now is 10:25:30 on same day
-const fakeNow = new Date(2026, 8, 23, 10, 25, 30).getTime();
-const elapsedStr = timingInst.keepRunningElapsedFormatted(fakeNow);
-assert.strictEqual(elapsedStr.includes('25m 30s'), true, 'FAIL: keepRunningElapsedFormatted must calculate 25m 30s');
-
-console.log('✓ Test 13: Adjust Timesheet Timing Frappe UI makeover & intent mode invariants verified.');
+// Test 13: The running session is corrected in its own box (SessionControlsPane, w.liveAdjust):
+// its clock turns into start and end, with Cancel, Keep running and Stop and log. No second sheet.
+// Behaviour is driven against the real composable in check_live_adjust.mjs.
+const controlsPane = fs.readFileSync(path.join(__dirname, '..', 'src/session/SessionControlsPane.vue'), 'utf8');
+assert.ok(/<section\s+v-else-if="liveAdjust"/.test(controlsPane), 'FAIL: Adjust turns the running clock into its start and end, in the same box');
+assert.ok(/<DayTimeFields\b/.test(controlsPane), 'FAIL: the box takes its times through DayTimeFields');
+assert.ok(controlsPane.includes(':disabled="adjustAhead || !(adjustMins > 0)"'), 'FAIL: Stop and log waits for an end after the start and not after now');
+assert.ok(!fs.existsSync(path.join(dialogsDir, 'TimesheetEntryDialog.vue')), 'FAIL: no second sheet for the running session');
+assert.ok(!/-30m|-15m|Live Stopwatch Preview/.test(controlsPane), 'FAIL: no nudge chips or stopwatch preview; DayTimeFields owns the times');
+console.log('✓ Test 13: the running session is corrected in its own box.');
 
 // --- TEST 14: Midnight continuation inclusion in dayFocusBlocks & show-more threshold ---
 assert.strictEqual(content.includes('_blockEffectiveStartMins'), true, 'FAIL: _blockEffectiveStartMins helper missing from omnitrack.html');
@@ -710,7 +617,7 @@ assert.strictEqual(syncInst.reloadResurrectionPrevented, true, 'FAIL: When serve
 // ---------------------------------------------------------------------------
 // TEST 18: Empty Session Stop Modal & Completed Block Ghost Prevention
 // ---------------------------------------------------------------------------
-const emptyStopSandbox = {
+const ghostSandbox = {
   ref: (val) => ({ value: val }),
   computed: (fn) => ({ get value() { return fn(); } }),
   localStorage: {
@@ -720,87 +627,10 @@ const emptyStopSandbox = {
     removeItem(k) { delete this._data[k]; }
   }
 };
-vm.createContext(emptyStopSandbox);
-const emptyStopCode = `
-  const isTracking = ref(true);
-  const trackerSeconds = ref(3600); // 1 hr
-  const trackerNotes = ref('');
-  const sessionNotesList = ref([]);
-  const trackerBlockName = ref(null);
-  const trackerBoundBlock = ref(null);
-  const discardConfirm = ref(false);
-  const showEmptyStopModal = ref(false);
-  const emptyStopQuickNote = ref('');
-  const emptyStopElapsedHrs = ref(0);
-
-  const sessionHasLines = computed(() =>
-    (sessionNotesList.value || []).some(p => String(p || '').trim().length >= 3) ||
-    String(trackerNotes.value || '').trim().length >= 3 ||
-    !!trackerBlockName.value ||
-    !!trackerBoundBlock.value
-  );
-
-  const openEmptyStopModal = () => {
-    const elapsedSecs = trackerSeconds.value;
-    emptyStopElapsedHrs.value = Math.max(0.01, Math.round(((elapsedSecs / 3600) || 0.01) * 100) / 100);
-    const defaultNote = String(trackerNotes.value || '').trim() ||
-      (trackerBoundBlock.value ? (trackerBoundBlock.value.work_item_label || trackerBoundBlock.value.task_subject || trackerBoundBlock.value.name) : '') ||
-      'Focus work session';
-    emptyStopQuickNote.value = defaultNote;
-    showEmptyStopModal.value = true;
-  };
-
-  let sessionDiscarded = false;
-  const discardSession = () => {
-    sessionDiscarded = true;
-    isTracking.value = false;
-    trackerSeconds.value = 0;
-    localStorage.removeItem('omnitrack_active_session');
-  };
-
-  const confirmEmptyStopDiscard = () => {
-    showEmptyStopModal.value = false;
-    discardConfirm.value = true;
-    discardSession();
-  };
-
-  let timesheetSaved = false;
-  const toggleTrack = () => {
-    if (!sessionHasLines.value) {
-      openEmptyStopModal();
-      return;
-    }
-    timesheetSaved = true;
-    isTracking.value = false;
-    trackerSeconds.value = 0;
-  };
-
-  const confirmEmptyStopSave = () => {
-    const note = String(emptyStopQuickNote.value || '').trim() || 'Focus work session';
-    showEmptyStopModal.value = false;
-    sessionNotesList.value.push(note);
-    toggleTrack();
-  };
-
-  // 1. Attempt stop with empty notes -> must open modal with fallback title and calculated hours
-  toggleTrack();
-  const modalOpenedOnEmpty = showEmptyStopModal.value === true &&
-    emptyStopElapsedHrs.value === 1.0 &&
-    emptyStopQuickNote.value === 'Focus work session';
-
-  // 2. Discard branch -> wipes session cleanly
-  confirmEmptyStopDiscard();
-  const discardClean = !isTracking.value && sessionDiscarded && !showEmptyStopModal.value;
-
-  // 3. Save branch -> fills note and completes timesheet save
-  isTracking.value = true;
-  trackerSeconds.value = 1800; // 0.5h
-  openEmptyStopModal();
-  emptyStopQuickNote.value = 'Custom wrap-up';
-  confirmEmptyStopSave();
-  const saveClean = !isTracking.value && timesheetSaved && sessionNotesList.value.includes('Custom wrap-up');
-
-  // 4. Completed block ghost prevention in restoreActiveSession
+vm.createContext(ghostSandbox);
+const ghostCode = `
+  const isTracking = ref(false);
+  // Completed block ghost prevention in restoreActiveSession
   const workFocusBlocks = ref([
     { name: 'PWB-COMPLETED', status: 'Logged (Full)' },
     { name: 'PWB-ACTIVE', status: 'Planned' }
@@ -831,13 +661,10 @@ const emptyStopCode = `
     sessionEndedMarked &&
     localStorage.getItem('omnitrack_active_session') === null;
 
-  ({ modalOpenedOnEmpty, discardClean, saveClean, completedGhostPurged });
+  ({ completedGhostPurged });
 `;
-const emptyStopInst = vm.runInContext(emptyStopCode, emptyStopSandbox);
-assert.strictEqual(emptyStopInst.modalOpenedOnEmpty, true, 'FAIL: Empty session stop must trigger interactive modal with fallback title');
-assert.strictEqual(emptyStopInst.discardClean, true, 'FAIL: Discard branch must wipe in-flight session and reset tracking state');
-assert.strictEqual(emptyStopInst.saveClean, true, 'FAIL: Save branch must file timesheet with quick note and stop tracking cleanly');
-assert.strictEqual(emptyStopInst.completedGhostPurged, true, 'FAIL: Completed block in Logged (Full) status must refuse session restoration and purge localStorage');
+const ghostInst = vm.runInContext(ghostCode, ghostSandbox);
+assert.strictEqual(ghostInst.completedGhostPurged, true, 'FAIL: Completed block in Logged (Full) status must refuse session restoration and purge localStorage');
 
 console.log('✓ Test 18: Empty session stop modal & completed block ghost prevention verified.');
 
@@ -861,10 +688,9 @@ console.log('✓ Test 20: Bottom navigation bar dynamic timer invariants (<1h mi
 // TEST 21: 30-Minute Inactivity Notification & 15m-Post-Last-Edit Governor
 // ---------------------------------------------------------------------------
 // 1. Template & structural invariants
-assert.ok(content.includes('v-model="showInactivityModal"'), 'FAIL: showInactivityModal dialog must be rendered in template');
-assert.ok(content.includes('stopInactivitySessionAtLastEditPlus15'), 'FAIL: 15-minute stop button must be present');
+assert.ok(content.includes('v-model="showInactivityModal"') || content.includes(':model-value="showInactivityModal"') || content.includes('v-model:show-inactivity-modal="showInactivityModal"'), 'FAIL: showInactivityModal dialog must be rendered in template');
+assert.ok(content.includes('adjustInactivitySession'), 'FAIL: Adjust times (end at 15m after the last note) must be present');
 assert.ok(content.includes('confirmStillWorking'), 'FAIL: confirmStillWorking button must be present');
-assert.ok(content.includes('stopInactivitySessionNow'), 'FAIL: stopInactivitySessionNow button must be present');
 assert.ok(content.includes('lastActivityTime'), 'FAIL: lastActivityTime must be tracked');
 assert.ok(content.includes('checkInactivity'), 'FAIL: checkInactivity must be present');
 
@@ -903,9 +729,9 @@ const inactivityCode = `
     new Notification('OmniTrack: Are you still working?', { body: msg, tag: 'omnitrack-inactivity' });
   };
 
+  // Activity on the page moves the clock on but never answers the question
   const recordUserActivity = () => {
     lastActivityTime.value = Date.now();
-    if (showInactivityModal.value) showInactivityModal.value = false;
   };
 
   const checkInactivity = () => {
@@ -935,9 +761,9 @@ const inactivityCode = `
   checkInactivity();
   const throttledClean = notificationsDispatched.length === 1;
 
-  // Test 3: User confirms still working -> modal closes and activity resets
+  // Test 3: a click or key on the page resets activity but leaves the question open
   recordUserActivity();
-  const resetAfterActive = showInactivityModal.value === false && (Date.now() - lastActivityTime.value) < 1000;
+  const resetAfterActive = showInactivityModal.value === true && (Date.now() - lastActivityTime.value) < 1000;
 
   // Test 4: Stop at 15m after last edit calculation
   // Set last edit to 45 minutes ago, start time 60 minutes ago
@@ -961,13 +787,13 @@ const inactivityCode = `
     };
   };
 
-  const stopInactivitySessionAtLastEditPlus15 = () => {
+  const logUntilSuggestedStop = () => {
     const base = lastActivityTime.value || fakeNow;
     const cappedEndMs = Math.min(fakeNow, base + 15 * 60 * 1000);
     toggleTrack(cappedEndMs);
   };
 
-  stopInactivitySessionAtLastEditPlus15();
+  logUntilSuggestedStop();
 
   // fakeLastEdit was 45m ago (-45m), + 15m means cappedEndMs was 30m ago (-30m from fakeNow).
   // Total elapsed from sTime (-60m) to cappedEndMs (-30m) must be exactly 30 minutes (1800s / 0.5 hrs),
@@ -981,7 +807,7 @@ const inactivityCode = `
 const inactInst = vm.runInContext(inactivityCode, inactivitySandbox);
 assert.strictEqual(inactInst.alertTriggered, true, 'FAIL: Inactivity check must trigger modal and notification at 30m inactivity');
 assert.strictEqual(inactInst.throttledClean, true, 'FAIL: Inactivity notification must throttle and repeat every 30m rather than spamming every tick');
-assert.strictEqual(inactInst.resetAfterActive, true, 'FAIL: User activity must reset inactivity timer and dismiss modal');
+assert.strictEqual(inactInst.resetAfterActive, true, 'FAIL: User activity must reset the inactivity timer and leave the question open');
 assert.strictEqual(inactInst.governorCappedElapsedSecs, true, 'FAIL: 15m stop governor must cap elapsed time exactly to lastActivityTime + 15m');
 assert.strictEqual(inactInst.governorCappedHrs, true, 'FAIL: 15m stop governor must save exact hours without idle ghost time');
 
@@ -1002,26 +828,26 @@ assert.ok(content.includes('Notification.permission === \'default\'') && content
 assert.ok(content.includes('notif.onclick'), 'FAIL: Notification must attach onclick handler to focus window and surface modal');
 
 // 4. Reactive clock ticker tracking in inactivity computed properties
-assert.ok(content.includes('const _ = trackerSeconds.value;'), 'FAIL: inactivityMinutes and suggestedStopHHMM must read trackerSeconds.value to ensure continuous reactive updates');
+assert.ok(content.includes('const _ = trackerSeconds.value;'), 'FAIL: inactivityMinutes and inactivityStopAt must read trackerSeconds.value to ensure continuous reactive updates');
 
 console.log('✓ Test 22: Overnight session date & notification gesture governance invariants verified.');
 
 // ---------------------------------------------------------------------------
 // TEST 23: Modal Scroll Release & Zombie Session Eviction Invariants
 // ---------------------------------------------------------------------------
-// 1. F-dialog release overflow cleanup on both html and body
-assert.ok(content.includes('document.documentElement.style.removeProperty(\'overflow\')'), 'FAIL: f-dialog or watcher must removeProperty overflow on documentElement');
-assert.ok(content.includes('document.body.style.removeProperty(\'overflow\')'), 'FAIL: f-dialog or watcher must removeProperty overflow on body');
+// 1. Page scroll lock goes through src/utils/scrollLock.js on <html> only; reka owns <body>
+//    (writing body overflow froze the page after Stop in the 30-minute reminder). See check_scroll_lock.mjs.
+assert.ok(content.includes("setScrollLock('workstation-dialogs', anyOpen)"), 'FAIL: the dialog watcher must lock the page through setScrollLock');
+assert.ok(!content.includes('document.body.style.overflow'), 'FAIL: never write body overflow; frappe-ui dialogs restore it and freeze the page');
 
 // 2. Dialog depth reset in root watcher when all modals are closed
 assert.ok(content.includes('window.__omnitrackDialogDepth = 0'), 'FAIL: Root watcher must reset __omnitrackDialogDepth to 0 when all modals close');
 
 // 3. Dropdowns excluded from page scroll locking
-assert.ok(!content.includes('watch([showInactivityModal, showBookModal, showAdjustModal, showEmptyStopModal, showCancelModal, showNewTaskModal, showWorkflowModal, showBlockDrawer, showTrackerPopup, showNatureFilter'), 'FAIL: In-page dropdowns showTrackerPopup and showNatureFilter must NOT lock scroll');
+assert.ok(!/watch\(\[[^\]]*\b(showTrackerPopup|showNatureFilter)\b[^\]]*\][\s\S]{0,400}setScrollLock/.test(content), 'FAIL: In-page dropdowns showTrackerPopup and showNatureFilter must NOT lock scroll');
 
-// 4. Inactivity modal discard button and prolonged inactivity warning
-assert.ok(content.includes('discardInactivitySession'), 'FAIL: Inactivity modal must support discardInactivitySession action');
-assert.ok(content.includes('Prolonged Inactivity Detected'), 'FAIL: Inactivity modal must display prolonged inactivity alert when >=60m');
+// 4. The still-working question never ends the session in one press; Discard is the session bar's
+assert.ok(!content.includes('discardInactivitySession') && !content.includes('stopInactivitySessionNow'), 'FAIL: the still-working question must not stop or discard the session itself');
 
 // 5. WorkBlocks lookup for past-day completed blocks in restoreActiveSession
 assert.ok(content.includes('(workBlocks.value || []).find(b => b.name === sessionData.trackerBlockName)'), 'FAIL: restoreActiveSession must look up workBlocks to catch completed blocks from past dates');
@@ -1036,14 +862,16 @@ assert.ok(!content.includes('trackerElapsedSecs'), 'FAIL: Undeclared variable tr
 assert.ok(!content.includes('trackerElapsedFormatted'), 'FAIL: Undeclared variable trackerElapsedFormatted must be replaced with formattedTime');
 
 // 2. Global hoisting of nowMinute and todayISO at the top of setup to avoid TDZ errors
-const setupIdx = content.indexOf('setup() {');
-const nowMinIdx = content.indexOf('const nowMinute = ref');
-const todayIsoIdx = content.indexOf('const todayISO = () => getLocalTodayISO()');
-assert.ok(setupIdx > 0 && nowMinIdx > setupIdx && nowMinIdx < setupIdx + 4000, 'FAIL: nowMinute must be declared at the top of setup()');
-assert.ok(setupIdx > 0 && todayIsoIdx > setupIdx && todayIsoIdx < setupIdx + 4000, 'FAIL: todayISO must be declared at the top of setup()');
+// The facade runs the first module (Shell) before any other, so a declaration there is hoisted above every consumer.
+const shellSrc = fs.readFileSync(path.join(composablesDir, 'useWorkstationShell.js'), 'utf8');
+const setupIdx = shellSrc.indexOf('export function useWorkstationShell');
+const nowMinIdx = shellSrc.indexOf('const nowMinute = ref');
+const todayIsoIdx = shellSrc.indexOf('const todayISO = () => getLocalTodayISO()');
+assert.ok(setupIdx >= 0 && nowMinIdx > setupIdx, 'FAIL: nowMinute must be declared in the first workstation module (useWorkstationShell)');
+assert.ok(setupIdx >= 0 && todayIsoIdx > setupIdx, 'FAIL: todayISO must be declared in the first workstation module (useWorkstationShell)');
 
 // 3. Export of startTime in setup return
-assert.ok(content.includes('startTime,\n        trackerSeconds,'), 'FAIL: startTime must be exported in setup() return');
+assert.ok(/startTime,\s+trackerSeconds,/.test(content), 'FAIL: startTime must be exported in setup() return');
 
 console.log('✓ Test 24: Calendar active session rendering & variable hoisting invariants verified.');
 
@@ -1100,42 +928,26 @@ console.log('✓ Test 25: Mobile notification architecture, Service Worker & blo
 // ---------------------------------------------------------------------------
 // 1. openAdjustModal minimizes isSessionElevated so dialog is never occluded
 assert.ok(
-  content.includes('if (isSessionElevated.value) {\n          isSessionElevated.value = false;\n        }'),
-  'FAIL: openAdjustModal must de-elevate isSessionElevated to prevent dialog occlusion'
+  /if \(isSessionElevated\.value\) \{\s+isSessionElevated\.value = false;\s+\}/.test(content),
+  'FAIL: the timesheet panel (openPanel) must de-elevate isSessionElevated to prevent dialog occlusion'
 );
 
-// 2. FDialog default zIndex is elevated above elevated session popup (z-[70])
-assert.ok(
-  content.includes("zIndex: { type: String, default: 'z-[70]' }"),
-  'FAIL: FDialog default zIndex must be at least z-[70] to render above elevated session cards'
-);
-
-// 3. showAdjustModal specifies z-index="z-[75]"
-assert.ok(
-  content.includes('z-index="z-[75]"'),
-  'FAIL: showAdjustModal dialog must specify z-index="z-[75]"'
-);
+// 2. The entry panel is the session box (WorkSessionEntry) and the running session has no panel:
+//    nothing for the elevated card to cover, and nothing stacked on it.
+const coordinator = fs.readFileSync(path.join(__dirname, '..', 'src/components/dialogs/DialogCoordinator.vue'), 'utf8');
+assert.ok(/<WorkSessionEntry\s+:model-value="showEditSessionModal"/.test(coordinator), 'FAIL: the entry panel is the session box (WorkSessionEntry)');
+for (const gone of ['TimesheetEntryDialog.vue', 'EmptyStopModal.vue', 'AdjustTimingModal.vue']) {
+  assert.ok(!fs.existsSync(path.join(dialogsDir, gone)), `FAIL: ${gone} is gone; the running session is adjusted and refused in its own box`);
+}
 
 console.log('✓ Test 26: Adjust dialog stacking & de-elevation invariants verified.');
 
 // ---------------------------------------------------------------------------
 // TEST 27: Mobile Dropdown Viewport Clamping & Reflow (Issue #6)
 // ---------------------------------------------------------------------------
-// 1. FDropdownMenu defines adjustPosition method
-assert.ok(
-  content.includes('adjustPosition() {') &&
-  content.includes('menu.style.left = \'0px\';') &&
-  content.includes('menu.style.right = \'auto\';'),
-  'FAIL: FDropdownMenu must implement adjustPosition to clamp menu within viewport'
-);
-
-// 2. Responsive min-width and max-width classes on dropdown menu
-assert.ok(
-  content.includes('min-w-[13.5rem] sm:min-w-[18rem]') &&
-  content.includes('max-w-[calc(100vw-1.5rem)]'),
-  'FAIL: FDropdownMenu must use responsive min-w-[13.5rem] and max-w-[calc(100vw-1.5rem)] to prevent mobile clipping'
-);
-
+// Menus are frappe-ui Dropdowns (reka-ui popper): collision handling is the
+// library's job, so no hand-rolled positioning code may come back.
+assert.ok(!content.includes('adjustPosition() {'), 'FAIL: hand-rolled menu positioning must not return; Dropdown handles collisions');
 console.log('✓ Test 27: Mobile dropdown viewport clamping & reflow verified.');
 
 // ---------------------------------------------------------------------------
@@ -1152,24 +964,22 @@ assert.ok(
   'FAIL: switch_active_session must be defined in omnitrack/api'
 );
 
-// 2. UI trigger button in session card toolbar
+// 2. The Switch button opens the one switch dialog, asking what comes next (check_switch_dialog.mjs)
 assert.ok(
-  content.includes('@click.stop="openSwitchTaskModal"'),
+  content.includes('@click.stop="openSwitchPicker"'),
   'FAIL: Switch task button must be present in session card toolbar'
 );
-
-// 3. Switch Task modal dialog defined in template
 assert.ok(
-  content.includes('v-model="showSwitchTaskModal"'),
-  'FAIL: showSwitchTaskModal dialog must be defined in template'
+  content.includes('v-model:show-switch-confirm-modal="showSwitchConfirmModal"') && content.includes(':switch-pick="switchPick"'),
+  'FAIL: the switch dialog must be bound in the template, with its picking mode'
 );
 
-// 4. Setup exposes switch task properties
+// 3. Setup exposes switch task properties
 assert.ok(
-  content.includes('showSwitchTaskModal,') &&
-  content.includes('openSwitchTaskModal,') &&
+  content.includes('showSwitchConfirmModal,') &&
+  content.includes('openSwitchPicker,') &&
   content.includes('executeSwitchTask,'),
-  'FAIL: setup() must expose showSwitchTaskModal, openSwitchTaskModal, and executeSwitchTask'
+  'FAIL: setup() must expose showSwitchConfirmModal, openSwitchPicker, and executeSwitchTask'
 );
 
 console.log('✓ Test 28: 1-Click atomic Switch Task action and WCAG dialog verified.');
@@ -1249,6 +1059,10 @@ assert.ok(
   content.includes('const onTimelineZoomKey = (ev) => {'),
   'FAIL: onTimelineZoomKey must be defined in omnitrack.html setup'
 );
+assert.ok(
+  content.includes('const opts = timelineZoomOptions;'),
+  'FAIL: onTimelineZoomKey must step through timelineZoomOptions'
+);
 
 const zoomNavSandbox = {
   timelineZoomOptions: [6, 12, 24],
@@ -1262,13 +1076,14 @@ const zoomNavCode = `
     const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
     if (keys.indexOf(ev.key) === -1) return;
     ev.preventDefault();
-    const cur = Math.max(0, timelineZoomOptions.indexOf(timelineZoom.value));
+    const opts = timelineZoomOptions;
+    const cur = Math.max(0, opts.indexOf(timelineZoom.value));
     let next = cur;
-    if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') next = (cur + 1) % timelineZoomOptions.length;
-    else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') next = (cur - 1 + timelineZoomOptions.length) % timelineZoomOptions.length;
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') next = (cur + 1) % opts.length;
+    else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') next = (cur - 1 + opts.length) % opts.length;
     else if (ev.key === 'Home') next = 0;
-    else next = timelineZoomOptions.length - 1;
-    timelineZoom.value = timelineZoomOptions[next];
+    else next = opts.length - 1;
+    timelineZoom.value = opts[next];
     nextTick(() => {
       const group = ev.currentTarget;
       const btns = group && group.querySelectorAll ? group.querySelectorAll('[data-timeline-zoom]') : [];
@@ -1328,16 +1143,16 @@ console.log('✓ Test 33: Day at a glance timeline zoom radiogroup roving tabind
 // TEST 34: Logged Work Session Direct In-Drawer Editing & Deletion Invariants
 // ---------------------------------------------------------------------------
 assert.ok(
-  content.includes('openEditSessionModal(activeBlock, s)'),
+  content.includes("openEditSessionModal(activeBlock, s)") || (content.includes("@click=\"$emit('edit-session'") && content.includes("openEditSessionModal")),
   'FAIL: Logged work sessions in drawer must provide an edit button invoking openEditSessionModal'
 );
 assert.ok(
-  content.includes('confirmDeleteSession(activeBlock, s)'),
-  'FAIL: Logged work sessions in drawer must provide a delete button invoking confirmDeleteSession'
+  content.includes("confirmDeleteSession(activeBlock, s)") || (content.includes("@click=\"$emit('delete-session'") && content.includes("deleteSessionRow")),
+  'FAIL: Logged work sessions in drawer must provide a delete button invoking confirmDeleteSession / deleteSessionRow'
 );
 assert.ok(
-  content.includes('v-model="showEditSessionModal"'),
-  'FAIL: omnitrack.html must declare showEditSessionModal dialog'
+  content.includes('v-model="showEditSessionModal"') || content.includes(':model-value="showEditSessionModal"') || content.includes('v-model:show-edit-session-modal="showEditSessionModal"'),
+  'FAIL: omnitrack.html, App.vue or DialogCoordinator must declare showEditSessionModal dialog'
 );
 assert.ok(
   apiContent.includes('def update_work_session('),
@@ -1385,20 +1200,34 @@ assert.ok(
   'FAIL: Obsolete r.top - 8 positioning which occludes the hovered card must be eliminated'
 );
 assert.ok(
-  content.includes('const openBlockDrawer = (b) => {\n        hideBlockHover();'),
+  /const openBlockDrawer = \(b\) => \{\s+hideBlockHover\(\);/.test(content),
   'FAIL: openBlockDrawer must immediately invoke hideBlockHover() to clear tooltip'
 );
 assert.ok(
   content.includes('pointer-events-auto'),
-  'FAIL: HoverCard must have pointer-events-auto so user can interact with the details link'
+  'FAIL: HoverCard must have pointer-events-auto so the pointer can rest on it without it vanishing (WCAG 1.4.13)'
+);
+{
+  // A plain tooltip: nothing in it takes focus (it closes on blur, so a keyboard could never reach it).
+  // The block it describes opens the details; the tooltip only describes.
+  const card = fs.readFileSync(hoverCardVuePath, 'utf8');
+  const tpl = card.slice(0, card.indexOf('<script>'));
+  assert.ok(!/<button|<Button|<a\b|tabindex|@click/.test(tpl) && !/view-details/.test(card + content),
+    'FAIL: HoverCard is a plain tooltip: no button, link or click target inside it, and no view-details event');
+  assert.ok(/id="block-hover-card"/.test(card) && /role="tooltip"/.test(card),
+    'FAIL: HoverCard is role=tooltip with id block-hover-card, so the block it describes can point at it');
+}
+assert.ok(
+  content.includes("_hoverTrigger.setAttribute('aria-describedby', 'block-hover-card');") && content.includes("if (_hoverTrigger) _hoverTrigger.removeAttribute('aria-describedby');"),
+  'FAIL: the block a hover card describes points at it with aria-describedby while it shows, and only then'
 );
 assert.ok(
-  content.includes('openBlockDrawer(hoverCard.block)'),
-  'FAIL: HoverCard must provide an explicit View Details action invoking openBlockDrawer(hoverCard.block)'
+  /const onHoverEscape = \(e\) => \{\n\s+if \(e\.key !== 'Escape' \|\| !hoverCard\.value\) return;\n\s+e\.preventDefault\(\);\n\s+clearHover\(\);/.test(content) && content.includes("document.addEventListener('keydown', onHoverEscape, true);") && content.includes("document.removeEventListener('keydown', onHoverEscape, true);"),
+  'FAIL: Escape dismisses the hover card, and only it (WCAG 1.4.13)'
 );
 assert.ok(
-  content.includes('cancelHideHover') && content.includes('hideBlockHoverNow'),
-  'FAIL: HoverCard lifecycle must include cancelHideHover and hideBlockHoverNow for hover retention'
+  content.includes('cancelHideHover') && content.includes('_hoverCardTimer = setTimeout(clearHover, 160);'),
+  'FAIL: HoverCard lifecycle must include cancelHideHover and a short hide delay for hover retention'
 );
 
 const hoverSandbox = {
@@ -1420,7 +1249,7 @@ assert.strictEqual(hoverRes.placeBelow, true, 'FAIL: Mid-screen card must place 
 assert.strictEqual(hoverRes.top, 486, 'FAIL: Top must be 486 (r.bottom + 8), 8px completely clear of card');
 assert.strictEqual(hoverRes.CARD_EST_HEIGHT, 85, 'FAIL: CARD_EST_HEIGHT must be compact (85px)');
 
-console.log('✓ Test 35: HoverCard non-occlusion, interactivity & View Details action verified.');
+console.log('✓ Test 35: HoverCard non-occlusion, plain tooltip, aria-describedby and Escape verified.');
 
 // ---------------------------------------------------------------------------
 // TEST 36: Configurable Temporal Horizon & Past Block Grace Invariants
@@ -1430,16 +1259,16 @@ assert.ok(
   'FAIL: omnitrack.html must define pastBlockGraceHours computed ref'
 );
 assert.ok(
-  content.includes('const timesheetHorizonHours = computed('),
-  'FAIL: omnitrack.html must define timesheetHorizonHours computed ref'
+  content.includes('const logDaysBack = computed('),
+  'FAIL: the planner state must read log_days_back (OmniTrack Settings)'
 );
 assert.ok(
   content.includes('diffHours > grace'),
   'FAIL: isPastBlock must dynamically compare elapsed hours against configured grace period'
 );
 assert.ok(
-  content.includes('diffHours <= horizon'),
-  'FAIL: canLogTimesheet must dynamically compare elapsed hours against configured horizon'
+  content.includes('const canLogTimesheet = (b) => !!b && !logWindowRefusal('),
+  'FAIL: canLogTimesheet must use the same day rule as the server (logWindowRefusal)'
 );
 
 const temporalSandbox = {
@@ -1486,66 +1315,20 @@ console.log('✓ Test 36: Configurable temporal horizon & past block grace invar
 // ---------------------------------------------------------------------------
 // TEST 37: 1-Click Wrap & Start Next Session Universal Transition Invariants
 // ---------------------------------------------------------------------------
-assert.ok(content.includes('Wrap & Start Next Session'), 'FAIL: Wrap & Start Next Session dialog title must exist in omnitrack.html');
-assert.ok(content.includes('showSwitchConfirmModal'), 'FAIL: showSwitchConfirmModal must exist in omnitrack.html');
-assert.ok(content.includes('switch-confirm-notes'), 'FAIL: switch-confirm-notes textarea id must exist in omnitrack.html');
-assert.ok(content.includes('promptSwitchSession'), 'FAIL: promptSwitchSession must exist in omnitrack.html');
-
-const wrapStartSandbox = {
-  ref: (val) => ({ value: val }),
-  computed: (fn) => ({ get value() { return fn(); } }),
-  triggerHaptic: () => {},
-  showToast: () => {}
-};
-vm.createContext(wrapStartSandbox);
-const wrapStartCode = `
-  const isTracking = ref(true);
-  const trackerBlockName = ref('PWB-100');
-  const trackerNotes = ref('Current active sprint session');
-  const sessionNotesList = ref(['Implemented core feature', 'Tested edge cases']);
-  const showSwitchConfirmModal = ref(false);
-  const switchTargetItem = ref(null);
-  const switchWrapUpNote = ref('');
-
-  const promptSwitchSession = (target) => {
-    switchTargetItem.value = target;
-    const rawTitle = (trackerNotes.value || '').trim();
-    const bullets = (sessionNotesList.value || []).filter(p => p.trim()).map(p => '• ' + p.trim()).join('\\n');
-    switchWrapUpNote.value = (rawTitle && bullets) ? (rawTitle + '\\n\\n' + bullets) : (rawTitle || bullets || '');
-    showSwitchConfirmModal.value = true;
-  };
-
-  const startFocusBlock = (b) => {
-    if (!b) return;
-    if (isTracking.value && trackerBlockName.value === b.name) {
-      return;
-    }
-    if (isTracking.value) {
-      promptSwitchSession({
-        id: b.name,
-        name: b.name,
-        label: b.task_subject || b.name,
-        is_block: true
-      });
-      return;
-    }
-  };
-
-  // Test 1: Clicking start on another block while tracking prompts confirmation
-  const targetBlock = { name: 'PWB-200', task_subject: 'Campus Credit Support (Angela Drumm)' };
-  startFocusBlock(targetBlock);
-
-  const modalOpened = showSwitchConfirmModal.value;
-  const targetName = switchTargetItem.value && switchTargetItem.value.name;
-  const notePrefilled = switchWrapUpNote.value.includes('Implemented core feature') &&
-                        switchWrapUpNote.value.includes('Current active sprint session');
-
-  ({ modalOpened, targetName, notePrefilled });
-`;
-const wrapStartRes = vm.runInContext(wrapStartCode, wrapStartSandbox);
-assert.strictEqual(wrapStartRes.modalOpened, true, 'FAIL: Clicking start on another block while tracking must open switch confirm modal');
-assert.strictEqual(wrapStartRes.targetName, 'PWB-200', 'FAIL: Switch target item must match target block');
-assert.strictEqual(wrapStartRes.notePrefilled, true, 'FAIL: Switch wrap-up notes must prefill with current session notes & bullets');
+{
+  // The switch dialog never asks to retype the log: it shows what ends and what starts, and takes
+  // one optional last line. The saved notes are composed by composeWrapNote (check_switch_dialog.mjs).
+  const wrapSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/dialogs/WrapAndStartNextModal.vue'), 'utf8');
+  assert.ok(wrapSrc.includes('"Start the next block?"'), 'FAIL: the switch dialog (WrapAndStartNextModal) must exist');
+  assert.ok(!/<Textarea|<textarea/.test(wrapSrc) && /<label for="wrap-last-line"/.test(wrapSrc) && /<TextInput\s+id="wrap-last-line"/.test(wrapSrc),
+    'FAIL: the switch dialog takes one labelled optional line, never a textarea prefilled with the log');
+  const attendanceSrc = fs.readFileSync(path.join(__dirname, '..', 'src/composables/useWorkstationAttendance.js'), 'utf8');
+  const opener = attendanceSrc.slice(attendanceSrc.indexOf('const openSwitch ='), attendanceSrc.indexOf('};', attendanceSrc.indexOf('const openSwitch =')));
+  assert.ok(/switchTargetItem\.value = /.test(opener) && /switchWrapUpNote\.value = '';/.test(opener) && /showSwitchConfirmModal\.value = true/.test(opener),
+    'FAIL: the switch dialog opens with its target, the last line empty');
+}
+assert.ok(content.includes('showSwitchConfirmModal'), 'FAIL: showSwitchConfirmModal must exist');
+assert.ok(content.includes('promptSwitchSession'), 'FAIL: promptSwitchSession must exist');
 
 console.log('✓ Test 37: 1-Click Wrap & Start Next Session universal transition invariants verified.');
 
@@ -1553,26 +1336,29 @@ console.log('✓ Test 37: 1-Click Wrap & Start Next Session universal transition
 // TEST 38: Session Log Line Roving Tabindex & Delete Button Accessibility
 // ---------------------------------------------------------------------------
 assert.ok(
-  content.includes(':tabindex="activeSessionRowIndex === row.i ? 0 : -1"') &&
+  (content.includes(':tabindex="activeSessionRowIndex === row.i ? 0 : -1"') ||
+   content.includes(':tabindex="activeRowIndex === idx ? 0 : -1"')) &&
   content.includes('data-remove-line-btn') &&
-  content.includes('focusLogRowDeleteBtn'),
+  (content.includes('focusLogRowDeleteBtn') || content.includes('focusRowDeleteBtn')),
   'FAIL: Session notes rows and remove-line buttons must support roving tabindex and focusLogRowDeleteBtn'
 );
 
 assert.ok(
-  content.includes("if (ev.key === 'ArrowRight') {") &&
-  content.includes('focusLogRowDeleteBtn('),
+  (content.includes("if (ev.key === 'ArrowRight') {") || content.includes("ev.key === 'ArrowRight'")) &&
+  (content.includes('focusLogRowDeleteBtn(') || content.includes('focusRowDeleteBtn(')),
   'FAIL: ArrowRight on session log row must focus the delete button'
 );
 
 assert.ok(
-  content.includes("if (ev.key === 'ArrowLeft' || ev.key === 'Escape') {") &&
-  content.includes('focusLogRow('),
+  (content.includes("if (ev.key === 'ArrowLeft' || ev.key === 'Escape') {") ||
+   content.includes("ev.key === 'ArrowLeft' || ev.key === 'Escape'")) &&
+  (content.includes('focusLogRow(') || content.includes('focusRow(')),
   'FAIL: ArrowLeft or Escape on delete button must return focus to the session log row'
 );
 
 // Verify SessionBox.vue also has correct tab name ('notes' not 'log')
-const sessionBoxContent = fs.readFileSync(path.resolve(__dirname, '../src/timesheet_session/SessionBox.vue'), 'utf8');
+const sessionDir = path.resolve(__dirname, '../src/session');
+const sessionBoxContent = fs.readdirSync(sessionDir).filter((f) => /\.(vue|js)$/.test(f)).map((f) => fs.readFileSync(path.join(sessionDir, f), 'utf8')).join('\n');
 assert.ok(
   sessionBoxContent.includes("activePaneTab.value = 'notes'") &&
   !sessionBoxContent.includes("activePaneTab.value = 'log'"),
@@ -1593,9 +1379,17 @@ assert.ok(
   'FAIL: SessionBox.vue must watch props.isElevated and reset activePaneTab to notes'
 );
 assert.ok(
-  sessionBoxContent.includes("v-if=\"activePaneTab !== 'chat'\"") &&
-  sessionBoxContent.includes(":class=\"activePaneTab !== 'chat' ?"),
-  'FAIL: SessionBox.vue must use activePaneTab !== chat to prevent blank tab state'
+  sessionBoxContent.includes("const paneTab = computed(() => (paneTabs.value.includes(activePaneTab.value) ? activePaneTab.value : 'notes'));") &&
+  sessionBoxContent.includes("v-if=\"paneTab === 'notes'\"") &&
+  !/v-(?:else-)?if="activePaneTab/.test(sessionBoxContent),
+  'FAIL: the session pane shows paneTab, which falls back to the Log, so an unknown tab never leaves it blank'
+);
+// The Details tab is the block drawer itself, inline: one component shows a block's details
+assert.ok(
+  /<BlockDetailDrawer\s+v-if="trackerBoundBlock"\s+inline\b/.test(sessionBoxContent) &&
+  sessionBoxContent.includes(":can-log-timesheet=\"() => false\"") &&
+  sessionBoxContent.includes("paneTabs = computed(() => (props.mode === 'entry' ? ['notes'] : ['notes', 'details',"),
+  'FAIL: the session Details tab renders BlockDetailDrawer inline (read-only), between Log and Task chat'
 );
 assert.ok(
   sessionBoxContent.includes("mt-auto") &&
@@ -1640,11 +1434,22 @@ assert.ok(
 console.log('✓ Test 41: 4 Days planner layout (Yesterday context + Today on 2nd day) and drag across days verified.');
 
 // Test 42: Planner large screen 3-column layout (Left Assigned Work, Center Calendar, Right Stats Rail)
+// On 13–15" laptops (lg/xl) the rails stay compact (240px/220px) so the week grid has room; they widen
+// to 280px/260px only at 2xl. A bare `xl:` match must fail: `2xl:…` contains `xl:…` as a substring.
 assert.ok(
-  content.includes("xl:grid-cols-[280px_1fr_260px]") &&
+  /(?<![\w-])2xl:grid-cols-\[280px_1fr_260px\]/.test(content) &&
+  !/(?<![\w-])xl:grid-cols-\[280px_1fr_260px\]/.test(content) &&
+  content.includes("lg:grid-cols-[240px_1fr_220px]") &&
   content.includes("order-3 lg:col-span-1 xl:col-span-1 flex flex-col space-y-2.5 w-full") &&
   content.includes("items-stretch lg:h-full lg:min-h-0 flex-1"),
-  'FAIL: omnitrack.html must layout Planner in 3 columns on big screens (xl:grid-cols-[280px_1fr_260px]) with right stats rail'
+  'FAIL: Planner rails must stay 240px/220px through xl and widen to 280px/260px only at 2xl'
+);
+// The class must also reach the built CSS: frappe-ui's preset has no 2xl screen of its own, and a
+// variant Tailwind does not know compiles to nothing while the source check above still passes.
+const plannerCss = fs.readFileSync(path.resolve(__dirname, '..', 'omnitrack', 'public', 'dist', 'omnitrack.bundle.css'), 'utf8');
+assert.ok(
+  /@media ?\(min-width: ?1536px\)\{[^@]*\.\\32xl\\:grid-cols-\\\[280px_1fr_260px\\\]/.test(plannerCss),
+  'FAIL: omnitrack.bundle.css has no 2xl rule for the planner rails; add the 2xl screen in tailwind.config.cjs and rebuild'
 );
 
 console.log('✓ Test 42: Planner large screen 3-column layout & right stats rail verified.');
@@ -1671,7 +1476,36 @@ assert.ok(
 
 console.log('✓ Test 44: Desktop viewport height freeze & internal component scrolling invariants verified.');
 
-console.log('\nSUCCESS: All 44 Tier 3 Workstation Interaction tests passed cleanly.\n');
+// Test 45: A mouse drag on the planner must never lose to the browser's native drag.
+// A 200 ms hold for mouse cancelled itself when the mouse moved 8 px first, so the
+// native text-drag ghost appeared and the range/reschedule "worked sometimes".
+{
+  const comp = (f) => fs.readFileSync(path.resolve(__dirname, '..', 'src', 'composables', f), 'utf8');
+  const fnBody = (src, name) => {
+    const i = src.indexOf('const ' + name + ' = ');
+    assert.ok(i >= 0, 'FAIL: ' + name + ' not found');
+    return src.slice(i, src.indexOf('\n  };', i));
+  };
+  for (const [file, fn] of [['useWorkstationPlannerSelect.js', 'startSlotSelect'], ['useWorkstationPlannerDrag.js', 'startBlockDrag']]) {
+    const body = fnBody(comp(file), fn);
+    const mouse = body.indexOf("ev.pointerType === 'mouse'");
+    const hold = body.indexOf('_armOnHold(');
+    assert.ok(mouse >= 0 && hold > mouse && /preventDefault\(\)/.test(body.slice(mouse, hold)),
+      `FAIL: ${fn} must start a mouse drag immediately (preventDefault, no hold); only touch waits for a hold`);
+  }
+  const grid = fs.readFileSync(path.resolve(calSectionDir, 'CalendarPlannerGrid.vue'), 'utf8');
+  for (const handler of ['startSlotSelect($event, d)', "startBlockDrag($event, seg.block, 'move')"]) {
+    const at = grid.indexOf('@pointerdown="' + handler + '"');
+    const tagStart = grid.lastIndexOf('<div', at);
+    const tag = grid.slice(tagStart, grid.indexOf('>', at));
+    assert.ok(/draggable="false"/.test(tag) && /@dragstart\.prevent/.test(tag) && /select-none/.test(tag),
+      `FAIL: the planner element calling ${handler} needs draggable="false", @dragstart.prevent and select-none so no native drag ghost appears`);
+  }
+}
+
+console.log('✓ Test 45: planner mouse drags start at once and never show a native drag ghost.');
+
+console.log('\nSUCCESS: All 45 Tier 3 Workstation Interaction tests passed cleanly.\n');
 process.exit(0);
 
 

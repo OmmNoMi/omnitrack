@@ -5,6 +5,8 @@ import hashlib
 import json
 from datetime import datetime, timedelta
 import frappe
+from omnitrack.utils.activity import is_away
+from omnitrack.api.planner import _log_window
 from frappe import _
 from frappe.utils import (
 	flt,
@@ -56,7 +58,7 @@ def get_system_status():
 		"pairing_sessions_enabled": getattr(settings, "enable_pairing_sessions", 1),
 		"lock_screen_actions_enabled": getattr(settings, "enable_lock_screen_actions", 1),
 		"past_block_lock_grace_hours": getattr(settings, "past_block_lock_grace_hours", 24) or 24,
-		"timesheet_modification_horizon_hours": getattr(settings, "timesheet_modification_horizon_hours", 48) or 48,
+		**_log_window(),
 		"allow_submitted_timesheet_amendment": 1 if getattr(settings, "allow_submitted_timesheet_amendment", 1) is None or getattr(settings, "allow_submitted_timesheet_amendment", 1) == 1 else 0,
 		"timestamp": frappe.utils.now()
 	}
@@ -119,7 +121,7 @@ def calculate_plan_adherence_index(employee=None, from_date=None, to_date=None):
 	blocks = frappe.get_all(
 		"Planned Work Block",
 		filters=filters,
-		fields=["task_nature", "duration_hours", "status", "project"]
+		fields=["task_nature", "unplanned", "duration_hours", "status", "project"]
 	)
 
 	if not blocks:
@@ -133,9 +135,11 @@ def calculate_plan_adherence_index(employee=None, from_date=None, to_date=None):
 			"status": "No Work Blocks Logged"
 		}
 
-	planned_hours = sum(flt(b.duration_hours) for b in blocks if "Planned" in (b.task_nature or ""))
-	unplanned_hours = sum(flt(b.duration_hours) for b in blocks if "Unplanned" in (b.task_nature or ""))
-	ooo_hours = sum(flt(b.duration_hours) for b in blocks if "Out-of-Office" in (b.task_nature or "") or "OOO" in (b.task_nature or ""))
+	# Planned or not is the block's own fact (`unplanned`), never its activity
+	work = [b for b in blocks if not is_away(b.task_nature)]
+	planned_hours = sum(flt(b.duration_hours) for b in work if not b.unplanned)
+	unplanned_hours = sum(flt(b.duration_hours) for b in work if b.unplanned)
+	ooo_hours = sum(flt(b.duration_hours) for b in blocks if is_away(b.task_nature))
 	total_hours = planned_hours + unplanned_hours
 
 	pai = (planned_hours / total_hours * 100.0) if total_hours > 0 else 100.0
@@ -196,7 +200,7 @@ def get_user_heatmap_data(user=None, days=30):
 			"blocks": [],
 			"status": "Absent",
 			"color": "#161b22", # GitHub Empty
-			"badge": "○ Absent"
+			"badge": "Absent"
 		}
 		curr += timedelta(days=1)
 
@@ -225,27 +229,27 @@ def get_user_heatmap_data(user=None, days=30):
 		if hrs >= 8.0:
 			item["status"] = "Overtime"
 			item["color"] = "#39d353"
-			item["badge"] = "● Overtime"
+			item["badge"] = "Overtime"
 			streak += 1
 		elif hrs >= 6.0:
 			item["status"] = "Present"
 			item["color"] = "#26a641"
-			item["badge"] = "● Present"
+			item["badge"] = "Present"
 			streak += 1
 		elif hrs >= 3.0:
 			item["status"] = "Half Day"
 			item["color"] = "#006d32"
-			item["badge"] = "◐ Half Day"
+			item["badge"] = "Half Day"
 			streak += 1
 		elif hrs > 0:
 			item["status"] = "Partial"
 			item["color"] = "#0e4429"
-			item["badge"] = "◔ Partial"
+			item["badge"] = "Partial"
 			streak += 1
 		else:
 			item["status"] = "Absent"
 			item["color"] = "#161b22"
-			item["badge"] = "○ Absent"
+			item["badge"] = "Absent"
 			streak = 0
 		matrix.append(item)
 
@@ -323,10 +327,8 @@ def get_dashboard_kpis(employee=None):
 			limit=1000
 		) if frappe.db.exists("DocType", "Planned Work Block") else []
 
-	away_markers = ("leave", "absent", "out-of-office", "out of office", "break")
 	for b in blocks_month:
-		nature = (b.get("task_nature") or "").lower()
-		b["is_away"] = any(m in nature for m in away_markers)
+		b["is_away"] = is_away(b.get("task_nature"))
 		b["is_working"] = not b["is_away"]
 		b["is_paid"] = not b["is_away"]
 

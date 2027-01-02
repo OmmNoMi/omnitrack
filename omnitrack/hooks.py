@@ -5,6 +5,16 @@ app_publisher = "OmmNoMi Automation LLP"
 app_description = "Universal Workforce, Task Sync & Split-Shift Engine"
 app_email = "omnitrack@ommnomi.com"
 app_license = "GNU General Public License v3.0"
+app_home = "/desk/omnitrack"
+
+add_to_apps_screen = [
+	{
+		"name": "omnitrack",
+		"logo": "/assets/omnitrack/icons/desktop_icons/solid/omnitrack.svg",
+		"title": "OmniTrack",
+		"route": "/desk/omnitrack",
+	}
+]
 
 # Includes in <head>
 # ------------------
@@ -15,6 +25,7 @@ app_include_css = "omnitrack.bundle.css"
 # ------------------
 after_install = "omnitrack.install.after_install"
 after_migrate = "omnitrack.install.after_migrate"
+before_uninstall = "omnitrack.install.before_uninstall"
 
 # Document Events
 # ---------------
@@ -54,8 +65,8 @@ has_permission = {
 # Document Timeline Hooks (Zero-Write Raven Live Stream)
 # ------------------------------------------------------
 additional_timeline_content = {
+	# Raven is for Projects and their Tasks; a work block's talk is its own Frappe comments
 	"Task": ["omnitrack.raven_bridge.get_task_raven_timeline_content"],
-	"Planned Work Block": ["omnitrack.raven_bridge.get_block_raven_timeline_content"]
 }
 
 # Scheduled Tasks
@@ -63,7 +74,9 @@ additional_timeline_content = {
 scheduler_events = {
 	"cron": {
 		"* * * * *": [
-			"omnitrack.notifications.check_active_timesheet_reminders"
+			"omnitrack.notifications.check_active_timesheet_reminders",
+			"omnitrack.notifications.check_upcoming_planned_block_reminders",
+			"omnitrack.notifications.check_start_cues"
 		]
 	},
 	"daily": [
@@ -78,29 +91,14 @@ scheduler_events = {
 
 commands = ["omnitrack.commands.commands"]
 
-# Frappe Assistant Core (FAC) MCP Tools Integration
-# -------------------------------------------------
-assistant_tools = [
-	"omnitrack.fac.OmniTrackGetMyWorkspaceTool",
-	"omnitrack.fac.OmniTrackPlanWorkBlocksTool",
-	"omnitrack.fac.OmniTrackLogWorkSessionTool",
-	"omnitrack.fac.OmniTrackQuickCreateTaskTool",
-	"omnitrack.fac.OmniTrackQuickTimerActionTool",
-	"omnitrack.fac.OmniTrackStartTimerTool",
-	"omnitrack.fac.OmniTrackStopTimerTool",
-	"omnitrack.fac.OmniTrackDiscardTimerTool",
-	"omnitrack.fac.OmniTrackGetTimerStatusTool",
-	"omnitrack.fac.OmniTrackGetEODReconciliationTool",
-	"omnitrack.fac.OmniTrackSwitchTimerTool",
-	"omnitrack.fac.OmniTrackRescheduleBlockTool",
-	"omnitrack.fac.OmniTrackExtendActiveBlockTool",
-	"omnitrack.fac.OmniTrackAdjustWorkSessionTool",
-	"omnitrack.fac.OmniTrackDeleteWorkSessionTool",
-	"omnitrack.fac.OmniTrackGetAssignedTasksTool",
-	"omnitrack.fac.OmniTrackExecuteTaskWorkflowTool",
-	"omnitrack.fac.OmniTrackAttachTasksToBlockTool",
-	"omnitrack.fac.OmniTrackCompleteBlockTaskTool",
-	"omnitrack.fac.OmniTrackGetPlanVsActualTool",
-	"omnitrack.fac.OmniTrackApproveWorkBlocksTool",
+# Frappe Flow
+# -----------
+# Frappe writes these to the site after every migrate and app install: the tools for any agent to
+# attach, and OmniTrack's own agent. See docs/OMNITRACK_FLOW_INTEGRATION.md.
+flow_tools = [
+	"omnitrack.flow_tools.lookup",
+	"omnitrack.flow_tools.session",
+	"omnitrack.flow_tools.schedule",
+	"omnitrack.flow_tools.tasks",
 ]
-fac_tools = "omnitrack.fac.get_fac_tools"
+flow_agents = ["omnitrack.flow_tools.agents"]

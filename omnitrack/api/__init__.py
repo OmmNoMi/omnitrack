@@ -10,10 +10,13 @@ from omnitrack.api.analytics import *
 from omnitrack.api.attendance import *
 from omnitrack.api.stopwatch import *
 from omnitrack.api.timesheet import *
+from omnitrack.api.session_split import *
+from omnitrack.api.kept_sessions import *
 from omnitrack.api.planner import *
 from omnitrack.api.tasks import *
 from omnitrack.api.workstation import *
 from omnitrack.api.raven import *
+from omnitrack.api.team_hours import *
 
 # Explicitly export underscore helpers that 'from module import *' skips
 from omnitrack.api.planner import (
@@ -25,7 +28,4 @@ from omnitrack.api.planner import (
 )
 from omnitrack.api.timesheet import (
 	_require_session_notes,
-)
-from omnitrack.api.tasks import (
-	_parse_block_tasks,
 )

@@ -5,6 +5,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta
 import frappe
+from omnitrack.utils.activity import is_away
 from frappe import _
 from frappe.utils import (
 	flt,
@@ -28,8 +29,102 @@ from omnitrack.utils import (
 	mins_of,
 	require_session_notes as _require_session_notes,
 	resolve_planner_user as _resolve_planner_user,
-	parse_block_tasks as _parse_block_tasks,
+
 )
+from omnitrack.utils.block_tasks import tasks_by_block
+from omnitrack.utils.session_time import counted_hours
+
+
+OMNITRACK_ROLES = ("OmniTrack User", "OmniTrack Manager", "OmniTrack Admin")
+
+
+def get_team_members(session_user=None):
+	"""Returns active users eligible for OmniTrack team operations.
+
+	Server-side only (get_workstation_data sends it); not callable from the browser.
+
+	A user must be enabled, not Guest, and must:
+	1. Hold an OmniTrack role ('OmniTrack User', 'OmniTrack Manager', 'OmniTrack Admin'), OR
+	2. Be linked to an active Employee record, OR
+	3. Be the Administrator account (if enabled).
+
+	Non-OmniTrack users, website users, external contacts, and system bots are excluded.
+	"""
+	# 1. Users with OmniTrack roles
+	role_users = set(
+		frappe.db.sql_list(
+			"SELECT DISTINCT parent FROM `tabHas Role` WHERE parenttype = 'User' AND role IN %s",
+			(OMNITRACK_ROLES,),
+		)
+	)
+
+	# 2. Users linked to active Employees
+	employee_users = set()
+	employee_map = {}
+	if frappe.db.exists("DocType", "Employee"):
+		active_employees = frappe.get_all(
+			"Employee",
+			filters={"status": "Active"},
+			fields=["name", "employee_name", "user_id", "designation", "image"],
+			limit=300,
+		)
+		for emp in active_employees:
+			uid = emp.get("user_id")
+			# An Employee with no user cannot sign in or be picked as one, so is not offered
+			if uid:
+				employee_users.add(uid)
+				employee_map[uid] = emp
+
+	# 3. Combine candidates
+	eligible = role_users | employee_users
+	if frappe.db.get_value("User", "Administrator", "enabled"):
+		eligible.add("Administrator")
+	if session_user and session_user != "Guest" and frappe.db.get_value("User", session_user, "enabled"):
+		eligible.add(session_user)
+	eligible.discard("Guest")
+
+	team_members = []
+	seen = set()
+
+	if eligible:
+		db_users = frappe.get_all(
+			"User",
+			filters={
+				"name": ["in", list(eligible)],
+				"enabled": 1,
+				"user_type": ["!=", "Website User"],
+			},
+			fields=["name", "full_name", "user_image", "email"],
+			order_by="full_name asc",
+			limit=200,
+		)
+		for u in db_users:
+			uname = u["name"]
+			if uname in seen:
+				continue
+			seen.add(uname)
+			emp = employee_map.get(uname)
+
+			if emp and emp.get("designation"):
+				role_label = emp.get("designation")
+			elif uname == "Administrator":
+				role_label = "System Admin"
+			else:
+				u_roles = frappe.get_roles(uname) if hasattr(frappe, "get_roles") else []
+				if "OmniTrack Manager" in u_roles or "OmniTrack Admin" in u_roles or "System Manager" in u_roles:
+					role_label = "Manager"
+				else:
+					role_label = "Team Member"
+
+			team_members.append({
+				"name": uname,
+				"full_name": u.get("full_name") or (emp.get("employee_name") if emp else uname),
+				"user_image": u.get("user_image") or (emp.get("image") if emp else None),
+				"role": role_label,
+				"employee": emp.get("name") if emp else None,
+			})
+
+	return team_members
 
 
 @frappe.whitelist()
@@ -56,41 +151,28 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 	is_manager = is_omnitrack_manager(session_user)
 	is_client = "OmniTrack Client" in session_roles and not is_manager
 
-	allowed_projects = []
-	if is_client and frappe.db.exists("DocType", "Project"):
-		if frappe.db.exists("DocType", "Project User"):
-			allowed_projects.extend(frappe.db.sql_list("SELECT parent FROM `tabProject User` WHERE `user` = %s", session_user))
-		allowed_projects.extend(frappe.db.sql_list("SELECT name FROM `tabProject` WHERE `customer` = %s", session_user))
-		if frappe.db.exists("DocType", "Contact") and frappe.db.exists("DocType", "Dynamic Link"):
-			contact_projs = frappe.db.sql_list("""
-				SELECT p.name FROM `tabProject` p
-				JOIN `tabDynamic Link` dl ON dl.link_name = p.customer AND dl.link_doctype = 'Customer'
-				JOIN `tabContact` c ON c.name = dl.parent
-				WHERE c.user = %s
-			""", session_user)
-			allowed_projects.extend(contact_projs)
-		allowed_projects = list(set(allowed_projects))
+	from omnitrack.permissions import projects_for
+	allowed_projects = (projects_for(session_user, include_assigned=False) or []) if is_client else []
 
 	if is_client:
-		if allowed_projects:
-			where_clause = "project IN %(allowed_projects)s"
-			params = {"allowed_projects": tuple(allowed_projects)}
-		else:
-			where_clause = "(project IS NOT NULL AND project != '')"
-			params = {}
+		# The same rule as the block permission query: shared projects, people visible to
+		# clients, shared tasks. A client with none of these sees nothing.
+		from omnitrack.permissions import client_block_condition
+		where_clause = client_block_condition(session_user) if allowed_projects else "1=0"
+		params = {}
 
 		if project:
-			where_clause += " AND project = %(filter_proj)s"
+			where_clause = f"({where_clause}) AND project = %(filter_proj)s"
 			params["filter_proj"] = project
 
 		work_blocks = frappe.db.sql(f"""
 			SELECT name, employee, work_date, start_time, end_time, 
 			       duration_hours, actual_hours, variance_hours, project, task, 
-			       work_item, work_item_label, status, task_nature, 
-			       unplanned_reason, deliverable_notes, connected_tasks, cryptographic_hash, 
+			       work_item, work_item_label, status, task_nature, unplanned, 
+			       unplanned_reason, deliverable_notes, cryptographic_hash, 
 			       billing_status, associate_name, appsheet_id,
 			       cancel_reason, rescheduled_to, rescheduled_from,
-			       pairing_partner, paired_block, approval_status
+			       pairing_partner, paired_block, approval_status, approval_notes
 			FROM `tabPlanned Work Block`
 			WHERE ({where_clause})
 			ORDER BY work_date DESC, start_time DESC
@@ -115,11 +197,11 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 		work_blocks = frappe.db.sql(f"""
 			SELECT name, employee, work_date, start_time, end_time, 
 			       duration_hours, actual_hours, variance_hours, project, task, 
-			       work_item, work_item_label, status, task_nature, 
-			       unplanned_reason, deliverable_notes, connected_tasks, cryptographic_hash, 
+			       work_item, work_item_label, status, task_nature, unplanned, 
+			       unplanned_reason, deliverable_notes, cryptographic_hash, 
 			       billing_status, associate_name, appsheet_id,
 			       cancel_reason, rescheduled_to, rescheduled_from,
-			       pairing_partner, paired_block, approval_status
+			       pairing_partner, paired_block, approval_status, approval_notes
 			FROM `tabPlanned Work Block`
 			WHERE ({where_clause})
 			ORDER BY work_date DESC, start_time DESC
@@ -131,11 +213,11 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 			fields=[
 				"name", "employee", "work_date", "start_time", "end_time", 
 				"duration_hours", "actual_hours", "variance_hours", "project", "task", 
-				"work_item", "work_item_label", "status", "task_nature", 
-				"unplanned_reason", "deliverable_notes", "connected_tasks", "cryptographic_hash", 
+				"work_item", "work_item_label", "status", "task_nature", "unplanned", 
+				"unplanned_reason", "deliverable_notes", "cryptographic_hash", 
 				"billing_status", "associate_name", "appsheet_id",
 				"cancel_reason", "rescheduled_to", "rescheduled_from",
-				"pairing_partner", "paired_block", "approval_status"
+				"pairing_partner", "paired_block", "approval_status", "approval_notes"
 			],
 			order_by="work_date desc, start_time desc",
 			limit=150
@@ -146,7 +228,7 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 	sessions_by_block = {}
 	if block_names and frappe.db.exists("DocType", "OmniTrack Work Session"):
 		all_sessions = frappe.db.sql("""
-			SELECT parent, session_date, from_time, to_time, hours, notes, logged_via
+			SELECT name, parent, session_date, from_time, to_time, hours, notes, logged_via, task_nature
 			FROM `tabOmniTrack Work Session`
 			WHERE parent IN %(block_names)s AND parenttype = 'Planned Work Block'
 			ORDER BY session_date ASC, from_time ASC
@@ -157,6 +239,8 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 			s["to_time"] = _time_str(s.to_time)
 			s["hours"] = flt(s.hours)
 			sessions_by_block.setdefault(s.parent, []).append(s)
+
+	tasks_of_block = tasks_by_block(block_names)
 
 	metrics_by_block = {}
 	if block_names and frappe.db.exists("DocType", "OmniTrack Output Metric"):
@@ -170,11 +254,12 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 			metrics_by_block.setdefault(m.parent, []).append(m)
 
 	# Enrich blocks with Project Name, Task Subject, Sessions, Pairing Info, and Output Metrics
+	now_dt = now_datetime()
 	for b in work_blocks:
 		b["start_time"] = _time_str(b.get("start_time"))
 		b["end_time"] = _time_str(b.get("end_time"))
 		b["work_date"] = str(b.get("work_date") or "")
-		b["connected_tasks"] = _parse_block_tasks(b.get("connected_tasks"))
+		b["tasks"] = tasks_of_block.get(b.name, [])
 
 		# Attach real child sessions and metrics
 		b["sessions"] = sessions_by_block.get(b.name, [])
@@ -199,8 +284,10 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 					"logged_via": "Stopwatch"
 				}]
 
-		if flt(b.get("actual_hours")) <= 0 and b["sessions"]:
-			b["actual_hours"] = round(sum(flt(s.get("hours") or 0) for s in b["sessions"]), 2)
+		# Served as counted hours (utils/session_time.py), so a block saved before the rule, or one
+		# whose logged slot is still ahead, reads the same everywhere without rewriting stored data.
+		if b["sessions"]:
+			b["actual_hours"] = counted_hours(b.work_date, b.start_time, b["sessions"], now_dt)
 
 		if b.project and frappe.db.exists("DocType", "Project") and frappe.db.exists("Project", b.project):
 			b["project_name"] = frappe.db.get_value("Project", b.project, "project_name") or b.project
@@ -212,8 +299,7 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 			subject = frappe.db.get_value("Task", b.task, "subject") or b.task
 		b["task_subject"] = subject or b.get("deliverable_notes") or f"Block {b.name}"
 
-		nature = (b.get("task_nature") or "").lower()
-		b["is_away"] = any(m in nature for m in ("leave", "absent", "out-of-office", "out of office", "break"))
+		b["is_away"] = is_away(b.get("task_nature"))
 		b["is_working"] = not b["is_away"]
 		b["is_paid"] = not b["is_away"]
 
@@ -237,44 +323,14 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 		limit=100
 	) if frappe.db.exists("DocType", "Task") else []
 
-	# 4. Live Team Members / Employees
-	db_users = frappe.get_all(
-		"User",
-		filters={"enabled": 1},
-		fields=["name", "full_name", "user_image", "email"],
-		limit=30
-	)
-	
-	standard_members = [
-		{"name": "hardiksharma80912@gmail.com", "full_name": "Hardik Sharma", "role": "Lead Architect"},
-		{"name": "Administrator", "full_name": "Administrator", "role": "System Admin"},
-		{"name": "Alex Vance", "full_name": "Alex Vance", "role": "Principal Engineer"},
-		{"name": "Tariq Nomi", "full_name": "Tariq Nomi", "role": "Operations Lead"},
-		{"name": "Elena Rostova", "full_name": "Elena Rostova", "role": "Full-Stack Dev"},
-		{"name": "Amara Okafor", "full_name": "Amara Okafor", "role": "Logistics Dispatcher"},
-		{"name": "Meenaxi Maxi", "full_name": "Meenaxi Maxi", "role": "Field Ops Specialist"},
-		{"name": "Devoted NoMi", "full_name": "Nomeshwer Sharma", "role": "Operations Manager"},
-		{"name": "Sophia Patel", "full_name": "Sophia Patel", "role": "Backend Engineer"}
-	]
-	
-	# Merge DB users and standard members without duplicates
-	seen = set()
-	team_members = []
-	for m in standard_members:
-		seen.add(m["full_name"].lower())
-		seen.add(m["name"].lower())
-		team_members.append(m)
-	for u in db_users:
-		if u["full_name"].lower() not in seen and u["name"].lower() not in seen:
-			team_members.append({
-				"name": u["name"],
-				"full_name": u["full_name"] or u["name"],
-				"role": "Team Member"
-			})
+	# 4. Team members: the site's real desk users and active Employees, never a seeded list
+	team_members = get_team_members(session_user=current_user)
 
 	# 5. PACI / PAI Calculation (Real live hours)
-	planned_hours = sum([flt(b.duration_hours) for b in work_blocks if b.get("task_nature") != "⚠️ Unplanned" and b.get("task_nature") != "Unplanned"])
-	unplanned_hours = sum([flt(b.duration_hours) for b in work_blocks if b.get("task_nature") == "⚠️ Unplanned" or b.get("task_nature") == "Unplanned"])
+	# Planned or not is the block's own fact (`unplanned`), never its activity
+	work = [b for b in work_blocks if not b.get("is_away")]
+	planned_hours = sum(flt(b.duration_hours) for b in work if not b.get("unplanned"))
+	unplanned_hours = sum(flt(b.duration_hours) for b in work if b.get("unplanned"))
 	total_hours = planned_hours + unplanned_hours
 	paci_ratio = round((planned_hours / total_hours * 100), 1) if total_hours > 0 else 85.0
 
@@ -301,7 +357,7 @@ def get_workstation_data(employee=None, work_date=None, project=None):
 		"current_user": current_user,
 		"current_user_fullname": frappe.utils.get_fullname(current_user) or current_user,
 		"is_client": is_client,
-		"client_project": (allowed_projects[0] if allowed_projects else "CampusCredit") if is_client else None,
+		"client_project": (allowed_projects[0] if allowed_projects else None) if is_client else None,
 		"work_blocks": work_blocks,
 		"projects": projects,
 		"tasks": tasks,

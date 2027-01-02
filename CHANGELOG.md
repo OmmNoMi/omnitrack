@@ -7,10 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A session left running no longer loses its time.** After 30 quiet minutes the person is asked once. After two hours the clock is held at the last activity and one alert is sent; nothing is saved or discarded until they answer. On return: **Start new**, **Log until** that time, or **Still working**. The server decides, so it works with the page closed (`omnitrack/utils/session_parking.py`).
+- **Start new keeps the old session.** It waits on the Dashboard under "Not logged yet", with what was typed, and is logged once or discarded there (`omnitrack/api/kept_sessions.py`).
+- **Split an entry between projects.** The shares add up to the time really worked, so no minute is counted twice; each further share becomes a Work Block on its own project (`omnitrack/api/session_split.py`).
+
+### Changed
+- **The history importer runs from the command line only** (`bench omnitrack-import-historical`, `bench omnitrack-verify-migration`), covered by `omnitrack/tests/test_importer_access.py`.
+
+### Added
+- **Frappe Flow support** (`omnitrack/flow_tools.py`), through Frappe's own `flow_tools` and `flow_agents` hooks: `omnitrack/lookup` reads and runs without asking; `omnitrack/session`, `omnitrack/schedule` and `omnitrack/tasks` change data and show the person what will be saved, notes in full, before they run. `omnitrack/assistant` is an agent with all four, added once the site has an enabled Flow Model. Uninstall takes the rows out. See docs/OMNITRACK_FLOW_INTEGRATION.md.
+- **`omnitrack/tests/test_flow_tools.py`** (in `test:fixtures`) and **`scripts/check_flow_tools.mjs`** (in `test:static`), with mutants in `run_mutation_tests.cjs`.
+
 ### Removed
+- **The Frappe Assistant Core (FAC) tools**, their hooks and guide. Frappe Flow replaces them; the actions behind them are in `omnitrack/agent_actions.py`. Desktop apps that connected through FAC should use Frappe's own MCP server (`/api/v2/mcp`) instead.
 - **Three public Workspaces that were never requested**: `My Workstation`, `Operations & Delivery Hub` and `OmniTrack Command Center`. Their fixtures are deleted and `install.py::_ensure_workspaces()` no longer creates them, so `after_migrate` cannot bring them back; the corresponding Workspace, Desktop Icon and Workspace Sidebar records were cleared from ommnomi.local.
 
 ### Fixed
+- **Reloading the page hid the 30-minute question.** Opening the page counted as activity, so the quiet time started again at every reload. Only a change made on the page counts now.
+- **Adding a past entry by hand stopped the running timer.** It now keeps running.
+- **Logging past time on a planned block could fail** because its source was not one the form offers.
+- **The reminder job compared times in the wrong time zone** on a site whose zone differs from the server's.
+- **Block titles and notes**: a title taken from a log line has no bullet, its note is not shown twice, and an entry names its own project.
+- **An assistant's "extend" on a block nobody is timing did nothing** and still looked approved. It now moves the end of the block that was named, under the same rules as the page, and says why when it cannot.
+- **An assistant could start or switch the timer onto a block planned for another day.** Both are now refused, by the site's clock, and a refused switch leaves the running session as it was.
 - **Duplicate `OmniTrack` desktop tile**: the exported fixture still carried the pre-rename identity `OmniTrack Operations & Workforce Cockpit` while `install.py` ensured `OmniTrack`, so the site maintained one record and shipped the other. Fixture and `install.py` now agree on `OmniTrack`.
 
 ### Added
